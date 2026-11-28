@@ -4,10 +4,19 @@ import { Button } from '@/components/ui/button'
 import { installedModules } from './modules'
 import { ModuleView } from './ModuleView'
 
+// The chosen module survives a reload of the window, which `npm run dev` does when a module is
+// installed again, see src/main/index.ts. The storage lasts as long as the window.
+const SELECTED_MODULE = 'rabbitdock.selected-module'
+
 export function App() {
     const modules = use(installedModules)
-    const [selectedId, setSelectedId] = useState<string>()
+    const [selectedId, setSelectedId] = useState(() => sessionStorage.getItem(SELECTED_MODULE) ?? undefined)
     const selected = modules.find((module) => module.id === selectedId)
+
+    function select(id: string) {
+        sessionStorage.setItem(SELECTED_MODULE, id)
+        setSelectedId(id)
+    }
 
     return (
         <div className="grid h-full grid-cols-[220px_1fr]">
@@ -24,7 +33,7 @@ export function App() {
                                             variant="ghost"
                                             className={cn('w-full justify-start px-2 font-normal', current && 'bg-selection font-medium hover:bg-selection')}
                                             aria-current={current ? 'page' : undefined}
-                                            onClick={() => setSelectedId(module.id)}
+                                            onClick={() => select(module.id)}
                                         >
                                             {module.name}
                                         </Button>

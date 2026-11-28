@@ -24,7 +24,7 @@ npm run dev
 | `npm run dev` | Starts the app, with HMR in the renderer |
 | `npm run build` | Type-checks and builds into `out/` |
 | `npm run build:module -- <folder>` | Builds the module in that folder into `out/modules/<id>/`, apart from the app |
-| `npm run install:module -- <folder>` | Builds the module in that folder and installs it in the development profile. Restart the app to load it |
+| `npm run install:module -- <folder>` | Builds the module in that folder and installs it in the development profile, where `npm run dev` loads it without a restart. With `--watch` before the folder, it does that again on every save |
 | `npm run preview` | Builds the app and starts the built version |
 | `npm run typecheck` | Type-checks without building |
 | `npm run lint` | Checks the code with Oxlint |
@@ -43,7 +43,9 @@ the installed app's, so they never touch it. To run the smoke test against the p
 
 The app opens with no modules, and each one is built and installed on its own. The project's
 modules live in `modules/`. For now there is `finance`, which keeps track of subscriptions. To try
-it, run `npm run install:module -- modules/finance` and start the app with `npm run dev`.
+it, run `npm run install:module -- modules/finance` and start the app with `npm run dev`. To work on
+it, keep `npm run install:module -- --watch modules/finance` running next to `npm run dev`, and the
+app shows each saved change.
 
 ## Stack
 

@@ -51,6 +51,9 @@ export function handleAppScheme(
             const file = await net.fetch(pathToFileURL(target.filePath).toString())
             const headers = new Headers(file.headers)
             headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+            // The files come from the disk, so a cache saves nothing, while a module installed
+            // again would keep its old code. Chromium otherwise keeps the response by its date.
+            headers.set('Cache-Control', 'no-store')
             if (devServerOrigin) headers.set('Access-Control-Allow-Origin', devServerOrigin)
             return new Response(file.body, { status: file.status, headers })
         } catch {

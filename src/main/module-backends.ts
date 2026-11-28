@@ -64,6 +64,16 @@ export class ModuleBackends {
         })
     }
 
+    // Stops a module's backend, if it runs, so that the next call starts the module's code again,
+    // like after the module was installed again. The calls in flight end with the given reason.
+    stop(moduleId: string, reason: string): void {
+        const backend = this.running.get(moduleId)
+        if (!backend) return
+        this.running.delete(moduleId)
+        backend.stopReason = reason
+        backend.child.kill()
+    }
+
     private start(moduleId: string, backendPath: string): RunningBackend {
         const dataDir = join(this.dataRoot, moduleId)
         mkdirSync(dataDir, { recursive: true })

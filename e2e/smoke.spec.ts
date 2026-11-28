@@ -153,6 +153,12 @@ test('installed modules show up in the sidebar and load their pages', async () =
         await expect(window.getByRole('alert')).toHaveText('Broken failed to load.')
         await nav.getByRole('button', { name: 'Hello' }).click()
         await expect(window.getByRole('heading', { name: 'Hello from a module' })).toBeVisible()
+
+        // The chosen module comes back after a reload, which `npm run dev` does when a module is
+        // installed again.
+        await window.reload()
+        await expect(window.getByRole('heading', { name: 'Hello from a module' })).toBeVisible()
+        await expect(nav.getByRole('button', { name: 'Hello' })).toHaveAttribute('aria-current', 'page')
     } finally {
         await app.close()
     }

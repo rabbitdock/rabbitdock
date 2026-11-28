@@ -8,6 +8,7 @@ import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
 import { ModuleBackends } from './module-backends'
+import { watchModules } from './module-watch'
 import moduleHostPath from './module-host?modulePath'
 
 // A backend method name, which the page sends and the backend looks up as a property.
@@ -56,8 +57,9 @@ function createWindow(): void {
 
 void app.whenReady().then(async () => {
     // Installing a module will put it in this folder. Until the app can install modules, the list
-    // is read once at startup.
-    const modules = await readInstalledModules(join(app.getPath('userData'), 'modules'))
+    // is read once at startup, and again with `npm run dev` when a module changes, see below.
+    const modulesDir = join(app.getPath('userData'), 'modules')
+    let modules = await readInstalledModules(modulesDir)
     handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, devServerOrigin)
     lockDown(isAppUrl)
     handleFromApp(LIST_MODULES_CHANNEL, isAppUrl, (): ModuleInfo[] =>
@@ -77,5 +79,17 @@ void app.whenReady().then(async () => {
         if (typeof method !== 'string' || !METHOD_NAME.test(method)) throw new Error(`${String(method)} is not a method name`)
         return backends.call(module.manifest.id, module.backend, method, params)
     })
+
+    // With `npm run dev`, a module installed again, which `npm run install:module -- --watch` does
+    // on every save, loads without a restart. Its backend stops, so that the next call starts the
+    // new code, and the windows reload to load its new page.
+    if (devServerUrl) {
+        mkdirSync(modulesDir, { recursive: true })
+        watchModules(modulesDir, async (ids) => {
+            modules = await readInstalledModules(modulesDir)
+            for (const id of ids) backends.stop(id, 'because its module was installed again')
+            for (const window of BrowserWindow.getAllWindows()) window.webContents.reloadIgnoringCache()
+        })
+    }
     createWindow()
 })
