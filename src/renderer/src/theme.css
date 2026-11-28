@@ -31,6 +31,12 @@
     --selection: #dae2ea;
     /* Keyboard focus. */
     --ring: #607f9e;
+    /* The main action of a screen, like saving a form, filled with the text color so that the
+       steel blue stays for focus. */
+    --primary: #262b33;
+    --primary-foreground: #ffffff;
+    /* Deleting, and fields with a mistake. */
+    --destructive: #b42318;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -43,5 +49,8 @@
         --accent: #2a3038;
         --selection: #33404d;
         --ring: #86a0bc;
+        --primary: #e8ebef;
+        --primary-foreground: #1b1f24;
+        --destructive: #f0857d;
     }
 }

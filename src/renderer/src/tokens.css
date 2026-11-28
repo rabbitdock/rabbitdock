@@ -15,4 +15,7 @@
     --color-accent: var(--accent);
     --color-selection: var(--selection);
     --color-ring: var(--ring);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-destructive: var(--destructive);
 }
