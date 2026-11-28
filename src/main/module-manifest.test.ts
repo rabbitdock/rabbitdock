@@ -16,12 +16,13 @@ describe('parseManifest', () => {
         expect(() => parseManifest(value)).toThrow('not an object')
     })
 
-    it.each(['a', 'hello', 'hello-world', 'h2', 'console', 'com10', 'nul-module'])('accepts the id %j', (id) => {
+    it.each(['a', 'hello', 'hello-world', 'h2', 'console', 'com10', 'nul-module', 'falcon', 'xlpt1'])('accepts the id %j', (id) => {
         expect(parseManifest({ ...valid, id }).id).toBe(id)
     })
 
     // The id becomes a folder name and part of a URL.
-    it.each(['', 'Hello', '1hello', '-hello', 'hello_world', 'hello/../other', 'hello\\other', 'hel lo', 'héllo', 'hello\n', 42])(
+    // A regular expression turns an array into its text, so ['hello'] would read as hello.
+    it.each(['', 'Hello', '1hello', '-hello', 'hello_world', 'hello/../other', 'hello\\other', 'hel lo', 'héllo', 'hello\n', 42, ['hello']])(
         'refuses the id %j',
         (id) => {
             expect(() => parseManifest({ ...valid, id })).toThrow('id')
@@ -36,7 +37,11 @@ describe('parseManifest', () => {
         expect(() => parseManifest({ ...valid, name })).toThrow('name')
     })
 
-    it.each(['1', '1.2', '1.2.3-beta', 'v1.2.3', '1.2.3\n', 123])('refuses the version %j', (version) => {
+    it('accepts a version with several digits in each part', () => {
+        expect(parseManifest({ ...valid, version: '10.20.30' }).version).toBe('10.20.30')
+    })
+
+    it.each(['1', '1.2', '1.2.3-beta', 'v1.2.3', '1.2.3\n', 123, ['1.2.3']])('refuses the version %j', (version) => {
         expect(() => parseManifest({ ...valid, version })).toThrow('version')
     })
 

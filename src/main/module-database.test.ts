@@ -28,11 +28,12 @@ afterEach(() => {
 const migrations = ['CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)', 'ALTER TABLE notes ADD COLUMN done INTEGER NOT NULL DEFAULT 0']
 
 describe('openModuleDatabase', () => {
-    it('applies the migrations in order and records how many ran', () => {
+    it('applies the migrations in order, records how many ran and turns foreign keys back on', () => {
         const db = openModuleDatabase(databasePath(), migrations)
         db.prepare('INSERT INTO notes (text, done) VALUES (?, ?)').run('first', 1)
         expect(db.prepare('SELECT text, done FROM notes').all()).toEqual([{ text: 'first', done: 1 }])
         expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 })
+        expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
     })
 
     it('applies only the new migrations when the module adds some', () => {
@@ -65,7 +66,7 @@ describe('openModuleDatabase', () => {
             "CREATE TABLE lists_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT ''); INSERT INTO lists_new SELECT id, coalesce(name, '') FROM lists; DROP TABLE lists; ALTER TABLE lists_new RENAME TO lists"
         const rebuilt = openModuleDatabase(path, [...lists, rebuild])
         expect(rebuilt.prepare('SELECT count(*) AS total FROM items').get()).toEqual({ total: 2 })
-        expect(() => openModuleDatabase(path, [...lists, rebuild, 'DELETE FROM lists'])).toThrow('rows pointing at rows that do not exist')
+        expect(() => openModuleDatabase(path, [...lists, rebuild, 'DELETE FROM lists'])).toThrow('Migration 4 leaves 2 rows pointing at rows that do not exist')
     })
 
     it('refuses a database that ran more migrations than the module has', () => {
@@ -78,6 +79,7 @@ describe('openModuleDatabase', () => {
         const db = openModuleDatabase(databasePath(), migrations)
         const insert = db.prepare('INSERT INTO notes (text) VALUES (?)')
         expect(db.transaction(() => insert.run('committed').changes)).toBe(1)
+        expect(db.transaction(() => null)).toBeNull()
         expect(() =>
             db.transaction(() => {
                 insert.run('rolled back')
@@ -112,13 +114,23 @@ describe('openModuleDatabase', () => {
         const db = openModuleDatabase(databasePath(), migrations)
         db.exec("CREATE TRIGGER no_bad BEFORE INSERT ON notes WHEN NEW.text = 'bad' BEGIN SELECT RAISE(ROLLBACK, 'no bad notes'); END")
         const insert = db.prepare('INSERT INTO notes (text) VALUES (?)')
+        // toThrow with a text skips the text when the thrown value is not truthy, so the error is
+        // matched as an object.
+        const noBadNotes = expect.objectContaining({ message: expect.stringContaining('no bad notes') })
+        let ranAfterRollback = false
         expect(() =>
             db.transaction(() => {
                 insert.run('before')
-                expect(() => db.transaction(() => insert.run('bad'))).toThrow('no bad notes')
-                expect(() => insert.run('after')).toThrow('no bad notes')
+                expect(() => db.transaction(() => insert.run('bad'))).toThrow(noBadNotes)
+                expect(() => insert.run('after')).toThrow(noBadNotes)
+                expect(() =>
+                    db.transaction(() => {
+                        ranAfterRollback = true
+                    }),
+                ).toThrow(noBadNotes)
             }),
-        ).toThrow('no bad notes')
+        ).toThrow(noBadNotes)
+        expect(ranAfterRollback).toBe(false)
         expect(db.prepare('SELECT text FROM notes').all()).toEqual([])
         db.transaction(() => insert.run('later'))
         expect(db.prepare('SELECT text FROM notes').all()).toEqual([{ text: 'later' }])

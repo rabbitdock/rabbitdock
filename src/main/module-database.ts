@@ -77,6 +77,9 @@ class Connection implements ModuleDatabase {
             if (typeof result === 'object' && result !== null && 'then' in result) {
                 throw new Error('A transaction cannot wait for a promise, so its function must be synchronous')
             }
+            // Without this check the RELEASE would fail on the savepoint that SQLite's rollback removed,
+            // and the catch would throw the same error, so a mutant that drops it changes nothing.
+            // Stryker disable next-line all
             this.throwIfAborted()
             this.db.exec(`RELEASE ${name}`)
             return result
