@@ -180,10 +180,11 @@ test('a module backend runs in a process of its own and keeps its data', async (
         await expect(window.getByText('Events received: 1')).toBeVisible()
         expect(existsSync(join(userDataDir(), 'module-data', 'hello', 'data.sqlite'))).toBe(true)
 
-        // A crash fails only the call in flight, and the next call starts the backend again, which
-        // still has the greeting from before.
+        // A crash fails only the call in flight, with the main process's message and nothing of
+        // Electron's around it, and the next call starts the backend again, which still has the
+        // greeting from before.
         await window.getByRole('button', { name: 'Crash the backend' }).click()
-        await expect(reply).toHaveText(/^Failed: .*stopped/)
+        await expect(reply).toHaveText(/^Failed: The backend of hello stopped with code \d+$/)
         await ask.click()
         await expect(reply).toHaveText(/^Hello, page from process \d+, greeting 2$/)
         expect(await replyPid()).not.toBe(firstPid)
