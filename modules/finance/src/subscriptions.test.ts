@@ -15,6 +15,8 @@ describe('nextCharge', () => {
         ['a yearly charge that already passed this year', '2024-03-01', 'yearly', '2026-11-28', '2027-03-01'],
         ['a 29 February in a common year', '2024-02-29', 'yearly', '2025-01-01', '2025-02-28'],
         ['a 29 February in a leap year', '2024-02-29', 'yearly', '2027-06-01', '2028-02-29'],
+        ['a first monthly charge months away', '2027-03-05', 'monthly', '2026-11-28', '2027-03-05'],
+        ['a first yearly charge years away', '2029-06-01', 'yearly', '2026-11-28', '2029-06-01'],
     ] as const)('finds %s', (_name, chargeDate, period, today, expected) => {
         expect(nextCharge(chargeDate, period, today)).toBe(expected)
     })
@@ -60,6 +62,7 @@ describe('chargeOnOrBefore', () => {
         ['skips a 30th that stands in for the 31st', '2026-12-31', 'monthly', '2026-12-01', '2026-10-31'],
         ['goes back a year at a time', '2026-12-25', 'yearly', '2025-05-10', '2024-12-25'],
         ['finds a 29 February', '2028-02-29', 'yearly', '2027-03-01', '2024-02-29'],
+        ['goes back past the year 1000', '1000-01-31', 'monthly', '1000-01-15', '0999-12-31'],
     ] as const)('%s', (_name, next, period, date, expected) => {
         expect(chargeOnOrBefore(next, period, date)).toBe(expected)
     })
@@ -90,6 +93,8 @@ describe('parseAmount', () => {
         ['R$44,90', 4490],
         [' 44,90 ', 4490],
         ['1.000', 100000],
+        ['12.345', 1234500],
+        ['1.234.567,89', 123456789],
     ])('reads %j as %i cents', (text, cents) => {
         expect(parseAmount(text)).toBe(cents)
     })
@@ -105,10 +110,29 @@ describe('parseAmount', () => {
 
 describe('isDate', () => {
     it('accepts dates that exist', () => {
-        expect(['2026-11-28', '2024-02-29', '1999-12-31'].every(isDate)).toBe(true)
+        expect(['2026-11-28', '2024-02-29', '1999-12-31', '1000-01-01', '9999-12-31'].every(isDate)).toBe(true)
     })
 
-    it.each(['2026-02-29', '2026-13-01', '2026-04-31', '28/11/2026', '2026-1-5', '2026-11-28T00:00', '', 20261128, null])('refuses %s', (value) => {
+    // Text around a date stays out because of the anchors of the regular expression. Without them,
+    // x2026-11-28 and 2026-11-28T00:00 would make toISOString throw instead of returning false.
+    it.each([
+        '2026-02-29',
+        '2026-13-01',
+        '2026-00-10',
+        '2026-04-31',
+        '2026-04-00',
+        '0999-12-31',
+        '28/11/2026',
+        '2026-1-5',
+        '2026-11-28T00:00',
+        ' 2026-11-28',
+        'x2026-11-28',
+        '2026-11-28 ',
+        '',
+        20261128,
+        null,
+        { toString: () => '2026-11-28' },
+    ])('refuses %j', (value) => {
         expect(isDate(value)).toBe(false)
     })
 })

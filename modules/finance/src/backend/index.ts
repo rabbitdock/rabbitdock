@@ -57,7 +57,7 @@ function parseFields(params: unknown): SubscriptionFields {
     if (typeof params !== 'object' || params === null) throw new Error('A subscription must be an object')
     const { name, amount, period, chargeDate, paymentMethod, canceledOn } = params as Record<string, unknown>
     if (typeof name !== 'string' || name.trim() === '') throw new Error('A subscription needs a name')
-    if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0 || amount > MAX_AMOUNT) {
+    if (!isWholeNumber(amount) || amount <= 0 || amount > MAX_AMOUNT) {
         throw new Error(`The amount must be a whole number of cents, above zero and up to ${MAX_AMOUNT}`)
     }
     if (period !== 'monthly' && period !== 'yearly') throw new Error('The period must be monthly or yearly')
@@ -68,8 +68,14 @@ function parseFields(params: unknown): SubscriptionFields {
 }
 
 function parseId(id: unknown): number {
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new Error('A subscription id must be a whole number above zero')
+    if (!isWholeNumber(id) || id <= 0) throw new Error('A subscription id must be a whole number above zero')
     return id
+}
+
+// Number.isSafeInteger, which refuses anything that is not a number, with the type guard that
+// TypeScript's declaration of it lacks.
+function isWholeNumber(value: unknown): value is number {
+    return Number.isSafeInteger(value)
 }
 
 function values(fields: SubscriptionFields): SqlValue[] {

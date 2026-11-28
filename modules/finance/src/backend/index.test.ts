@@ -72,16 +72,24 @@ describe('the finance backend', () => {
         expect(await call('list')).toEqual([])
     })
 
-    it('refuses an id that does not exist', async () => {
+    it('refuses an id that does not exist or is not one', async () => {
         const { call } = await start()
         await expect(call('update', { id: 7, ...netflix })).rejects.toThrow('There is no subscription 7')
         await expect(call('remove', 7)).rejects.toThrow('There is no subscription 7')
-        await expect(call('remove', '7')).rejects.toThrow('whole number')
+        await expect(call('remove', '7')).rejects.toThrow('whole number above zero')
+        await expect(call('remove', 0)).rejects.toThrow('whole number above zero')
+        await expect(call('update', null)).rejects.toThrow('whole number above zero')
     })
 
     it('refuses a subscription that is not an object', async () => {
         const { call } = await start()
         await expect(call('create', 'Netflix')).rejects.toThrow('must be an object')
+        await expect(call('create', null)).rejects.toThrow('must be an object')
+    })
+
+    it('takes the largest amount it allows', async () => {
+        const { call } = await start()
+        expect(await call('create', { ...netflix, amount: 1_000_000_000 })).toMatchObject({ amount: 1_000_000_000 })
     })
 
     // Each case checks the message, because the database refuses some of them too, with a message

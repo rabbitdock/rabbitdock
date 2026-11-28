@@ -21,12 +21,12 @@ export interface Subscription extends SubscriptionFields {
     id: number
 }
 
-// True for a date that exists, written as YYYY-MM-DD.
+// True for a date that exists, written as YYYY-MM-DD, from the year 1000 on.
 export function isDate(value: unknown): value is string {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+    if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false
     const [year, month, day] = parts(value)
-    const date = new Date(Date.UTC(year, month - 1, day))
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    // A day that the month does not have rolls over into the next month, which changes the text.
+    return new Date(Date.UTC(year, month - 1, day)).toISOString().startsWith(value)
 }
 
 // The computer's date, in its own time zone.
@@ -37,7 +37,7 @@ export function localDate(date = new Date()): string {
 // The first charge on today or later. A charge on a day that a month does not have, like the 31st,
 // falls on the last day of that month, and the month after goes back to the original day.
 export function nextCharge(chargeDate: string, period: Period, today: string): string {
-    // With anything else the math gives NaN, and the loop below would never end.
+    // Anything else would come out as a date made of NaN.
     if (!isDate(chargeDate) || !isDate(today)) throw new Error(`Cannot find the next charge from ${chargeDate} on ${today}`)
     const [year, month, day] = parts(chargeDate)
     const [todayYear, todayMonth] = parts(today)
@@ -49,9 +49,10 @@ export function nextCharge(chargeDate: string, period: Period, today: string): s
         const chargeMonth = (months % 12) + 1
         return isoDate(chargeYear, chargeMonth, Math.min(day, daysInMonth(chargeYear, chargeMonth)))
     }
-    // Starts at the charge in today's month or just before it, so the loop runs at most twice.
+    // The charge in today's month, or the last one before it for a yearly period, unless the first
+    // charge is still to come. One step forward at most makes it today or later.
     let index = Math.max(0, Math.floor((todayYear * 12 + todayMonth - 1 - first) / step))
-    while (charge(index) < today) index++
+    if (charge(index) < today) index++
     return charge(index)
 }
 
@@ -117,5 +118,6 @@ function daysInMonth(year: number, month: number): number {
 }
 
 function isoDate(year: number, month: number, day: number): string {
+    // chargeOnOrBefore can go back past the year 1000, and a three-digit year would sort after it.
     return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
