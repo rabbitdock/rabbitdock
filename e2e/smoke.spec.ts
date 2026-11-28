@@ -1,14 +1,10 @@
-import { _electron as electron, expect, test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { launchApp, userDataDir } from './app'
 
 const APP_URL = 'rabbitdock://app/index.html'
-
-// A throwaway profile under test-results, so the test never touches the real one.
-function userDataDir() {
-    return test.info().outputPath('user-data')
-}
 
 // Puts modules where the app looks for installed ones. The example module from e2e/fixtures is
 // built by `npm run test:smoke`, and the other four are broken on purpose.
@@ -36,24 +32,6 @@ async function installTestModules() {
     // A real file two levels above a module's folder, so a refusal to serve it comes from the
     // protocol's checks and not from the file being missing.
     await writeFile(join(userDataDir(), 'outside.txt'), 'not part of any module')
-}
-
-// Opens the built app from out/, so run `npm run build` first. With RABBITDOCK_EXECUTABLE set to a
-// packaged app, such as dist/win-unpacked/RabbitDock.exe, it opens that app instead. Playwright
-// drives Electron through --inspect, so turning off the EnableNodeCliInspectArguments fuse would
-// break this mode.
-const packagedApp = process.env['RABBITDOCK_EXECUTABLE']
-
-function launchApp() {
-    return electron.launch({
-        ...(packagedApp ? { executablePath: packagedApp } : {}),
-        args: [...(packagedApp ? [] : ['.']), `--user-data-dir=${userDataDir()}`],
-        // The app loads ELECTRON_RENDERER_URL when it is set, so clear it to test the built files.
-        env: { ...process.env, ELECTRON_RENDERER_URL: '' } as Record<string, string>,
-        // On Linux, Playwright starts Electron with --no-sandbox unless chromiumSandbox is set.
-        // The app runs with the sandbox on, so the test does too.
-        chromiumSandbox: true,
-    })
 }
 
 test('the app opens its window and renders the shell', async () => {

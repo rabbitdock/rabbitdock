@@ -29,7 +29,7 @@ npm run dev
 | `npm run typecheck` | Type-checks without building |
 | `npm run lint` | Checks the code with Oxlint |
 | `npm run test:unit` | Runs the unit tests with Vitest |
-| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module and that it stays locked down. Run `npm run build` first |
+| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form works and that the app stays locked down. Run `npm run build` first |
 | `npm run dist` | Builds and packages the app for the current system into `dist/`, as an installer on Windows and an AppImage on Linux |
 | `npm run brand` | Regenerates the logo and icon files in `brand/` |
 
