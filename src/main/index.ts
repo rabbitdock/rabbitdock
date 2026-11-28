@@ -2,6 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, type ModuleInfo } from '../shared/modules'
+import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
@@ -42,12 +43,15 @@ function isAppUrl(url: string): boolean {
     }
 }
 
+// The system locale follows the regional format on Windows, while the page's own language follows
+// the system's language, so the preload gets it from here for the modules.
 function createWindow(): void {
     const window = new BrowserWindow({
         width: 1200,
         height: 800,
         webPreferences: {
             preload: join(__dirname, '../preload/index.js'),
+            additionalArguments: [`${SYSTEM_LOCALE_ARGUMENT}${app.getSystemLocale()}`],
         },
     })
 

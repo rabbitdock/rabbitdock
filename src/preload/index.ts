@@ -1,10 +1,13 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { CALL_MODULE_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, type RabbitdockApi } from '../shared/modules'
+import { systemLocaleFrom } from '../shared/system-locale'
 
 // The page reaches the main process only through these functions, each of which uses one fixed
 // channel, so the page cannot pick the channel or reach ipcRenderer itself. The event listener gets
-// the values only, never the IPC event object.
+// the values only, never the IPC event object. The page's own language, which follows the system's
+// language instead of its regional format, stands in for a locale the main process did not pass.
 const api: RabbitdockApi = {
+    systemLocale: systemLocaleFrom(process.argv, navigator.language),
     listModules: () => ipcRenderer.invoke(LIST_MODULES_CHANNEL),
     callModule: (moduleId, method, params) => ipcRenderer.invoke(CALL_MODULE_CHANNEL, moduleId, method, params),
     onModuleEvent: (listener) => {

@@ -6,7 +6,7 @@ import type { PartialStrykerOptions } from '@stryker-mutator/api/core'
 export default {
     testRunner: 'vitest',
     vitest: { configFile: 'vitest.config.mts' },
-    mutate: ['modules/*/src/**/*.ts', '!modules/*/src/**/*.test.ts', 'src/main/module-database.ts', 'src/main/module-manifest.mts', 'src/main/module-watch.ts', 'scripts/module-css.mts'],
+    mutate: ['modules/*/src/**/*.ts', '!modules/*/src/**/*.test.ts', 'src/main/module-database.ts', 'src/main/module-manifest.mts', 'src/main/module-watch.ts', 'src/shared/system-locale.ts', 'scripts/module-css.mts'],
     // Stryker copies the repository into .stryker-tmp, and the unit tests need none of these, while
     // dist holds the whole packaged app.
     ignorePatterns: ['/brand', '/dist', '/out', '/test-results'],

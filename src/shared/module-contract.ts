@@ -12,6 +12,10 @@ export interface BackendClient {
 // The props of the page a module's src/index.tsx default-exports.
 export interface ModulePageProps {
     backend: BackendClient
+    // The system's regional format, a BCP 47 tag like en-US or pt-BR, for writing numbers and dates
+    // the way the rest of the system does. On Windows it follows the regional format, which can
+    // differ from the language of the system.
+    locale: string
 }
 
 // What the app gives a module's backend, which runs in a process of its own.

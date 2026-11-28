@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SYSTEM_LOCALE_ARGUMENT, systemLocaleFrom } from '../src/shared/system-locale'
 import { launchApp, userDataDir } from './app'
 
 const APP_URL = 'rabbitdock://app/index.html'
@@ -113,6 +114,11 @@ test('installed modules show up in the sidebar and load their pages', async () =
         // The counter uses a hook, which only works when the module and the app share one React.
         await nav.getByRole('button', { name: 'Hello' }).click()
         await expect(window.getByRole('heading', { name: 'Hello from a module' })).toBeVisible()
+
+        // The page gets the system's regional format, as the main process reads it.
+        const systemLocale = await app.evaluate(({ app }) => app.getSystemLocale())
+        const fallback = await window.evaluate<string>('navigator.language')
+        await expect(window.getByText(/^Formats for /)).toHaveText(`Formats for ${systemLocaleFrom([`${SYSTEM_LOCALE_ARGUMENT}${systemLocale}`], fallback)}`)
 
         // The module's stylesheet styles its prefixed classes, and the hello:border-border it passes to
         // the app's Button wins over the Button's own transparent border. A sidebar button keeps its

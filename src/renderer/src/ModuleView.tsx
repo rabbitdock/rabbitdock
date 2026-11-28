@@ -11,7 +11,7 @@ export function ModuleView({ module }: { module: ModuleInfo }) {
     return (
         <ModuleBoundary name={module.name}>
             <Suspense fallback={<p className={statusClass}>Loading {module.name}...</p>}>
-                <Page backend={backend} />
+                <Page backend={backend} locale={window.rabbitdock.systemLocale} />
             </Suspense>
         </ModuleBoundary>
     )

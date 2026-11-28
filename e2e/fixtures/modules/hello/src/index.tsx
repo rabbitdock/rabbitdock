@@ -37,8 +37,8 @@ interface Greeting {
 // app run different copies of React, and the app's Button, whose classes come from the app's
 // stylesheet. The prefixed classes come from the module's own. The dialog and the select's list
 // render through portals, outside the module's page, and using them checks that Base UI's focus
-// handling works from a module.
-export default function HelloPage({ backend }: ModulePageProps) {
+// handling works from a module. It also shows the system locale the app passes.
+export default function HelloPage({ backend, locale }: ModulePageProps) {
     const [clicks, setClicks] = useState(0)
     const [reply, setReply] = useState('')
     const [events, setEvents] = useState(0)
@@ -93,6 +93,7 @@ export default function HelloPage({ backend }: ModulePageProps) {
             </Dialog>
             <p role="status">{reply}</p>
             <p>Events received: {events}</p>
+            <p>Formats for {locale}</p>
         </section>
     )
 }

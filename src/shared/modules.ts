@@ -11,6 +11,8 @@ export interface ModuleInfo {
 
 // The functions the preload gives the page as window.rabbitdock.
 export interface RabbitdockApi {
+    // The system's regional format, see ModulePageProps.locale in module-contract.ts.
+    systemLocale: string
     listModules(): Promise<ModuleInfo[]>
     // Runs a method of a module's backend, see BackendClient in module-contract.ts.
     callModule(moduleId: string, method: string, params?: unknown): Promise<unknown>
