@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchApp, userDataDir } from './app'
@@ -8,22 +8,30 @@ async function installFinance() {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
 }
 
-test('the finance module adds, edits and deletes expenses and sums them up', async () => {
+// Checks one of the summary's sums, with what it shows for a month and for a year.
+async function expectSum(window: Page, label: string, monthly: string, yearly: string) {
+    const sum = window.getByRole('group', { name: label, exact: true })
+    await expect(sum).toContainText(`${monthly} per month`)
+    await expect(sum).toContainText(`${yearly} per year`)
+}
+
+test('the finance module adds, edits and deletes income and expenses and sums them up', async () => {
     await installFinance()
     const app = await launchApp()
     try {
         const window = await app.firstWindow()
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await expect(window.getByText('No income yet.')).toBeVisible()
         await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
+        await expect(window.getByRole('region', { name: 'Summary' })).toBeHidden()
         const add = window.getByRole('button', { name: 'Add expense' })
         const dialog = window.getByRole('dialog')
         const netflix = window.getByRole('row', { name: /Netflix/ })
-        const monthly = window.getByRole('region', { name: 'Monthly total' })
-        const yearly = window.getByRole('region', { name: 'Yearly total' })
 
         // Mistakes show next to their fields, which a screen reader hears with them, and the first
         // one gets the focus.
         await add.click()
+        await expect(dialog.getByRole('heading', { name: 'Add a recurring expense' })).toBeVisible()
         const name = dialog.getByLabel('Name')
         await dialog.getByLabel('Amount').fill('abc')
         await dialog.getByRole('button', { name: 'Save' }).click()
@@ -41,11 +49,26 @@ test('the finance module adds, edits and deletes expenses and sums them up', asy
         await expect(dialog).toBeHidden()
         await expect(add).toBeFocused()
         await expect(netflix).toHaveText('NetflixR$ 44,90Monthly')
-        await expect(monthly).toContainText('R$ 44,90')
-        await expect(yearly).toContainText('R$ 538,80')
+        await expectSum(window, 'Income', 'R$ 0,00', 'R$ 0,00')
+        await expectSum(window, 'Expenses', 'R$ 44,90', 'R$ 538,80')
+        await expectSum(window, 'Left over', '-R$ 44,90', '-R$ 538,80')
+
+        // Income goes in its own list, and what is left over is what it leaves after the expenses.
+        const addIncome = window.getByRole('button', { name: 'Add income' })
+        await addIncome.click()
+        await expect(dialog.getByRole('heading', { name: 'Add income' })).toBeVisible()
+        await name.fill('Salary')
+        await dialog.getByLabel('Amount').fill('5.000,00')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(addIncome).toBeFocused()
+        await expect(window.getByRole('region', { name: 'Income' }).getByRole('row', { name: /Salary/ })).toHaveText('SalaryR$ 5.000,00Monthly')
+        await expect(window.getByRole('region', { name: 'Recurring expenses' }).getByRole('row', { name: /Salary/ })).toHaveCount(0)
+        await expectSum(window, 'Income', 'R$ 5.000,00', 'R$ 60.000,00')
+        await expectSum(window, 'Left over', 'R$ 4.955,10', 'R$ 59.461,20')
 
         // Editing starts from what was saved. The period can be any whole number of months, and the
-        // totals spread the amount over them.
+        // sums spread the amount over them.
         const edit = window.getByRole('button', { name: 'Edit Netflix' })
         await edit.click()
         await expect(dialog.getByLabel('Amount')).toHaveValue('44,90')
@@ -60,8 +83,8 @@ test('the finance module adds, edits and deletes expenses and sums them up', asy
         await expect(dialog).toBeHidden()
         await expect(edit).toBeFocused()
         await expect(netflix).toHaveText('NetflixR$ 44,90Every 3 months')
-        await expect(monthly).toContainText('R$ 14,97')
-        await expect(yearly).toContainText('R$ 179,60')
+        await expectSum(window, 'Expenses', 'R$ 14,97', 'R$ 179,60')
+        await expectSum(window, 'Left over', 'R$ 4.985,03', 'R$ 59.820,40')
 
         // Escape closes without saving.
         await edit.click()
@@ -72,7 +95,7 @@ test('the finance module adds, edits and deletes expenses and sums them up', asy
         await expect(netflix).toBeVisible()
 
         // Deleting asks first, with the focus on the safe answer, and the focus ends on the add
-        // button once the row is gone.
+        // button of the list once the row is gone.
         await edit.click()
         await dialog.getByRole('button', { name: 'Delete' }).click()
         await expect(dialog.getByRole('button', { name: 'Keep it' })).toBeFocused()
@@ -83,6 +106,7 @@ test('the finance module adds, edits and deletes expenses and sums them up', asy
         await expect(dialog).toBeHidden()
         await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
         await expect(add).toBeFocused()
+        await expectSum(window, 'Left over', 'R$ 5.000,00', 'R$ 60.000,00')
 
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')
         expect(errors.map((message) => message.text())).toEqual([])
@@ -112,8 +136,9 @@ test('the finance module sorts the expenses by the column whose header is clicke
         await add('Domain', '40,00', 'Yearly')
         await add('Bike checkup', '150,00', 'Every 6 months')
 
-        const names = window.getByRole('button', { name: /^Edit / })
-        const header = (name: string) => window.getByRole('columnheader', { name, exact: true })
+        const list = window.getByRole('region', { name: 'Recurring expenses' })
+        const names = list.getByRole('button', { name: /^Edit / })
+        const header = (name: string) => list.getByRole('columnheader', { name, exact: true })
         const sortBy = (name: string) => header(name).getByRole('button')
 
         // The list starts by name, which only the header of that column says.

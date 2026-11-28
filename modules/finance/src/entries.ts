@@ -1,29 +1,34 @@
-// The shape of an expense and the math on it, shared by the page and the backend.
+// The shape of an entry, which is income or a recurring expense, and the math on it, shared by the
+// page and the backend.
 
-// Up to R$ 10 million, so that a total of every expense stays a safe integer.
+// Up to R$ 10 million, so that a total of every entry stays a safe integer.
 export const MAX_AMOUNT = 1_000_000_000
 
 // The longest period, ten years.
 export const MAX_MONTHS = 120
 
-// What the page sends to create or update an expense.
-export interface ExpenseFields {
+export type Kind = 'income' | 'expense'
+
+// What the form edits, and what the page sends to update an entry, with its id.
+export interface EntryFields {
     name: string
     // In cents, of reais for now, the only currency.
     amount: number
-    // How many months each charge pays for, 1 for monthly and 12 for yearly.
+    // How many months each amount covers, 1 for monthly and 12 for yearly.
     months: number
 }
 
-export interface Expense extends ExpenseFields {
+// An entry keeps the kind it was created with.
+export interface Entry extends EntryFields {
     id: number
+    kind: Kind
 }
 
-// What the expenses cost in a month and in a year, in cents, with each amount spread over the
-// months it pays for and the sums taken to the nearest cent once.
-export function totals(expenses: readonly ExpenseFields[]): { monthly: number; yearly: number } {
+// What the entries come to in a month and in a year, in cents, with each amount spread over the
+// months it covers and the sums taken to the nearest cent once.
+export function totals(entries: readonly EntryFields[]): { monthly: number; yearly: number } {
     let monthly = 0
-    for (const { amount, months } of expenses) monthly += amount / months
+    for (const { amount, months } of entries) monthly += amount / months
     return { monthly: Math.round(monthly), yearly: Math.round(monthly * 12) }
 }
 

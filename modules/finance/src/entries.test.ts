@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { amountText, parseAmount, totals, type ExpenseFields } from './expenses'
+import { amountText, parseAmount, totals, type EntryFields } from './entries'
 
-const withFields = (fields: Partial<ExpenseFields>): ExpenseFields => ({ name: 'Netflix', amount: 4490, months: 1, ...fields })
+const withFields = (fields: Partial<EntryFields>): EntryFields => ({ name: 'Netflix', amount: 4490, months: 1, ...fields })
 
 describe('totals', () => {
     it('adds a twelfth of the yearly amounts to the month and twelve of the monthly ones to the year', () => {

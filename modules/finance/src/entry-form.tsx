@@ -3,14 +3,14 @@ import { Button, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Inp
 import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { formatMoney, formatPeriod } from './format'
-import { amountText, MAX_AMOUNT, MAX_MONTHS, parseAmount, type Expense, type ExpenseFields } from './expenses'
+import { amountText, MAX_AMOUNT, MAX_MONTHS, parseAmount, type Entry, type EntryFields, type Kind } from './entries'
 
 // The usual periods, and a choice that asks for any other number of months.
 const PRESETS = [1, 3, 6, 12]
 const OTHER = 'other'
 const PERIOD_ITEMS = [...PRESETS.map((months) => ({ value: String(months), label: formatPeriod(months) })), { value: OTHER, label: 'Other' }]
 
-// A whole number of months that an expense can take, or null.
+// A whole number of months that an entry can take, or null.
 function parseMonths(text: string): number | null {
     const months = /^\d+$/.test(text.trim()) ? Number(text) : 0
     return months >= 1 && months <= MAX_MONTHS ? months : null
@@ -18,23 +18,24 @@ function parseMonths(text: string): number | null {
 
 type Field = 'name' | 'amount' | 'months'
 
-interface ExpenseFormProps {
-    // The expense to edit, or null for a new one.
-    expense: Expense | null
+interface EntryFormProps {
+    // The entry to edit, or null for a new one of this kind.
+    entry: Entry | null
+    kind: Kind
     backend: BackendClient
     // Called with true while the form waits for the backend, and with false when it stops waiting.
     onSaving(saving: boolean): void
-    // Called once the backend saved or deleted the expense.
+    // Called once the backend saved or deleted the entry.
     onDone(): Promise<void>
 }
 
-// What the dialog that adds or edits an expense shows. It checks the fields before it sends
-// them, so that each mistake shows next to its field, and shows anything the backend still refuses
-// at the bottom.
-export function ExpenseForm({ expense, backend, onSaving, onDone }: ExpenseFormProps) {
-    const [name, setName] = useState(expense?.name ?? '')
-    const [amount, setAmount] = useState(expense ? amountText(expense.amount) : '')
-    const initialMonths = expense?.months ?? 1
+// What the dialog that adds or edits an entry shows. It checks the fields before it sends them, so
+// that each mistake shows next to its field, and shows anything the backend still refuses at the
+// bottom.
+export function EntryForm({ entry, kind, backend, onSaving, onDone }: EntryFormProps) {
+    const [name, setName] = useState(entry?.name ?? '')
+    const [amount, setAmount] = useState(entry ? amountText(entry.amount) : '')
+    const initialMonths = entry?.months ?? 1
     const [period, setPeriod] = useState(PRESETS.includes(initialMonths) ? String(initialMonths) : OTHER)
     const [otherMonths, setOtherMonths] = useState(PRESETS.includes(initialMonths) ? '' : String(initialMonths))
     const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
@@ -78,8 +79,8 @@ export function ExpenseForm({ expense, backend, onSaving, onDone }: ExpenseFormP
             document.getElementById(`${id}-${first}`)?.focus()
             return
         }
-        const fields: ExpenseFields = { name: name.trim(), amount: cents!, months: months! }
-        void send(expense ? 'update' : 'create', expense ? { ...fields, id: expense.id } : fields)
+        const fields: EntryFields = { name: name.trim(), amount: cents!, months: months! }
+        void send(entry ? 'update' : 'create', entry ? { ...fields, id: entry.id } : { ...fields, kind })
     }
 
     // The question replaces the first Delete button, so focus moves to the safe answer, and back to
@@ -107,7 +108,7 @@ export function ExpenseForm({ expense, backend, onSaving, onDone }: ExpenseFormP
         <form onSubmit={save} noValidate className="fin:grid fin:gap-4">
             <DialogHeader>
                 {/* Room for the dialog's close button, which sits over the corner. */}
-                <DialogTitle className="fin:pr-8">{expense ? `Edit ${expense.name}` : 'Add a recurring expense'}</DialogTitle>
+                <DialogTitle className="fin:pr-8">{entry ? `Edit ${entry.name}` : kind === 'income' ? 'Add income' : 'Add a recurring expense'}</DialogTitle>
                 <DialogDescription>Amounts are in reais.</DialogDescription>
             </DialogHeader>
             <Group>
@@ -155,12 +156,12 @@ export function ExpenseForm({ expense, backend, onSaving, onDone }: ExpenseFormP
                 </p>
             )}
             <DialogFooter className="fin:items-center">
-                {expense && !confirmingDelete && (
+                {entry && !confirmingDelete && (
                     <Button ref={deleteButton} type="button" variant="destructive" className="fin:mr-auto" disabled={busy} onClick={() => askToDelete(true)}>
                         Delete
                     </Button>
                 )}
-                {expense && confirmingDelete ? (
+                {entry && confirmingDelete ? (
                     <>
                         <p id={`${id}-delete-question`} className="fin:mr-auto fin:text-sm">
                             Delete it for good?
@@ -173,7 +174,7 @@ export function ExpenseForm({ expense, backend, onSaving, onDone }: ExpenseFormP
                             variant="destructive"
                             aria-describedby={`${id}-delete-question`}
                             disabled={busy}
-                            onClick={() => void send('remove', expense.id)}
+                            onClick={() => void send('remove', entry.id)}
                         >
                             Delete
                         </Button>
