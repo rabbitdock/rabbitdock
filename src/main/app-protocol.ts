@@ -16,10 +16,14 @@ export const APP_URL = `${APP_SCHEME}://${APP_HOST}/index.html`
 const CONTENT_SECURITY_POLICY =
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
 
-// A module's code is served under the app's own origin, so the Content-Security-Policy treats it
-// as the app's and needs no exception for it.
+// A module's code and stylesheet are served under the app's own origin, so the
+// Content-Security-Policy treats them as the app's and needs no exception for them.
 export function moduleEntryUrl(id: string): string {
     return `${APP_SCHEME}://${APP_HOST}/modules/${id}/index.js`
+}
+
+export function moduleStylesUrl(id: string): string {
+    return `${APP_SCHEME}://${APP_HOST}/modules/${id}/index.css`
 }
 
 // Must run before the app is ready. In dev the page comes from the Vite dev server, so loading a

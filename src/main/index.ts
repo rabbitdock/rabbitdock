@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { LIST_MODULES_CHANNEL, type ModuleInfo } from '../shared/modules'
-import { APP_URL, handleAppScheme, moduleEntryUrl, registerAppScheme } from './app-protocol'
+import { APP_URL, handleAppScheme, moduleEntryUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
@@ -46,7 +46,7 @@ void app.whenReady().then(async () => {
     lockDown(isAppUrl)
     handleFromApp(LIST_MODULES_CHANNEL, isAppUrl, (): ModuleInfo[] =>
         [...modules.values()]
-            .map(({ manifest: { id, name, version } }) => ({ id, name, version, entry: moduleEntryUrl(id) }))
+            .map(({ manifest: { id, name, version } }) => ({ id, name, version, entry: moduleEntryUrl(id), styles: moduleStylesUrl(id) }))
             .sort((a, b) => a.name.localeCompare(b.name)),
     )
     createWindow()

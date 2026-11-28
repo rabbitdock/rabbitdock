@@ -5,6 +5,8 @@ export interface ModuleInfo {
     version: string
     // The URL of the module's code, which the page loads with import().
     entry: string
+    // The URL of the module's stylesheet, which every module has.
+    styles: string
 }
 
 // The functions the preload gives the page as window.rabbitdock.

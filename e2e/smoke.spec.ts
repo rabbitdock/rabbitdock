@@ -128,10 +128,21 @@ test('installed modules show up in the sidebar and load their pages', async () =
         // and with a cssPrefix that another module already uses.
         await expect(nav.getByRole('button')).toHaveText(['Broken', 'Hello'])
         await expect(window.getByText('Choose a module in the sidebar.')).toBeVisible()
+        const sidebarPadding = 'getComputedStyle([...document.querySelectorAll("nav button")].find((b) => b.textContent === "Hello")).paddingLeft'
+        const sidebarPaddingBefore = await window.evaluate(sidebarPadding)
 
         // The counter uses a hook, which only works when the module and the app share one React.
         await nav.getByRole('button', { name: 'Hello' }).click()
         await expect(window.getByRole('heading', { name: 'Hello from a module' })).toBeVisible()
+
+        // The module's stylesheet styles its prefixed classes, and the hello:border-border it passes to
+        // the app's Button wins over the Button's own transparent border. A sidebar button keeps its
+        // padding, while the build's checks guard the rest of the app, see scripts/module-css.mts.
+        expect(await window.evaluate('getComputedStyle(document.querySelector("main h2")).fontSize')).toBe('18px')
+        expect(await window.evaluate('getComputedStyle(document.querySelector("main button")).borderTopColor')).toBe(
+            await window.evaluate('getComputedStyle(document.querySelector("aside")).borderRightColor'),
+        )
+        expect(await window.evaluate(sidebarPadding)).toBe(sidebarPaddingBefore)
         const counter = window.getByRole('button', { name: /^Clicked/ })
         await counter.click()
         await counter.click()
