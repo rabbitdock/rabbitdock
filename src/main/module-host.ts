@@ -1,11 +1,18 @@
 // Runs one module's backend in a utility process of its own, see module-backends.ts. The main
 // process sends a start message and then one message per call, which this answers by id.
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import type { Backend, BackendMethods } from '../shared/module-contract'
 import type { FromBackendHost, ToBackendHost } from './backend-messages'
+import { openModuleDatabase, type ModuleDatabase } from './module-database'
 
 const require = createRequire(__filename)
 let methods: Promise<BackendMethods> | undefined
+let database: ModuleDatabase | undefined
+
+// Closes the database when the process ends on its own. A killed process leaves it to SQLite's
+// journal, which keeps the file whole.
+process.on('exit', () => database?.close())
 
 function send(message: FromBackendHost): void {
     process.parentPort.postMessage(message)
@@ -27,7 +34,11 @@ async function start(backendPath: string, dataDir: string): Promise<BackendMetho
     const loaded: unknown = require(backendPath)
     const backend = typeof loaded === 'function' ? loaded : (loaded as { default?: unknown } | null)?.default
     if (typeof backend !== 'function') throw new Error('The backend does not export a function')
-    return (backend as Backend)({ dataDir, emit: (event, data) => send({ type: 'event', event, data }) })
+    return (backend as Backend)({
+        dataDir,
+        emit: (event, data) => send({ type: 'event', event, data }),
+        database: (migrations) => (database ??= openModuleDatabase(join(dataDir, 'data.sqlite'), migrations)),
+    })
 }
 
 async function answer(id: number, method: string, params: unknown): Promise<void> {

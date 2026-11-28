@@ -20,6 +20,36 @@ export interface BackendContext {
     dataDir: string
     // Sends an event to the module's page.
     emit(event: string, data?: unknown): void
+    // Opens the module's SQLite database in dataDir and applies the migrations it has not applied
+    // yet, each in a transaction. Migrations only ever get appended, because changing one that
+    // already ran has no effect on existing databases. Foreign keys are off while they run, so that
+    // a migration can rebuild a table, which also means that ON DELETE does nothing there and a
+    // migration that deletes rows has to delete the rows that point to them too. A database that ran
+    // more migrations than the list holds, because the module went back to an older version, does
+    // not open. Later calls return the same database.
+    database(migrations: readonly string[]): Database
+}
+
+export type SqlValue = null | number | bigint | string | Uint8Array
+
+// Values for the ? placeholders, in order, or one object for named ones like $name.
+export type SqlParameters = SqlValue[] | [Record<string, SqlValue>]
+
+export interface Statement {
+    run(...parameters: SqlParameters): { changes: number | bigint; lastInsertRowid: number | bigint }
+    get(...parameters: SqlParameters): Record<string, SqlValue> | undefined
+    all(...parameters: SqlParameters): Record<string, SqlValue>[]
+}
+
+// The part of node:sqlite's DatabaseSync that modules use, so the contract does not change with it.
+export interface Database {
+    exec(sql: string): void
+    prepare(sql: string): Statement
+    // Runs fn in a transaction, committed when fn returns and rolled back when it throws. fn must be
+    // synchronous, because the transaction cannot wait for a promise, and transactions can nest.
+    // When SQLite rolls back the whole transaction on its own, after a RAISE(ROLLBACK) for example,
+    // every open transaction fails with that error, even if fn catches it.
+    transaction<T>(fn: () => T): T
 }
 
 // The methods the module's page can call. Params and results cross processes, so they must be

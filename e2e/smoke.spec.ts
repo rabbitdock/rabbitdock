@@ -161,7 +161,7 @@ test('installed modules show up in the sidebar and load their pages', async () =
     }
 })
 
-test('a module backend runs in a process of its own', async () => {
+test('a module backend runs in a process of its own and keeps its data', async () => {
     await installTestModules()
     const app = await launchApp()
     try {
@@ -169,21 +169,23 @@ test('a module backend runs in a process of its own', async () => {
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Hello' }).click()
         const reply = window.getByRole('status')
         const ask = window.getByRole('button', { name: 'Ask the backend' })
-        const replyPid = async () => Number(/(\d+)$/.exec((await reply.textContent()) ?? '')?.[1])
+        const replyPid = async () => Number(/process (\d+)/.exec((await reply.textContent()) ?? '')?.[1])
 
-        // The reply comes from a process other than the app's, which made the module's data folder.
+        // The reply comes from a process other than the app's, which keeps the module's database in
+        // the module's data folder.
         await ask.click()
-        await expect(reply).toHaveText(/^Hello, page from process \d+$/)
+        await expect(reply).toHaveText(/^Hello, page from process \d+, greeting 1$/)
         const firstPid = await replyPid()
         expect(firstPid).not.toBe(await app.evaluate(() => process.pid))
         await expect(window.getByText('Events received: 1')).toBeVisible()
-        expect(existsSync(join(userDataDir(), 'module-data', 'hello'))).toBe(true)
+        expect(existsSync(join(userDataDir(), 'module-data', 'hello', 'data.sqlite'))).toBe(true)
 
-        // A crash fails only the call in flight, and the next call starts the backend again.
+        // A crash fails only the call in flight, and the next call starts the backend again, which
+        // still has the greeting from before.
         await window.getByRole('button', { name: 'Crash the backend' }).click()
         await expect(reply).toHaveText(/^Failed: .*stopped/)
         await ask.click()
-        await expect(reply).toHaveText(/^Hello, page from process \d+$/)
+        await expect(reply).toHaveText(/^Hello, page from process \d+, greeting 2$/)
         expect(await replyPid()).not.toBe(firstPid)
 
         // The page reaches only the backend's own methods, and only for a module that has a backend.
