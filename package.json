@@ -41,6 +41,7 @@
         "electron-builder": "^26.18.0",
         "electron-vite": "^6.0.0",
         "lightningcss": "^1.33.0",
+        "lucide-react": "^1.72.0",
         "opentype.js": "^2.0.0",
         "oxlint": "^1.95.0",
         "react": "^19.3.1",

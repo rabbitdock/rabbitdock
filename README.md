@@ -47,7 +47,7 @@ it, run `npm run install:module -- modules/finance` and start the app with `npm 
 ## Stack
 
 Electron, React and TypeScript, built with electron-vite and styled with Tailwind CSS, with
-components from shadcn/ui on Base UI.
+components from shadcn/ui on Base UI and icons from Lucide.
 
 ## License
 

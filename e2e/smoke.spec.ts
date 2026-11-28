@@ -148,6 +148,25 @@ test('installed modules show up in the sidebar and load their pages', async () =
         await counter.click()
         await counter.click()
         await expect(counter).toHaveText('Clicked 2 times')
+
+        // The app's dialog and the select's list render outside the module's page, through portals,
+        // and still get the app's styles within the Content-Security-Policy. Filling the dialog in
+        // and closing it with Escape checks that Base UI's focus handling works from a module.
+        const background = await window.evaluate<string>('getComputedStyle(document.body).backgroundColor')
+        const open = window.getByRole('button', { name: 'Open a dialog' })
+        await open.click()
+        const dialog = window.getByRole('dialog', { name: 'A dialog from the app' })
+        await expect(dialog).toHaveCSS('background-color', background)
+        await dialog.getByLabel('Name').fill('Ada')
+        const color = dialog.getByRole('combobox', { name: 'Color' })
+        await expect(color).toHaveText('Pick a color')
+        await color.click()
+        await expect(window.locator('[data-slot="select-content"]')).toHaveCSS('background-color', background)
+        await window.getByRole('option', { name: 'Blue' }).click()
+        await expect(color).toHaveText('Blue')
+        await window.keyboard.press('Escape')
+        await expect(dialog).toBeHidden()
+        await expect(open).toBeFocused()
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')
         expect(errors.map((message) => message.text())).toEqual([])
 
