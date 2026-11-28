@@ -2,3 +2,5 @@ node_modules/
 /out/
 /dist/
 /test-results/
+/reports/
+/.stryker-tmp/

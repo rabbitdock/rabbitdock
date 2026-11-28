@@ -20,6 +20,7 @@
         "typecheck": "tsc -b",
         "lint": "oxlint",
         "test:unit": "vitest run",
+        "test:mutation": "stryker run stryker.config.mts",
         "test:smoke": "install-electron && npm run build:module -- e2e/fixtures/modules/hello && npm run build:module -- modules/finance && playwright test",
         "dist": "npm run build && electron-builder --publish never",
         "brand": "node scripts/build-brand.mts"
@@ -28,6 +29,8 @@
         "@base-ui/react": "^1.9.0",
         "@playwright/test": "^1.65.1",
         "@resvg/resvg-js": "^2.6.2",
+        "@stryker-mutator/core": "^10.1.1",
+        "@stryker-mutator/vitest-runner": "^10.1.1",
         "@tailwindcss/node": "^4.3.5",
         "@tailwindcss/oxide": "^4.3.5",
         "@tailwindcss/vite": "^4.3.5",

@@ -1,0 +1,22 @@
+import type { PartialStrykerOptions } from '@stryker-mutator/api/core'
+
+// Mutation testing for the code the unit tests cover, which `npm run test:mutation` runs locally
+// and CI does not, because it takes minutes. Code that only runs inside Electron, like the module
+// backends' processes, is left to the smoke tests.
+export default {
+    testRunner: 'vitest',
+    vitest: { configFile: 'vitest.config.mts' },
+    mutate: ['modules/*/src/**/*.ts', '!modules/*/src/**/*.test.ts', 'src/main/module-database.ts', 'src/main/module-manifest.mts', 'scripts/module-css.mts'],
+    // Stryker copies the repository into .stryker-tmp, and the unit tests need none of these, while
+    // dist holds the whole packaged app.
+    ignorePatterns: ['/brand', '/dist', '/out', '/test-results'],
+    // Stryker rewrites tsconfig.json in its copy with the TypeScript compiler's JavaScript API, which
+    // TypeScript 7 no longer has. The rewrite only fixes paths that leave the repository, which
+    // these tsconfigs do not have, and a tsconfigFile that does not exist skips it.
+    tsconfigFile: 'no-tsconfig-for-stryker.json',
+    // Runs again only the mutants in code or tests that changed since reports/stryker-incremental.json.
+    // It does not see a new test for code that did not change, nor changes in what the code reads,
+    // like Tailwind or the app's CSS, so run with --force after those.
+    incremental: true,
+    reporters: ['clear-text', 'progress', 'html'],
+} satisfies PartialStrykerOptions
