@@ -7,5 +7,10 @@
         }
     },
     "files": [],
-    "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.web.json" }, { "path": "./tsconfig.modules.json" }]
+    "references": [
+        { "path": "./tsconfig.node.json" },
+        { "path": "./tsconfig.web.json" },
+        { "path": "./tsconfig.modules.json" },
+        { "path": "./tsconfig.backends.json" }
+    ]
 }

@@ -1,17 +1,17 @@
 import { Component, Suspense, type ReactNode } from 'react'
 import type { ModuleInfo } from '../../shared/modules'
-import { modulePage } from './modules'
+import { loadModule } from './modules'
 
 const statusClass = 'p-6 text-muted-foreground'
 
 // Shows an installed module's page. When a module fails to load or throws, only its page turns
 // into a message and the rest of the app keeps working.
 export function ModuleView({ module }: { module: ModuleInfo }) {
-    const Page = modulePage(module)
+    const { Page, backend } = loadModule(module)
     return (
         <ModuleBoundary name={module.name}>
             <Suspense fallback={<p className={statusClass}>Loading {module.name}...</p>}>
-                <Page />
+                <Page backend={backend} />
             </Suspense>
         </ModuleBoundary>
     )

@@ -1,4 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
+import type { BackendClient, ModulePageProps } from '../../shared/module-contract'
 import type { ModuleInfo, RabbitdockApi } from '../../shared/modules'
 
 declare global {
@@ -11,7 +12,12 @@ declare global {
 // The main process reads the installed modules once at startup, so the list is asked for once.
 export const installedModules: Promise<ModuleInfo[]> = window.rabbitdock.listModules()
 
-const pages = new Map<string, LazyExoticComponent<ComponentType>>()
+export interface LoadedModule {
+    Page: LazyExoticComponent<ComponentType<ModulePageProps>>
+    backend: BackendClient
+}
+
+const loaded = new Map<string, LoadedModule>()
 
 // The module's stylesheet goes after the app's, because a module's classes override the classes of
 // the app's components only by coming later. A stylesheet that fails to load fails the module.
@@ -26,22 +32,52 @@ function loadStylesheet(url: string): Promise<void> {
     })
 }
 
-// Returns the module's page, which loads the module's stylesheet and code the first time it renders
-// and only shows once both arrived, so it never appears unstyled. The page is kept, so coming back to
-// a module loads nothing again.
-export function modulePage(module: ModuleInfo): LazyExoticComponent<ComponentType> {
-    let page = pages.get(module.id)
-    if (!page) {
-        page = lazy(async () => {
+// One listener for the events of every backend, which hands each to the listeners of its module,
+// instead of one IPC listener per call to on().
+type EventListener = (moduleId: string, event: string, data: unknown) => void
+const eventListeners = new Set<EventListener>()
+let listening = false
+
+function onModuleEvent(listener: EventListener): () => void {
+    if (!listening) {
+        window.rabbitdock.onModuleEvent((moduleId, event, data) => {
+            for (const forward of eventListeners) forward(moduleId, event, data)
+        })
+        listening = true
+    }
+    eventListeners.add(listener)
+    return () => {
+        eventListeners.delete(listener)
+    }
+}
+
+function backendClient(moduleId: string): BackendClient {
+    return {
+        call: (method, params) => window.rabbitdock.callModule(moduleId, method, params),
+        on: (event, listener) =>
+            onModuleEvent((source, name, data) => {
+                if (source === moduleId && name === event) listener(data)
+            }),
+    }
+}
+
+// Returns the module's page and the client for its backend. The page loads the module's stylesheet
+// and code the first time it renders and only shows once both arrived, so it never appears
+// unstyled. Both are kept, so coming back to a module loads nothing again.
+export function loadModule(module: ModuleInfo): LoadedModule {
+    let entry = loaded.get(module.id)
+    if (!entry) {
+        const Page = lazy(async () => {
             const [, code] = await Promise.all([loadStylesheet(module.styles), import(/* @vite-ignore */ module.entry)])
             const { default: exported } = code as { default?: unknown }
             // A page is a function component or one of the objects that memo and forwardRef return.
             // An object that only looks like one makes React throw on render, which the boundary catches.
             const isPage = typeof exported === 'function' || (typeof exported === 'object' && exported !== null && '$$typeof' in exported)
             if (!isPage) throw new Error(`The module ${module.id} does not export a page`)
-            return { default: exported as ComponentType }
+            return { default: exported as ComponentType<ModulePageProps> }
         })
-        pages.set(module.id, page)
+        entry = { Page, backend: backendClient(module.id) }
+        loaded.set(module.id, entry)
     }
-    return page
+    return entry
 }

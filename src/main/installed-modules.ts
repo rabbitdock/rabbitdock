@@ -1,10 +1,12 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseManifest, type ModuleManifest } from './module-manifest.mts'
 
 export interface InstalledModule {
     manifest: ModuleManifest
     dir: string
+    // The module's backend.cjs, when it has a backend.
+    backend: string | undefined
 }
 
 // Reads the modules installed in modulesDir, where each module has a folder named after its id.
@@ -32,7 +34,9 @@ export async function readInstalledModules(modulesDir: string): Promise<Map<stri
             const owner = prefixes.get(manifest.cssPrefix)
             if (owner) throw new Error(`the cssPrefix ${manifest.cssPrefix} is already used by ${owner}`)
             prefixes.set(manifest.cssPrefix, manifest.id)
-            modules.set(manifest.id, { manifest, dir })
+            const backend = join(dir, 'backend.cjs')
+            const hasBackend = await access(backend).then(() => true, () => false)
+            modules.set(manifest.id, { manifest, dir, backend: hasBackend ? backend : undefined })
         } catch (error) {
             console.warn(`Skipping the module in ${dir}: ${(error as Error).message}`)
         }

@@ -1,12 +1,17 @@
 import { app, BrowserWindow } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { LIST_MODULES_CHANNEL, type ModuleInfo } from '../shared/modules'
+import { CALL_MODULE_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
+import { ModuleBackends } from './module-backends'
+import moduleHostPath from './module-host?modulePath'
+
+// A backend method name, which the page sends and the backend looks up as a property.
+const METHOD_NAME = /^[A-Za-z_$][\w$]*$/
 
 // Outside a packaged app, which means `npm run dev` and `npm run preview`, the app keeps its data in
 // a profile of its own. A --user-data-dir switch, which the smoke tests pass, still wins. setPath
@@ -60,5 +65,17 @@ void app.whenReady().then(async () => {
             .map(({ manifest: { id, name, version } }) => ({ id, name, version, entry: moduleEntryUrl(id), styles: moduleStylesUrl(id) }))
             .sort((a, b) => a.name.localeCompare(b.name)),
     )
+
+    // Each module's data goes in module-data/<id>, apart from its code in modules/<id>, so that an
+    // update can replace the code folder whole.
+    const backends = new ModuleBackends(moduleHostPath, join(app.getPath('userData'), 'module-data'), (moduleId, event, data) => {
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
+    })
+    handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {
+        const module = typeof moduleId === 'string' ? modules.get(moduleId) : undefined
+        if (!module?.backend) throw new Error(`There is no backend for the module ${String(moduleId)}`)
+        if (typeof method !== 'string' || !METHOD_NAME.test(method)) throw new Error(`${String(method)} is not a method name`)
+        return backends.call(module.manifest.id, module.backend, method, params)
+    })
     createWindow()
 })

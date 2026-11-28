@@ -13,11 +13,14 @@
         "skipLibCheck": true,
         // The app's components reach a module through @rabbitdock/ui at runtime, see
         // scripts/build-module.mts. For types, the alias points at the app's source, which in turn
-        // needs the app's @ alias.
+        // needs the app's @ alias. @rabbitdock/contract only has types.
         "paths": {
             "@rabbitdock/ui": ["./src/renderer/src/host-ui.ts"],
+            "@rabbitdock/contract": ["./src/shared/module-contract.ts"],
             "@/*": ["./src/renderer/src/*"]
         }
     },
-    "include": ["e2e/fixtures/modules/*/src/**/*"]
+    "include": ["e2e/fixtures/modules/*/src/**/*"],
+    // A module's backend runs on Node, see tsconfig.backends.json.
+    "exclude": ["e2e/fixtures/modules/*/src/backend/**/*"]
 }

@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -155,6 +156,41 @@ test('installed modules show up in the sidebar and load their pages', async () =
         await expect(window.getByRole('alert')).toHaveText('Broken failed to load.')
         await nav.getByRole('button', { name: 'Hello' }).click()
         await expect(window.getByRole('heading', { name: 'Hello from a module' })).toBeVisible()
+    } finally {
+        await app.close()
+    }
+})
+
+test('a module backend runs in a process of its own', async () => {
+    await installTestModules()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Hello' }).click()
+        const reply = window.getByRole('status')
+        const ask = window.getByRole('button', { name: 'Ask the backend' })
+        const replyPid = async () => Number(/(\d+)$/.exec((await reply.textContent()) ?? '')?.[1])
+
+        // The reply comes from a process other than the app's, which made the module's data folder.
+        await ask.click()
+        await expect(reply).toHaveText(/^Hello, page from process \d+$/)
+        const firstPid = await replyPid()
+        expect(firstPid).not.toBe(await app.evaluate(() => process.pid))
+        await expect(window.getByText('Events received: 1')).toBeVisible()
+        expect(existsSync(join(userDataDir(), 'module-data', 'hello'))).toBe(true)
+
+        // A crash fails only the call in flight, and the next call starts the backend again.
+        await window.getByRole('button', { name: 'Crash the backend' }).click()
+        await expect(reply).toHaveText(/^Failed: .*stopped/)
+        await ask.click()
+        await expect(reply).toHaveText(/^Hello, page from process \d+$/)
+        expect(await replyPid()).not.toBe(firstPid)
+
+        // The page reaches only the backend's own methods, and only for a module that has a backend.
+        const call = (moduleId: string, method: string) =>
+            window.evaluate(`window.rabbitdock.callModule(${JSON.stringify(moduleId)}, ${JSON.stringify(method)}).then(() => "called", (error) => error.message)`)
+        expect(await call('hello', 'toString')).toMatch(/has no method toString/)
+        expect(await call('broken', 'greet')).toMatch(/no backend for the module broken/)
     } finally {
         await app.close()
     }

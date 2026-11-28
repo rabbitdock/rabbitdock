@@ -11,7 +11,11 @@
 // cssPrefix. The build fails when the stylesheet holds a rule that could reach beyond the module,
 // see scripts/module-css.mts. A module cannot bring images or fonts, because library mode inlines
 // them as `data:` URLs, which the Content-Security-Policy blocks.
-import { copyFile, readdir, readFile } from 'node:fs/promises'
+//
+// A module with a src/backend/index.ts also gets a backend.cjs, bundled with everything it imports
+// except Node's own modules, because an installed module has no node_modules. The app runs it in a
+// process of its own, see src/main/module-backends.ts.
+import { access, copyFile, readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, relative, resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
@@ -135,6 +139,24 @@ if (problems.length > 0) {
 const unprefixed = await findUnprefixedClasses(sourceDir, tokensImport)
 if (unprefixed.length > 0) {
     console.warn(`${manifest.id} seems to use classes without its prefix, which get no styles: ${unprefixed.join(' ')}`)
+}
+
+const backendEntry = join(sourceDir, 'backend', 'index.ts')
+if (await access(backendEntry).then(() => true, () => false)) {
+    await build({
+        configFile: false,
+        root: moduleDir,
+        logLevel: 'warn',
+        ssr: { noExternal: true },
+        build: {
+            ssr: backendEntry,
+            outDir,
+            emptyOutDir: false,
+            target: 'node24',
+            // Strict mode makes a method that loses its this throw instead of reading globalThis.
+            rolldownOptions: { output: { format: 'cjs', entryFileNames: 'backend.cjs', strict: true } },
+        },
+    })
 }
 
 await copyFile(join(moduleDir, 'manifest.json'), join(outDir, 'manifest.json'))

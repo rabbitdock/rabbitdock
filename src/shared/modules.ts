@@ -12,6 +12,12 @@ export interface ModuleInfo {
 // The functions the preload gives the page as window.rabbitdock.
 export interface RabbitdockApi {
     listModules(): Promise<ModuleInfo[]>
+    // Runs a method of a module's backend, see BackendClient in module-contract.ts.
+    callModule(moduleId: string, method: string, params?: unknown): Promise<unknown>
+    // Listens to the events of every module's backend until the returned function is called.
+    onModuleEvent(listener: (moduleId: string, event: string, data: unknown) => void): () => void
 }
 
 export const LIST_MODULES_CHANNEL = 'modules:list'
+export const CALL_MODULE_CHANNEL = 'modules:call'
+export const MODULE_EVENT_CHANNEL = 'modules:event'

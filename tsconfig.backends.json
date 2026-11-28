@@ -1,0 +1,19 @@
+{
+    "compilerOptions": {
+        "noEmit": true,
+        "tsBuildInfoFile": "node_modules/.tmp/tsconfig.backends.tsbuildinfo",
+        "strict": true,
+        "target": "ES2025",
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        // A module's backend runs on Node in a process of its own, with no page around it.
+        "lib": ["ES2025"],
+        "types": ["node"],
+        "isolatedModules": true,
+        "skipLibCheck": true,
+        "paths": {
+            "@rabbitdock/contract": ["./src/shared/module-contract.ts"]
+        }
+    },
+    "include": ["e2e/fixtures/modules/*/src/backend/**/*"]
+}
