@@ -1,8 +1,5 @@
 import type { Backend, SqlValue } from '@rabbitdock/contract'
-import { isDate, type Period, type Subscription, type SubscriptionFields } from '../subscriptions'
-
-// Up to R$ 10 million, so that a total of every subscription stays a safe integer.
-const MAX_AMOUNT = 1_000_000_000
+import { isDate, MAX_AMOUNT, type Period, type Subscription, type SubscriptionFields } from '../subscriptions'
 
 // Only ever appended, see BackendContext.database in the module contract. The checks repeat
 // parseFields for whatever else may write rows one day, because a charge date that is not a date
