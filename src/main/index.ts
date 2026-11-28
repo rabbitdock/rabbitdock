@@ -1,10 +1,21 @@
 import { app, BrowserWindow } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { LIST_MODULES_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
+import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
+
+// Outside a packaged app, which means `npm run dev` and `npm run preview`, the app keeps its data in
+// a profile of its own. A --user-data-dir switch, which the smoke tests pass, still wins. setPath
+// needs the folder to exist and has to run before anything reads userData.
+if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
+    const devProfile = join(app.getPath('appData'), DEV_PROFILE_FOLDER)
+    mkdirSync(devProfile, { recursive: true })
+    app.setPath('userData', devProfile)
+}
 
 // In dev, electron-vite serves the renderer with HMR and passes its URL in this variable. An empty
 // value counts as unset.

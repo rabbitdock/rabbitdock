@@ -24,6 +24,7 @@ npm run dev
 | `npm run dev` | Starts the app, with HMR in the renderer |
 | `npm run build` | Type-checks and builds into `out/` |
 | `npm run build:module -- <folder>` | Builds the module in that folder into `out/modules/<id>/`, apart from the app |
+| `npm run install:module -- <folder>` | Builds the module in that folder and installs it in the development profile. Restart the app to load it |
 | `npm run preview` | Builds the app and starts the built version |
 | `npm run typecheck` | Type-checks without building |
 | `npm run lint` | Checks the code with Oxlint |
@@ -32,9 +33,10 @@ npm run dev
 | `npm run dist` | Builds and packages the app for the current system into `dist/`, as an installer on Windows and an AppImage on Linux |
 | `npm run brand` | Regenerates the logo and icon files in `brand/` |
 
-The first command that starts the app downloads the Electron binary. To run the smoke test against
-the packaged app, set `RABBITDOCK_EXECUTABLE` to its executable, such as
-`dist/win-unpacked/RabbitDock.exe`.
+The first command that starts the app downloads the Electron binary. `npm run dev` and
+`npm run preview` keep the app's data in a development profile, a `RabbitDock Dev` folder next to
+the installed app's, so they never touch it. To run the smoke test against the packaged app, set
+`RABBITDOCK_EXECUTABLE` to its executable, such as `dist/win-unpacked/RabbitDock.exe`.
 
 ## Stack
 
