@@ -9,10 +9,12 @@ export interface InstalledModule {
 
 // Reads the modules installed in modulesDir, where each module has a folder named after its id.
 // A folder whose manifest is missing or invalid is skipped with a warning, so one broken module
-// does not keep the others from loading. Anything that is not a plain folder, such as a link in
-// place of a module's folder, is ignored.
+// does not keep the others from loading, and so is a module whose cssPrefix another one already
+// uses. Anything that is not a plain folder, such as a link in place of a module's folder, is
+// ignored.
 export async function readInstalledModules(modulesDir: string): Promise<Map<string, InstalledModule>> {
     const modules = new Map<string, InstalledModule>()
+    const prefixes = new Map<string, string>()
     let entries
     try {
         entries = await readdir(modulesDir, { withFileTypes: true })
@@ -27,6 +29,9 @@ export async function readInstalledModules(modulesDir: string): Promise<Map<stri
         try {
             const manifest = parseManifest(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')))
             if (manifest.id !== entry.name) throw new Error(`the id is ${manifest.id} but the folder is ${entry.name}`)
+            const owner = prefixes.get(manifest.cssPrefix)
+            if (owner) throw new Error(`the cssPrefix ${manifest.cssPrefix} is already used by ${owner}`)
+            prefixes.set(manifest.cssPrefix, manifest.id)
             modules.set(manifest.id, { manifest, dir })
         } catch (error) {
             console.warn(`Skipping the module in ${dir}: ${(error as Error).message}`)

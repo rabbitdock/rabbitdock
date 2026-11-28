@@ -1,0 +1,18 @@
+/* The semantic tokens, shared by the shell and the modules. It only maps Tailwind theme keys to the
+   variables that theme.css defines on :root, so a module that imports it reads the shell's values
+   and defines none of its own. It holds no @font-face and no rules, which a module must not ship. */
+@theme {
+    --font-sans: "Inter", system-ui, sans-serif;
+}
+
+/* inline makes the classes read the variables in theme.css, so they follow the system theme. */
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-border: var(--border);
+    --color-sidebar: var(--sidebar);
+    --color-accent: var(--accent);
+    --color-selection: var(--selection);
+    --color-ring: var(--ring);
+}

@@ -3,8 +3,10 @@
    text colors are the brand's mono colors and the steel blue is the rabbit color, both from
    brand/README.md. The grays around them were picked to match.
 
-   When a shadcn/ui component is added, define here the tokens its classes use, for both themes.
-   The CLI does not add them, and Tailwind silently generates nothing for a color it does not know. */
+   When a shadcn/ui component is added, define the tokens its classes use, with their values here
+   for both themes and their Tailwind keys in tokens.css. The CLI does not add them, and Tailwind
+   silently generates nothing for a color it does not know. */
+@import "./tokens.css";
 
 /* Inter 4.1 from https://github.com/rsms/inter. Its license is in src/renderer/public, which Vite
    copies into the build, so it ships with the app as the license requires. */
@@ -42,20 +44,4 @@
         --selection: #33404d;
         --ring: #86a0bc;
     }
-}
-
-@theme {
-    --font-sans: "Inter", system-ui, sans-serif;
-}
-
-/* inline makes the classes read the variables above, so they follow the system theme. */
-@theme inline {
-    --color-background: var(--background);
-    --color-foreground: var(--foreground);
-    --color-muted-foreground: var(--muted-foreground);
-    --color-border: var(--border);
-    --color-sidebar: var(--sidebar);
-    --color-accent: var(--accent);
-    --color-selection: var(--selection);
-    --color-ring: var(--ring);
 }

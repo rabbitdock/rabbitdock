@@ -2,7 +2,11 @@
 // treat a .ts file in this package as CommonJS and warn when it finds ES module syntax.
 
 // The version of the module contract this app supports. Each module declares the one it was
-// written for, and a module written for another version is not loaded.
+// written for, and a module written for another version is not loaded. The contract covers the
+// host object (React, cn and the components in src/renderer/src/host-ui.ts), the tokens in
+// src/renderer/src/tokens.css and the Tailwind version, whose @property registrations and keyframes
+// every stylesheet on the page shares. A change to any of them that breaks a module built before it
+// needs a new version, so that a module updated on its own never runs against an app it does not fit.
 export const MODULE_CONTRACT = 1
 
 export interface ModuleManifest {
@@ -10,6 +14,10 @@ export interface ModuleManifest {
     name: string
     version: string
     contract: number
+    // Every class in the module's stylesheet starts with it, and the module's build refuses rules
+    // that reach beyond those classes, so the module's styles cannot touch the app or another
+    // module. No two installed modules may share one.
+    cssPrefix: string
 }
 
 // The id becomes a folder name and part of a URL, so it holds nothing that could change either.
@@ -18,11 +26,13 @@ const ID_PATTERN = /^[a-z][a-z0-9-]*$/
 // the forms with an extension or a superscript digit.
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
+// Tailwind only takes lowercase letters as a prefix.
+const CSS_PREFIX_PATTERN = /^[a-z]+$/
 
 // Checks the parsed manifest.json of a module and throws with the reason when it is not valid.
 export function parseManifest(value: unknown): ModuleManifest {
     if (typeof value !== 'object' || value === null) throw new Error('the manifest is not an object')
-    const { id, name, version, contract } = value as Record<string, unknown>
+    const { id, name, version, contract, cssPrefix } = value as Record<string, unknown>
     if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
         throw new Error('the id must be lowercase letters, digits and hyphens, starting with a letter')
     }
@@ -30,5 +40,8 @@ export function parseManifest(value: unknown): ModuleManifest {
     if (typeof name !== 'string' || name.trim() === '') throw new Error('the name must be a non-empty string')
     if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) throw new Error('the version must look like 1.2.3')
     if (contract !== MODULE_CONTRACT) throw new Error(`the contract must be ${MODULE_CONTRACT}`)
-    return { id, name, version, contract }
+    if (typeof cssPrefix !== 'string' || !CSS_PREFIX_PATTERN.test(cssPrefix)) {
+        throw new Error('the cssPrefix must be lowercase letters only')
+    }
+    return { id, name, version, contract, cssPrefix }
 }

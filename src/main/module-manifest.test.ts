@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
 
-const valid = { id: 'hello', name: 'Hello', version: '0.1.0', contract: MODULE_CONTRACT }
+const valid = { id: 'hello', name: 'Hello', version: '0.1.0', contract: MODULE_CONTRACT, cssPrefix: 'hello' }
 
 describe('parseManifest', () => {
     it('returns a valid manifest', () => {
@@ -42,5 +42,10 @@ describe('parseManifest', () => {
 
     it.each([0, MODULE_CONTRACT + 1, String(MODULE_CONTRACT), undefined])('refuses the contract %j', (contract) => {
         expect(() => parseManifest({ ...valid, contract })).toThrow('contract')
+    })
+
+    // Tailwind only takes lowercase letters as a prefix.
+    it.each(['', 'Fin', 'fin-two', 'fin2', 'fin_two', 'fïn', undefined, 42])('refuses the cssPrefix %j', (cssPrefix) => {
+        expect(() => parseManifest({ ...valid, cssPrefix })).toThrow('cssPrefix')
     })
 })

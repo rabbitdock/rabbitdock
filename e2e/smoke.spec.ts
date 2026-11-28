@@ -10,7 +10,7 @@ function userDataDir() {
 }
 
 // Puts modules where the app looks for installed ones. The example module from e2e/fixtures is
-// built by `npm run test:smoke`, and the other three are broken on purpose.
+// built by `npm run test:smoke`, and the other four are broken on purpose.
 async function installTestModules() {
     const modulesDir = join(userDataDir(), 'modules')
     await cp(join('out', 'modules', 'hello'), join(modulesDir, 'hello'), { recursive: true })
@@ -19,9 +19,12 @@ async function installTestModules() {
         await writeFile(join(modulesDir, folder, 'manifest.json'), JSON.stringify(manifest))
         await writeFile(join(modulesDir, folder, 'index.js'), code)
     }
-    await fake('broken', { id: 'broken', name: 'Broken', version: '0.1.0', contract: 1 }, 'throw new Error("broken on purpose")')
-    await fake('future', { id: 'future', name: 'Future', version: '0.1.0', contract: 2 }, 'export default () => null')
-    await fake('misnamed', { id: 'other', name: 'Misnamed', version: '0.1.0', contract: 1 }, 'export default () => null')
+    const manifest = (id: string, name: string, contract = 1, cssPrefix = id) => ({ id, name, version: '0.1.0', contract, cssPrefix })
+    await fake('broken', manifest('broken', 'Broken'), 'throw new Error("broken on purpose")')
+    await fake('future', manifest('future', 'Future', 2), 'export default () => null')
+    await fake('misnamed', manifest('other', 'Misnamed'), 'export default () => null')
+    // The folder name sorts after hello, so this is the second module with the hello prefix.
+    await fake('twin', manifest('twin', 'Twin', 1, 'hello'), 'export default () => null')
 
     // A link inside a module's folder that points outside of it.
     const outside = test.info().outputPath('outside')
@@ -121,7 +124,8 @@ test('installed modules show up in the sidebar and load their pages', async () =
         const window = await app.firstWindow()
         const nav = window.getByRole('navigation', { name: 'Modules' })
 
-        // The modules with the wrong contract and with an id that does not match the folder are left out.
+        // Left out are the modules with the wrong contract, with an id that does not match the folder
+        // and with a cssPrefix that another module already uses.
         await expect(nav.getByRole('button')).toHaveText(['Broken', 'Hello'])
         await expect(window.getByText('Choose a module in the sidebar.')).toBeVisible()
 

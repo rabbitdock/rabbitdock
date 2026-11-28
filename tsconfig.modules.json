@@ -7,9 +7,17 @@
         "module": "esnext",
         "moduleResolution": "bundler",
         "lib": ["ES2025", "DOM"],
+        "types": ["vite/client"],
         "jsx": "react-jsx",
         "isolatedModules": true,
-        "skipLibCheck": true
+        "skipLibCheck": true,
+        // The app's components reach a module through @rabbitdock/ui at runtime, see
+        // scripts/build-module.mts. For types, the alias points at the app's source, which in turn
+        // needs the app's @ alias.
+        "paths": {
+            "@rabbitdock/ui": ["./src/renderer/src/host-ui.ts"],
+            "@/*": ["./src/renderer/src/*"]
+        }
     },
     "include": ["e2e/fixtures/modules/*/src/**/*"]
 }
