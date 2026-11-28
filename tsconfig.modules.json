@@ -20,7 +20,7 @@
             "@/*": ["./src/renderer/src/*"]
         }
     },
-    "include": ["e2e/fixtures/modules/*/src/**/*"],
+    "include": ["modules/*/src/**/*", "e2e/fixtures/modules/*/src/**/*"],
     // A module's backend runs on Node, see tsconfig.backends.json.
-    "exclude": ["e2e/fixtures/modules/*/src/backend/**/*"]
+    "exclude": ["modules/*/src/backend/**/*", "e2e/fixtures/modules/*/src/backend/**/*"]
 }

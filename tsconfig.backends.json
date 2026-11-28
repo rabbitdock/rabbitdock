@@ -15,5 +15,5 @@
             "@rabbitdock/contract": ["./src/shared/module-contract.ts"]
         }
     },
-    "include": ["e2e/fixtures/modules/*/src/backend/**/*"]
+    "include": ["modules/*/src/backend/**/*", "e2e/fixtures/modules/*/src/backend/**/*"]
 }

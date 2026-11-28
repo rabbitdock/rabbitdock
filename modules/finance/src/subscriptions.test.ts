@@ -1,0 +1,58 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isDate, localDate, nextCharge } from './subscriptions'
+
+describe('nextCharge', () => {
+    it.each([
+        ['a charge still to come', '2026-12-05', 'monthly', '2026-11-28', '2026-12-05'],
+        ['a charge today', '2026-11-28', 'monthly', '2026-11-28', '2026-11-28'],
+        ['a monthly charge later this month', '2026-01-10', 'monthly', '2026-11-05', '2026-11-10'],
+        ['a monthly charge that already passed this month', '2026-01-10', 'monthly', '2026-11-28', '2026-12-10'],
+        ['a monthly charge across the year', '2025-03-15', 'monthly', '2026-12-20', '2027-01-15'],
+        ['a 31st in a 30-day month', '2026-01-31', 'monthly', '2026-11-01', '2026-11-30'],
+        ['a 31st in February', '2026-01-31', 'monthly', '2026-02-10', '2026-02-28'],
+        ['a 31st back in a long month', '2026-01-31', 'monthly', '2026-03-01', '2026-03-31'],
+        ['a yearly charge later this year', '2024-12-01', 'yearly', '2026-11-28', '2026-12-01'],
+        ['a yearly charge that already passed this year', '2024-03-01', 'yearly', '2026-11-28', '2027-03-01'],
+        ['a 29 February in a common year', '2024-02-29', 'yearly', '2025-01-01', '2025-02-28'],
+        ['a 29 February in a leap year', '2024-02-29', 'yearly', '2027-06-01', '2028-02-29'],
+    ] as const)('finds %s', (_name, chargeDate, period, today, expected) => {
+        expect(nextCharge(chargeDate, period, today)).toBe(expected)
+    })
+
+    it.each([
+        ['', '2026-11-28'],
+        ['garbage', '2026-11-28'],
+        ['2026-11', '2026-11-28'],
+        ['2026-11-05', ''],
+    ])('throws instead of looping on %j and %j', (chargeDate, today) => {
+        expect(() => nextCharge(chargeDate, 'monthly', today)).toThrow('Cannot find the next charge')
+    })
+})
+
+describe('isDate', () => {
+    it('accepts dates that exist', () => {
+        expect(['2026-11-28', '2024-02-29', '1999-12-31'].every(isDate)).toBe(true)
+    })
+
+    it.each(['2026-02-29', '2026-13-01', '2026-04-31', '28/11/2026', '2026-1-5', '2026-11-28T00:00', '', 20261128, null])('refuses %s', (value) => {
+        expect(isDate(value)).toBe(false)
+    })
+})
+
+// Node applies a new TZ right away. In a zone behind UTC the evening is already the next day in UTC,
+// and in a zone ahead of it the minute after midnight is still the day before, so a version that
+// reads the UTC date fails one of the two whatever zone the tests run in.
+describe('localDate', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
+
+    it.each([
+        ['America/Sao_Paulo', '23:59'],
+        ['Asia/Tokyo', '00:01'],
+    ])("writes the date in the computer's time zone, %s at %s", (zone, time) => {
+        vi.stubEnv('TZ', zone)
+        const [hour, minute] = time.split(':').map(Number)
+        expect(localDate(new Date(2026, 0, 5, hour, minute))).toBe('2026-01-05')
+    })
+})

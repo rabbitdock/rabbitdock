@@ -38,6 +38,12 @@ The first command that starts the app downloads the Electron binary. `npm run de
 the installed app's, so they never touch it. To run the smoke test against the packaged app, set
 `RABBITDOCK_EXECUTABLE` to its executable, such as `dist/win-unpacked/RabbitDock.exe`.
 
+## Modules
+
+The app opens with no modules, and each one is built and installed on its own. The project's
+modules live in `modules/`. For now there is `finance`, which keeps track of subscriptions. To try
+it, run `npm run install:module -- modules/finance` and start the app with `npm run dev`.
+
 ## Stack
 
 Electron, React and TypeScript, built with electron-vite and styled with Tailwind CSS, with
