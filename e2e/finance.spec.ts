@@ -8,30 +8,18 @@ async function installFinance() {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
 }
 
-// Dates the way the module stores them and shows them, counted from the day the test runs, because
-// the list compares every date with today.
-function day(offset: number): string {
-    const date = new Date()
-    date.setDate(date.getDate() + offset)
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-function shown(date: string): string {
-    const [year, month, dayOfMonth] = date.split('-').map(Number)
-    return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(year!, month! - 1, dayOfMonth!))
-}
-
-test('the finance module adds, edits, cancels and deletes subscriptions', async () => {
+test('the finance module adds, edits and deletes expenses and sums them up', async () => {
     await installFinance()
     const app = await launchApp()
     try {
         const window = await app.firstWindow()
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
-        await expect(window.getByText('No subscriptions yet.')).toBeVisible()
-        const add = window.getByRole('button', { name: 'Add subscription' })
+        await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
+        const add = window.getByRole('button', { name: 'Add expense' })
         const dialog = window.getByRole('dialog')
         const netflix = window.getByRole('row', { name: /Netflix/ })
-        const next = day(10)
+        const monthly = window.getByRole('region', { name: 'Monthly total' })
+        const yearly = window.getByRole('region', { name: 'Yearly total' })
 
         // Mistakes show next to their fields, which a screen reader hears with them, and the first
         // one gets the focus.
@@ -49,41 +37,31 @@ test('the finance module adds, edits, cancels and deletes subscriptions', async 
         await expect(dialog).toBeVisible()
         await name.fill('Netflix')
         await dialog.getByLabel('Amount').fill('44,90')
-        await dialog.getByLabel('Next charge').fill(next)
-        await dialog.getByLabel('Payment method').fill('Nubank')
-        await dialog.getByLabel('Payment method').press('Enter')
+        await dialog.getByLabel('Amount').press('Enter')
         await expect(dialog).toBeHidden()
         await expect(add).toBeFocused()
-        await expect(netflix).toHaveText(['Netflix', 'R$ 44,90', 'Monthly', shown(next), 'Nubank'].join(''))
+        await expect(netflix).toHaveText('NetflixR$ 44,90Monthly')
+        await expect(monthly).toContainText('R$ 44,90')
+        await expect(yearly).toContainText('R$ 538,80')
 
-        // Editing starts from what was saved. A cancellation runs until the charge it no longer
-        // makes, and it cannot be half typed or later than today.
+        // Editing starts from what was saved. The period can be any whole number of months, and the
+        // totals spread the amount over them.
         const edit = window.getByRole('button', { name: 'Edit Netflix' })
         await edit.click()
         await expect(dialog.getByLabel('Amount')).toHaveValue('44,90')
-        await expect(dialog.getByLabel('Next charge')).toHaveValue(next)
-        const canceled = dialog.getByLabel('Canceled on')
-        await canceled.click()
-        await canceled.press('1')
+        await dialog.getByRole('combobox', { name: 'Period' }).click()
+        await window.getByRole('option', { name: 'Other' }).click()
+        const months = dialog.getByRole('textbox', { name: 'Months between charges' })
+        await months.fill('0')
         await dialog.getByRole('button', { name: 'Save' }).click()
-        await expect(canceled).toHaveAccessibleDescription('Pick a whole date, or clear it.')
-        await canceled.fill(day(1))
-        await dialog.getByRole('button', { name: 'Save' }).click()
-        await expect(canceled).toHaveAccessibleDescription('Pick the day you canceled it, today or earlier.')
-        await canceled.fill(day(0))
+        await expect(months).toHaveAccessibleDescription('Write a whole number of months, from 1 to 120.')
+        await months.fill('3')
         await dialog.getByRole('button', { name: 'Save' }).click()
         await expect(dialog).toBeHidden()
         await expect(edit).toBeFocused()
-        await expect(netflix).toContainText(`Ends on ${shown(next)}`)
-
-        // Clearing the cancellation makes it active again.
-        await edit.click()
-        await expect(canceled).toHaveAccessibleDescription(`It runs until ${shown(next)}, without that charge.`)
-        await canceled.fill('')
-        await dialog.getByRole('button', { name: 'Save' }).click()
-        await expect(dialog).toBeHidden()
-        await expect(netflix).toContainText(shown(next))
-        await expect(netflix).not.toContainText('Ends on')
+        await expect(netflix).toHaveText('NetflixR$ 44,90Every 3 months')
+        await expect(monthly).toContainText('R$ 14,97')
+        await expect(yearly).toContainText('R$ 179,60')
 
         // Escape closes without saving.
         await edit.click()
@@ -103,7 +81,7 @@ test('the finance module adds, edits, cancels and deletes subscriptions', async 
         await dialog.getByRole('button', { name: 'Delete' }).click()
         await dialog.getByRole('button', { name: 'Delete' }).click()
         await expect(dialog).toBeHidden()
-        await expect(window.getByText('No subscriptions yet.')).toBeVisible()
+        await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
         await expect(add).toBeFocused()
 
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')

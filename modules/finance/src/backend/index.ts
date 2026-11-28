@@ -1,74 +1,63 @@
 import type { Backend, SqlValue } from '@rabbitdock/contract'
-import { isDate, MAX_AMOUNT, type Period, type Subscription, type SubscriptionFields } from '../subscriptions'
+import { MAX_AMOUNT, MAX_MONTHS, type Expense, type ExpenseFields } from '../expenses'
 
-// Only ever appended, see BackendContext.database in the module contract. The checks repeat
-// parseFields for whatever else may write rows one day, because a charge date that is not a date
-// would make nextCharge throw on every render of the page. IS compares with the NULL that date()
-// returns for text that is not a date, where = would let it through. AUTOINCREMENT keeps the id of
-// a deleted subscription from going to a new one while a page may still hold it.
+// Only ever appended, see BackendContext.database in the module contract, so they write their
+// numbers out instead of using constants that may change. The checks repeat parseFields for whatever
+// else may write rows one day. AUTOINCREMENT keeps the id of a deleted expense from going to a
+// new one while a page may still hold it.
 const MIGRATIONS = [
-    `CREATE TABLE subscriptions (
+    `CREATE TABLE expenses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL CHECK (trim(name) <> ''),
-        amount INTEGER NOT NULL CHECK (amount > 0 AND amount <= ${MAX_AMOUNT}),
-        period TEXT NOT NULL CHECK (period IN ('monthly', 'yearly')),
-        charge_date TEXT NOT NULL CHECK (charge_date IS date(charge_date)),
-        payment_method TEXT NOT NULL,
-        canceled_on TEXT CHECK (canceled_on IS NULL OR canceled_on IS date(canceled_on))
+        amount INTEGER NOT NULL CHECK (amount > 0 AND amount <= 1000000000),
+        months INTEGER NOT NULL CHECK (months BETWEEN 1 AND 120)
     ) STRICT`,
 ]
 
-const COLUMNS = 'id, name, amount, period, charge_date, payment_method, canceled_on'
+const COLUMNS = 'id, name, amount, months'
 
-// Keeps the subscriptions. Everything the page sends gets checked here, before it reaches the
+// Keeps the expenses. Everything the page sends gets checked here, before it reaches the
 // database, whose data has to outlive any bug in the page.
 const backend: Backend = ({ database }) => {
     const db = database(MIGRATIONS)
-    const all = db.prepare(`SELECT ${COLUMNS} FROM subscriptions ORDER BY id`)
-    const insert = db.prepare(
-        `INSERT INTO subscriptions (name, amount, period, charge_date, payment_method, canceled_on) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${COLUMNS}`,
-    )
-    const update = db.prepare(
-        `UPDATE subscriptions SET name = ?, amount = ?, period = ?, charge_date = ?, payment_method = ?, canceled_on = ? WHERE id = ? RETURNING ${COLUMNS}`,
-    )
-    const remove = db.prepare('DELETE FROM subscriptions WHERE id = ?')
+    const all = db.prepare(`SELECT ${COLUMNS} FROM expenses ORDER BY id`)
+    const insert = db.prepare(`INSERT INTO expenses (name, amount, months) VALUES (?, ?, ?) RETURNING ${COLUMNS}`)
+    const update = db.prepare(`UPDATE expenses SET name = ?, amount = ?, months = ? WHERE id = ? RETURNING ${COLUMNS}`)
+    const remove = db.prepare('DELETE FROM expenses WHERE id = ?')
     return {
-        list: () => all.all().map(toSubscription),
-        // Takes SubscriptionFields.
-        create: (params) => toSubscription(insert.get(...values(parseFields(params)))!),
-        // Takes SubscriptionFields with the id.
+        list: () => all.all().map(toExpense),
+        // Takes ExpenseFields.
+        create: (params) => toExpense(insert.get(...values(parseFields(params)))!),
+        // Takes ExpenseFields with the id.
         update(params) {
             const id = parseId((params as { id?: unknown } | null)?.id)
             const row = update.get(...values(parseFields(params)), id)
-            if (!row) throw new Error(`There is no subscription ${id}`)
-            return toSubscription(row)
+            if (!row) throw new Error(`There is no expense ${id}`)
+            return toExpense(row)
         },
         // Takes the id.
         remove(params) {
             const id = parseId(params)
-            if (remove.run(id).changes === 0) throw new Error(`There is no subscription ${id}`)
+            if (remove.run(id).changes === 0) throw new Error(`There is no expense ${id}`)
         },
     }
 }
 
 export default backend
 
-function parseFields(params: unknown): SubscriptionFields {
-    if (typeof params !== 'object' || params === null) throw new Error('A subscription must be an object')
-    const { name, amount, period, chargeDate, paymentMethod, canceledOn } = params as Record<string, unknown>
-    if (typeof name !== 'string' || name.trim() === '') throw new Error('A subscription needs a name')
+function parseFields(params: unknown): ExpenseFields {
+    if (typeof params !== 'object' || params === null) throw new Error('An expense must be an object')
+    const { name, amount, months } = params as Record<string, unknown>
+    if (typeof name !== 'string' || name.trim() === '') throw new Error('An expense needs a name')
     if (!isWholeNumber(amount) || amount <= 0 || amount > MAX_AMOUNT) {
         throw new Error(`The amount must be a whole number of cents, above zero and up to ${MAX_AMOUNT}`)
     }
-    if (period !== 'monthly' && period !== 'yearly') throw new Error('The period must be monthly or yearly')
-    if (!isDate(chargeDate)) throw new Error('The charge date must be a date that exists, as YYYY-MM-DD')
-    if (typeof paymentMethod !== 'string') throw new Error('The payment method must be text')
-    if (canceledOn !== null && !isDate(canceledOn)) throw new Error('The cancellation date must be null or a date, as YYYY-MM-DD')
-    return { name: name.trim(), amount, period, chargeDate, paymentMethod: paymentMethod.trim(), canceledOn }
+    if (!isWholeNumber(months) || months < 1 || months > MAX_MONTHS) throw new Error(`The period must be a whole number of months, from 1 to ${MAX_MONTHS}`)
+    return { name: name.trim(), amount, months }
 }
 
 function parseId(id: unknown): number {
-    if (!isWholeNumber(id) || id <= 0) throw new Error('A subscription id must be a whole number above zero')
+    if (!isWholeNumber(id) || id <= 0) throw new Error('An expense id must be a whole number above zero')
     return id
 }
 
@@ -78,18 +67,10 @@ function isWholeNumber(value: unknown): value is number {
     return Number.isSafeInteger(value)
 }
 
-function values(fields: SubscriptionFields): SqlValue[] {
-    return [fields.name, fields.amount, fields.period, fields.chargeDate, fields.paymentMethod, fields.canceledOn]
+function values(fields: ExpenseFields): SqlValue[] {
+    return [fields.name, fields.amount, fields.months]
 }
 
-function toSubscription(row: Record<string, SqlValue>): Subscription {
-    return {
-        id: Number(row['id']),
-        name: String(row['name']),
-        amount: Number(row['amount']),
-        period: row['period'] as Period,
-        chargeDate: String(row['charge_date']),
-        paymentMethod: String(row['payment_method']),
-        canceledOn: row['canceled_on'] === null ? null : String(row['canceled_on']),
-    }
+function toExpense(row: Record<string, SqlValue>): Expense {
+    return { id: Number(row['id']), name: String(row['name']), amount: Number(row['amount']), months: Number(row['months']) }
 }

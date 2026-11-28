@@ -2,36 +2,41 @@ import type { BackendClient } from '@rabbitdock/contract'
 import { Button, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@rabbitdock/ui'
 import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { formatDate, formatMoney, PERIODS } from './format'
-import { amountText, chargeOnOrBefore, isDate, MAX_AMOUNT, nextCharge, parseAmount, type Period, type Subscription, type SubscriptionFields } from './subscriptions'
+import { formatMoney, formatPeriod } from './format'
+import { amountText, MAX_AMOUNT, MAX_MONTHS, parseAmount, type Expense, type ExpenseFields } from './expenses'
 
-const PERIOD_ITEMS = Object.entries(PERIODS).map(([value, label]) => ({ value, label }))
+// The usual periods, and a choice that asks for any other number of months.
+const PRESETS = [1, 3, 6, 12]
+const OTHER = 'other'
+const PERIOD_ITEMS = [...PRESETS.map((months) => ({ value: String(months), label: formatPeriod(months) })), { value: OTHER, label: 'Other' }]
 
-type Field = 'name' | 'amount' | 'next' | 'canceledOn'
+// A whole number of months that an expense can take, or null.
+function parseMonths(text: string): number | null {
+    const months = /^\d+$/.test(text.trim()) ? Number(text) : 0
+    return months >= 1 && months <= MAX_MONTHS ? months : null
+}
 
-interface SubscriptionFormProps {
-    // The subscription to edit, or null for a new one.
-    subscription: Subscription | null
-    today: string
+type Field = 'name' | 'amount' | 'months'
+
+interface ExpenseFormProps {
+    // The expense to edit, or null for a new one.
+    expense: Expense | null
     backend: BackendClient
     // Called with true while the form waits for the backend, and with false when it stops waiting.
     onSaving(saving: boolean): void
-    // Called once the backend saved or deleted the subscription.
+    // Called once the backend saved or deleted the expense.
     onDone(): Promise<void>
 }
 
-// What the dialog that adds or edits a subscription shows. It checks the fields before it sends
+// What the dialog that adds or edits an expense shows. It checks the fields before it sends
 // them, so that each mistake shows next to its field, and shows anything the backend still refuses
 // at the bottom.
-export function SubscriptionForm({ subscription, today, backend, onSaving, onDone }: SubscriptionFormProps) {
-    // Read once, so that a dialog left open past midnight still compares with what it showed.
-    const [initialNext] = useState(() => (subscription ? nextCharge(subscription.chargeDate, subscription.period, today) : today))
-    const [name, setName] = useState(subscription?.name ?? '')
-    const [amount, setAmount] = useState(subscription ? amountText(subscription.amount) : '')
-    const [period, setPeriod] = useState<Period>(subscription?.period ?? 'monthly')
-    const [next, setNext] = useState(initialNext)
-    const [paymentMethod, setPaymentMethod] = useState(subscription?.paymentMethod ?? '')
-    const [canceledOn, setCanceledOn] = useState(subscription?.canceledOn ?? '')
+export function ExpenseForm({ expense, backend, onSaving, onDone }: ExpenseFormProps) {
+    const [name, setName] = useState(expense?.name ?? '')
+    const [amount, setAmount] = useState(expense ? amountText(expense.amount) : '')
+    const initialMonths = expense?.months ?? 1
+    const [period, setPeriod] = useState(PRESETS.includes(initialMonths) ? String(initialMonths) : OTHER)
+    const [otherMonths, setOtherMonths] = useState(PRESETS.includes(initialMonths) ? '' : String(initialMonths))
     const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
     const [failure, setFailure] = useState('')
     const [busy, setBusy] = useState(false)
@@ -39,15 +44,7 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
     const deleteButton = useRef<HTMLButtonElement>(null)
     const keepButton = useRef<HTMLButtonElement>(null)
     const id = useId()
-
-    // The form asks for the next charge, while the backend keeps a charge date that later charges
-    // follow. Saving the next charge in its place would move a charge on the 31st to the 30th of a
-    // shorter month, so the old date stays unless the date or the period changed. A new schedule
-    // for a canceled subscription goes back to a charge before the cancellation, see
-    // chargeOnOrBefore.
-    let chargeDate = next
-    if (subscription && next === initialNext && period === subscription.period) chargeDate = subscription.chargeDate
-    else if (isDate(next) && isDate(canceledOn)) chargeDate = chargeOnOrBefore(next, period, canceledOn)
+    const months = period === OTHER ? parseMonths(otherMonths) : Number(period)
 
     async function send(method: string, params: unknown) {
         setBusy(true)
@@ -65,12 +62,6 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
         await onDone()
     }
 
-    // A date input with part of the date typed has an empty value, like one left empty, and only
-    // its validity tells them apart.
-    function partial(field: Field): boolean {
-        return (document.getElementById(`${id}-${field}`) as HTMLInputElement | null)?.validity.badInput === true
-    }
-
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         const cents = parseAmount(amount)
@@ -79,9 +70,7 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
         if (cents === null) found.amount = 'Write an amount in reais, like 44,90.'
         else if (cents <= 0) found.amount = 'The amount must be above zero.'
         else if (cents > MAX_AMOUNT) found.amount = `The amount can be at most ${formatMoney(MAX_AMOUNT)}.`
-        if (partial('next') || !isDate(next)) found.next = 'Pick a whole date.'
-        if (partial('canceledOn') || (canceledOn !== '' && !isDate(canceledOn))) found.canceledOn = 'Pick a whole date, or clear it.'
-        else if (canceledOn > today) found.canceledOn = 'Pick the day you canceled it, today or earlier.'
+        if (months === null) found.months = `Write a whole number of months, from 1 to ${MAX_MONTHS}.`
         // Rendered before the focus moves, so that a screen reader hears the field as invalid.
         flushSync(() => setErrors(found))
         const first = Object.keys(found)[0]
@@ -89,15 +78,8 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
             document.getElementById(`${id}-${first}`)?.focus()
             return
         }
-        const fields: SubscriptionFields = {
-            name: name.trim(),
-            amount: cents!,
-            period,
-            chargeDate,
-            paymentMethod: paymentMethod.trim(),
-            canceledOn: canceledOn === '' ? null : canceledOn,
-        }
-        void send(subscription ? 'update' : 'create', subscription ? { ...fields, id: subscription.id } : fields)
+        const fields: ExpenseFields = { name: name.trim(), amount: cents!, months: months! }
+        void send(expense ? 'update' : 'create', expense ? { ...fields, id: expense.id } : fields)
     }
 
     // The question replaces the first Delete button, so focus moves to the safe answer, and back to
@@ -108,11 +90,11 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
         target.current?.focus()
     }
 
-    // Props that tie a field to its message, or to its hint while it has none.
-    const describe = (field: Field, hint?: string) => ({
+    // Props that tie a field to its message.
+    const describe = (field: Field) => ({
         id: `${id}-${field}`,
         'aria-invalid': errors[field] ? true : undefined,
-        'aria-describedby': errors[field] ? `${id}-${field}-error` : hint,
+        'aria-describedby': errors[field] ? `${id}-${field}-error` : undefined,
     })
     const message = (field: Field) =>
         errors[field] && (
@@ -120,13 +102,12 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
                 {errors[field]}
             </p>
         )
-    const ending = isDate(canceledOn) && isDate(next) ? nextCharge(chargeDate, period, canceledOn) : null
 
     return (
         <form onSubmit={save} noValidate className="fin:grid fin:gap-4">
             <DialogHeader>
                 {/* Room for the dialog's close button, which sits over the corner. */}
-                <DialogTitle className="fin:pr-8">{subscription ? `Edit ${subscription.name}` : 'Add a subscription'}</DialogTitle>
+                <DialogTitle className="fin:pr-8">{expense ? `Edit ${expense.name}` : 'Add a recurring expense'}</DialogTitle>
                 <DialogDescription>Amounts are in reais.</DialogDescription>
             </DialogHeader>
             <Group>
@@ -141,7 +122,7 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
                     {message('amount')}
                 </Group>
                 <Group>
-                    <Select items={PERIOD_ITEMS} value={period} onValueChange={(value) => setPeriod(value as Period)}>
+                    <Select items={PERIOD_ITEMS} value={period} onValueChange={(value) => setPeriod(String(value))}>
                         <SelectLabel>Period</SelectLabel>
                         <SelectTrigger className="fin:w-full">
                             <SelectValue />
@@ -154,40 +135,32 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
                             ))}
                         </SelectContent>
                     </Select>
+                    {period === OTHER && (
+                        <Input
+                            {...describe('months')}
+                            aria-label="Months between charges"
+                            value={otherMonths}
+                            onChange={(event) => setOtherMonths(event.target.value)}
+                            inputMode="numeric"
+                            placeholder="Months, like 4"
+                            autoComplete="off"
+                        />
+                    )}
+                    {message('months')}
                 </Group>
             </div>
-            <Group>
-                <Label htmlFor={`${id}-next`}>Next charge</Label>
-                <Input {...describe('next')} type="date" value={next} onChange={(event) => setNext(event.target.value)} />
-                {message('next')}
-            </Group>
-            <Group>
-                <Label htmlFor={`${id}-payment`}>Payment method</Label>
-                <Input id={`${id}-payment`} value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} placeholder="Optional, like a card's name" autoComplete="off" />
-            </Group>
-            {subscription && (
-                <Group>
-                    <Label htmlFor={`${id}-canceledOn`}>Canceled on</Label>
-                    <Input {...describe('canceledOn', `${id}-canceledOn-hint`)} type="date" max={today} value={canceledOn} onChange={(event) => setCanceledOn(event.target.value)} />
-                    {message('canceledOn') ?? (
-                        <p id={`${id}-canceledOn-hint`} className="fin:text-sm fin:text-muted-foreground">
-                            {ending ? `It runs until ${formatDate(ending)}, without that charge.` : 'Leave it empty while it is active.'}
-                        </p>
-                    )}
-                </Group>
-            )}
             {failure && (
                 <p role="alert" className="fin:text-sm fin:text-destructive">
                     {failure}
                 </p>
             )}
             <DialogFooter className="fin:items-center">
-                {subscription && !confirmingDelete && (
+                {expense && !confirmingDelete && (
                     <Button ref={deleteButton} type="button" variant="destructive" className="fin:mr-auto" disabled={busy} onClick={() => askToDelete(true)}>
                         Delete
                     </Button>
                 )}
-                {subscription && confirmingDelete ? (
+                {expense && confirmingDelete ? (
                     <>
                         <p id={`${id}-delete-question`} className="fin:mr-auto fin:text-sm">
                             Delete it for good?
@@ -200,7 +173,7 @@ export function SubscriptionForm({ subscription, today, backend, onSaving, onDon
                             variant="destructive"
                             aria-describedby={`${id}-delete-question`}
                             disabled={busy}
-                            onClick={() => void send('remove', subscription.id)}
+                            onClick={() => void send('remove', expense.id)}
                         >
                             Delete
                         </Button>
