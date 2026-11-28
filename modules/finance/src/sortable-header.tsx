@@ -1,0 +1,33 @@
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { Sort, SortColumn } from './sort'
+
+interface SortableHeaderProps {
+    column: SortColumn
+    sort: Sort
+    onSort(column: SortColumn): void
+    className: string
+    // For a column of numbers, whose label lines up with them on the right, with the arrow before it.
+    alignRight?: boolean
+    children: ReactNode
+}
+
+// The header of a column, which sorts the list by that column when clicked. Only the column the list
+// is sorted by has aria-sort, which tells a screen reader the order. Its arrow points up from A to Z
+// or from the smallest, and the other columns show a faint arrow both ways.
+export function SortableHeader({ column, sort, onSort, className, alignRight = false, children }: SortableHeaderProps) {
+    const active = sort.column === column
+    const Arrow = active ? (sort.direction === 'ascending' ? ArrowUpIcon : ArrowDownIcon) : ArrowUpDownIcon
+    return (
+        <th aria-sort={active ? sort.direction : undefined} className={`${className} fin:font-medium${alignRight ? ' fin:text-right' : ''}`}>
+            <button
+                type="button"
+                onClick={() => onSort(column)}
+                className={`fin:inline-flex fin:items-center fin:gap-1 fin:rounded-sm fin:hover:text-foreground fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${active ? ' fin:text-foreground' : ''}${alignRight ? ' fin:flex-row-reverse' : ''}`}
+            >
+                {children}
+                <Arrow className={`fin:size-3.5 fin:shrink-0${active ? '' : ' fin:opacity-50'}`} />
+            </button>
+        </th>
+    )
+}

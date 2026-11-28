@@ -91,3 +91,59 @@ test('the finance module adds, edits and deletes expenses and sums them up', asy
         await app.close()
     }
 })
+
+test('the finance module sorts the expenses by the column whose header is clicked', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        const dialog = window.getByRole('dialog')
+        async function add(name: string, amount: string, period: string) {
+            await window.getByRole('button', { name: 'Add expense' }).click()
+            await dialog.getByLabel('Name').fill(name)
+            await dialog.getByLabel('Amount').fill(amount)
+            await dialog.getByRole('combobox', { name: 'Period' }).click()
+            await window.getByRole('option', { name: period, exact: true }).click()
+            await dialog.getByRole('button', { name: 'Save' }).click()
+            await expect(dialog).toBeHidden()
+        }
+        await add('Netflix', '44,90', 'Monthly')
+        await add('Domain', '40,00', 'Yearly')
+        await add('Bike checkup', '150,00', 'Every 6 months')
+
+        const names = window.getByRole('button', { name: /^Edit / })
+        const header = (name: string) => window.getByRole('columnheader', { name, exact: true })
+        const sortBy = (name: string) => header(name).getByRole('button')
+
+        // The list starts by name, which only the header of that column says.
+        await expect(names).toHaveText(['Bike checkup', 'Domain', 'Netflix'])
+        await expect(header('Name')).toHaveAttribute('aria-sort', 'ascending')
+        await expect(header('Amount')).not.toHaveAttribute('aria-sort')
+
+        // Amount starts from the most expensive, and a second click, here from the keyboard, turns
+        // it around.
+        await sortBy('Amount').click()
+        await expect(names).toHaveText(['Bike checkup', 'Netflix', 'Domain'])
+        await expect(header('Amount')).toHaveAttribute('aria-sort', 'descending')
+        await expect(header('Name')).not.toHaveAttribute('aria-sort')
+        await sortBy('Amount').press('Enter')
+        await expect(names).toHaveText(['Domain', 'Netflix', 'Bike checkup'])
+        await expect(header('Amount')).toHaveAttribute('aria-sort', 'ascending')
+        await expect(sortBy('Amount')).toBeFocused()
+
+        await sortBy('Period').click()
+        await expect(names).toHaveText(['Domain', 'Bike checkup', 'Netflix'])
+        await expect(header('Period')).toHaveAttribute('aria-sort', 'descending')
+
+        await sortBy('Name').click()
+        await expect(names).toHaveText(['Bike checkup', 'Domain', 'Netflix'])
+        await sortBy('Name').click()
+        await expect(names).toHaveText(['Netflix', 'Domain', 'Bike checkup'])
+        await expect(header('Name')).toHaveAttribute('aria-sort', 'descending')
+
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})

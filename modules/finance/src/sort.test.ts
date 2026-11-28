@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest'
+import type { Expense } from './expenses'
+import { DEFAULT_SORT, nextSort, sortExpenses, type Sort } from './sort'
+
+const bike: Expense = { id: 1, name: 'Bike checkup', amount: 15000, months: 6 }
+const domain: Expense = { id: 2, name: 'Domain', amount: 4000, months: 12 }
+const netflix: Expense = { id: 3, name: 'Netflix', amount: 4490, months: 1 }
+const dentist: Expense = { id: 4, name: 'Dentist', amount: 4490, months: 6 }
+const otherNetflix: Expense = { id: 5, name: 'Netflix', amount: 4490, months: 1 }
+
+// Sorts the list and the list backwards, which must give the same order, and returns the names
+// with the ids.
+function sorted(expenses: Expense[], sort: Sort): string[] {
+    const forward = sortExpenses(Object.freeze([...expenses]), sort)
+    expect(sortExpenses(Object.freeze(expenses.toReversed()), sort)).toEqual(forward)
+    return forward.map(({ id, name }) => `${name} ${id}`)
+}
+
+describe('nextSort', () => {
+    it('starts by name from A to Z, which a click on Name turns around and a second click turns back', () => {
+        const turned = nextSort(DEFAULT_SORT, 'name')
+        expect(turned).toEqual({ column: 'name', direction: 'descending' })
+        expect(nextSort(turned, 'name')).toEqual({ column: 'name', direction: 'ascending' })
+    })
+
+    it('starts a column of numbers from the largest and turns it around on a second click', () => {
+        const amount = nextSort(DEFAULT_SORT, 'amount')
+        expect(amount).toEqual({ column: 'amount', direction: 'descending' })
+        expect(nextSort(amount, 'amount')).toEqual({ column: 'amount', direction: 'ascending' })
+        expect(nextSort({ column: 'amount', direction: 'ascending' }, 'months')).toEqual({ column: 'months', direction: 'descending' })
+    })
+
+    it('starts the names from A to Z when coming from another column, whatever its direction', () => {
+        expect(nextSort({ column: 'amount', direction: 'descending' }, 'name')).toEqual(DEFAULT_SORT)
+        expect(nextSort({ column: 'months', direction: 'ascending' }, 'name')).toEqual(DEFAULT_SORT)
+    })
+})
+
+describe('sortExpenses', () => {
+    const all = [bike, domain, netflix, dentist]
+
+    it('sorts by name either way', () => {
+        expect(sorted(all, DEFAULT_SORT)).toEqual(['Bike checkup 1', 'Dentist 4', 'Domain 2', 'Netflix 3'])
+        expect(sorted(all, { column: 'name', direction: 'descending' })).toEqual(['Netflix 3', 'Domain 2', 'Dentist 4', 'Bike checkup 1'])
+    })
+
+    it('sorts by amount and by period either way, with ties by name from A to Z', () => {
+        expect(sorted(all, { column: 'amount', direction: 'descending' })).toEqual(['Bike checkup 1', 'Dentist 4', 'Netflix 3', 'Domain 2'])
+        expect(sorted(all, { column: 'amount', direction: 'ascending' })).toEqual(['Domain 2', 'Dentist 4', 'Netflix 3', 'Bike checkup 1'])
+        expect(sorted(all, { column: 'months', direction: 'descending' })).toEqual(['Domain 2', 'Bike checkup 1', 'Dentist 4', 'Netflix 3'])
+        expect(sorted(all, { column: 'months', direction: 'ascending' })).toEqual(['Netflix 3', 'Bike checkup 1', 'Dentist 4', 'Domain 2'])
+    })
+
+    it('keeps expenses with the same name in the order they were added, whatever the direction', () => {
+        for (const direction of ['ascending', 'descending'] as const) {
+            expect(sorted([netflix, otherNetflix], { column: 'name', direction })).toEqual(['Netflix 3', 'Netflix 5'])
+            expect(sorted([netflix, otherNetflix], { column: 'amount', direction })).toEqual(['Netflix 3', 'Netflix 5'])
+        }
+    })
+})

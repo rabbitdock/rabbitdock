@@ -5,6 +5,8 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { formatMoney, formatPeriod } from './format'
 import { ExpenseForm } from './expense-form'
 import type { Expense } from './expenses'
+import { DEFAULT_SORT, nextSort, sortExpenses, type Sort, type SortColumn } from './sort'
+import { SortableHeader } from './sortable-header'
 import { Summary } from './summary'
 
 // Every column but the last keeps a gap to the next one. Amounts and periods stay on one line, so
@@ -13,11 +15,12 @@ const CELL = 'fin:py-2 fin:pr-6'
 const SHORT_CELL = `${CELL} fin:whitespace-nowrap`
 const LAST_CELL = 'fin:py-2 fin:whitespace-nowrap'
 
-// Sums up the expenses and lists them by name. The name of each opens it in a dialog for
-// editing.
+// Sums up the expenses and lists them, by name until the header of another column sorts them by
+// that column. The name of each opens it in a dialog for editing.
 export default function FinancePage({ backend }: ModulePageProps) {
     const [expenses, setExpenses] = useState<Expense[]>()
     const [error, setError] = useState('')
+    const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
     // The expense in the dialog, null for a new one, or undefined while the dialog is closed.
     const [editing, setEditing] = useState<Expense | null>()
     // While the form waits for the backend, the dialog stays open, so that closing it never looks
@@ -54,7 +57,8 @@ export default function FinancePage({ backend }: ModulePageProps) {
         setEditing(undefined)
     }
 
-    const rows = [...(expenses ?? [])].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+    const sortBy = (column: SortColumn) => setSort((current) => nextSort(current, column))
+    const rows = sortExpenses(expenses ?? [], sort)
 
     return (
         <section className="fin:grid fin:gap-4 fin:p-6">
@@ -81,9 +85,15 @@ export default function FinancePage({ backend }: ModulePageProps) {
                         <table aria-labelledby={titleId} className="fin:w-full fin:text-sm">
                             <thead className="fin:text-left fin:text-muted-foreground">
                                 <tr className="fin:border-b fin:border-border">
-                                    <th className={`${CELL} fin:font-medium`}>Name</th>
-                                    <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Amount</th>
-                                    <th className={`${LAST_CELL} fin:font-medium`}>Period</th>
+                                    <SortableHeader column="name" sort={sort} onSort={sortBy} className={CELL}>
+                                        Name
+                                    </SortableHeader>
+                                    <SortableHeader column="amount" sort={sort} onSort={sortBy} className={SHORT_CELL} alignRight>
+                                        Amount
+                                    </SortableHeader>
+                                    <SortableHeader column="months" sort={sort} onSort={sortBy} className={LAST_CELL}>
+                                        Period
+                                    </SortableHeader>
                                 </tr>
                             </thead>
                             <tbody>
