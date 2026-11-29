@@ -48,6 +48,8 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await window.getByRole('combobox', { name: 'Currency' }).click()
         await window.getByRole('option', { name: 'Brazilian Real (BRL)' }).click()
         await expect(window.getByRole('heading', { name: 'Which currency are your amounts in?' })).toBeHidden()
+        // The choice took its control away, so the focus goes to the button that says the currency.
+        await expect(window.getByRole('button', { name: 'Settings (BRL)' })).toBeFocused()
         await window.getByRole('button', { name: 'Settings (BRL)' }).click()
         const settings = window.getByRole('dialog', { name: 'Settings' })
         await expect(settings.getByRole('combobox', { name: 'Number format' })).toHaveText(/^System \(.*1.*234.*567.*89/)

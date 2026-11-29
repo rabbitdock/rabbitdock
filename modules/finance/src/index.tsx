@@ -28,6 +28,10 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
     // when that button left with a deleted entry.
     const opener = useRef<HTMLElement | null>(null)
     const fallback = useRef<HTMLElement | null>(null)
+    // The first currency's control leaves the page once the choice is saved, with the focus on it,
+    // so the focus goes to the settings button that comes in its place and says the currency.
+    const settingsButton = useRef<HTMLButtonElement>(null)
+    const firstChoice = useRef(false)
 
     const load = useCallback(
         () =>
@@ -46,14 +50,23 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
     }, [load])
 
     function changeSettings(next: Settings & { currency: string }) {
+        const first = !settings?.currency
         backend.call('saveSettings', next).then(
             (saved) => {
+                firstChoice.current = first
                 setSettings(saved as Settings)
                 setError('')
             },
             (reason: Error) => setError(`Could not save the settings: ${reason.message}`),
         )
     }
+
+    useEffect(() => {
+        if (!firstChoice.current || !settings?.currency) return
+        firstChoice.current = false
+        // Only when the focus left with the control, so that it never moves away from where it is.
+        if (document.activeElement === document.body) settingsButton.current?.focus()
+    }, [settings?.currency])
 
     const amounts = useMemo(() => (settings?.currency ? money(settings.currency, settings.locale ?? systemLocale) : undefined), [settings, systemLocale])
 
@@ -90,7 +103,7 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
                     <Dialog>
                         {/* Outlined, so that it reads as a button where nothing else is, with the gear
                             and the currency that the settings choose. */}
-                        <DialogTrigger render={<Button aria-label={`Settings (${settings.currency})`} className="fin:border-border" />}>
+                        <DialogTrigger ref={settingsButton} render={<Button aria-label={`Settings (${settings.currency})`} className="fin:border-border" />}>
                             <SettingsIcon />
                             {settings.currency}
                         </DialogTrigger>
