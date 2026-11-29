@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { Entry } from './entries'
 import { DEFAULT_SORT, nextSort, sortEntries, type Sort } from './sort'
 
-const bike: Entry = { id: 1, kind: 'expense', name: 'Bike checkup', amount: 15000, months: 6 }
-const domain: Entry = { id: 2, kind: 'expense', name: 'Domain', amount: 4000, months: 12 }
-const netflix: Entry = { id: 3, kind: 'expense', name: 'Netflix', amount: 4490, months: 1 }
-const dentist: Entry = { id: 4, kind: 'expense', name: 'Dentist', amount: 4490, months: 6 }
-const otherNetflix: Entry = { id: 5, kind: 'expense', name: 'Netflix', amount: 4490, months: 1 }
+const bike: Entry = { id: 1, kind: 'expense', name: 'Bike checkup', amount: 1_500_000, months: 6 }
+const domain: Entry = { id: 2, kind: 'expense', name: 'Domain', amount: 400_000, months: 12 }
+const netflix: Entry = { id: 3, kind: 'expense', name: 'Netflix', amount: 449_000, months: 1 }
+const dentist: Entry = { id: 4, kind: 'expense', name: 'Dentist', amount: 449_000, months: 6 }
+const otherNetflix: Entry = { id: 5, kind: 'expense', name: 'Netflix', amount: 449_000, months: 1 }
 
 // Sorts the list and the list backwards, which must give the same order, and returns the names
 // with the ids.
@@ -49,6 +49,19 @@ describe('sortEntries', () => {
         expect(sorted(all, { column: 'amount', direction: 'ascending' })).toEqual(['Domain 2', 'Dentist 4', 'Netflix 3', 'Bike checkup 1'])
         expect(sorted(all, { column: 'months', direction: 'descending' })).toEqual(['Domain 2', 'Bike checkup 1', 'Dentist 4', 'Netflix 3'])
         expect(sorted(all, { column: 'months', direction: 'ascending' })).toEqual(['Netflix 3', 'Bike checkup 1', 'Dentist 4', 'Domain 2'])
+    })
+
+    it('sorts by what each entry comes to in a month, and the same by what it comes to in a year', () => {
+        // In a month, Netflix 44.90, Bike checkup 25.00, Dentist 7.48 and Domain 3.33.
+        const byMonth = ['Netflix 3', 'Bike checkup 1', 'Dentist 4', 'Domain 2']
+        expect(sorted(all, { column: 'monthly', direction: 'descending' })).toEqual(byMonth)
+        expect(sorted(all, { column: 'monthly', direction: 'ascending' })).toEqual(byMonth.toReversed())
+        expect(sorted(all, { column: 'yearly', direction: 'descending' })).toEqual(byMonth)
+        expect(sorted(all, { column: 'yearly', direction: 'ascending' })).toEqual(byMonth.toReversed())
+        // 30.00 every 3 months and 10.00 a month tie, so the names decide.
+        const quarterly: Entry = { id: 6, kind: 'expense', name: 'Alarm', amount: 300_000, months: 3 }
+        const monthly: Entry = { id: 7, kind: 'expense', name: 'Cloud', amount: 100_000, months: 1 }
+        expect(sorted([monthly, quarterly], { column: 'monthly', direction: 'descending' })).toEqual(['Alarm 6', 'Cloud 7'])
     })
 
     it('keeps entries with the same name in the order they were added, whatever the direction', () => {

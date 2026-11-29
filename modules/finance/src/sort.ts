@@ -1,7 +1,18 @@
 import type { Entry } from './entries'
 
-// The columns a list sorts by, named after the field each one shows.
-export type SortColumn = 'name' | 'amount' | 'months'
+// The columns a list sorts by, named after the field each one shows, and the two that show what an
+// entry comes to in a month and in a year.
+export type SortColumn = 'name' | 'amount' | 'months' | 'monthly' | 'yearly'
+
+// What each column of numbers sorts by. A year is twelve months for every entry, so what an entry
+// comes to in a month sorts both of those columns.
+const perMonth = (entry: Entry) => entry.amount / entry.months
+const NUMBERS: Record<Exclude<SortColumn, 'name'>, (entry: Entry) => number> = {
+    amount: (entry) => entry.amount,
+    months: (entry) => entry.months,
+    monthly: perMonth,
+    yearly: perMonth,
+}
 // Named like the values of aria-sort, which the header of the column takes.
 export type SortDirection = 'ascending' | 'descending'
 
@@ -24,7 +35,7 @@ export function nextSort(current: Sort, column: SortColumn): Sort {
 // order they were added, so the order never depends on the order they came in.
 export function sortEntries(entries: readonly Entry[], { column, direction }: Sort): Entry[] {
     const sign = direction === 'ascending' ? 1 : -1
-    const compare = column === 'name' ? byName : (a: Entry, b: Entry) => a[column] - b[column]
+    const compare = column === 'name' ? byName : (a: Entry, b: Entry) => NUMBERS[column](a) - NUMBERS[column](b)
     return entries.toSorted((a, b) => sign * compare(a, b) || byName(a, b) || a.id - b.id)
 }
 

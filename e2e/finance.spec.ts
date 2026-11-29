@@ -65,7 +65,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await dialog.getByLabel('Amount').press('Enter')
         await expect(dialog).toBeHidden()
         await expect(add).toBeFocused()
-        await expect(netflix).toHaveText('NetflixR$ 44,90Monthly')
+        await expect(netflix).toHaveText('NetflixR$ 44,90MonthlyR$ 44,90R$ 538,80')
         await expectSum(window, 'Income', 'R$ 0,00', 'R$ 0,00')
         await expectSum(window, 'Expenses', 'R$ 44,90', 'R$ 538,80')
         await expectSum(window, 'Left over', '-R$ 44,90', '-R$ 538,80')
@@ -79,7 +79,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await dialog.getByRole('button', { name: 'Save' }).click()
         await expect(dialog).toBeHidden()
         await expect(addIncome).toBeFocused()
-        await expect(window.getByRole('region', { name: 'Income' }).getByRole('row', { name: /Salary/ })).toHaveText('SalaryR$ 5.000,00Monthly')
+        await expect(window.getByRole('region', { name: 'Income' }).getByRole('row', { name: /Salary/ })).toHaveText('SalaryR$ 5.000,00MonthlyR$ 5.000,00R$ 60.000,00')
         await expect(window.getByRole('region', { name: 'Recurring expenses' }).getByRole('row', { name: /Salary/ })).toHaveCount(0)
         await expectSum(window, 'Income', 'R$ 5.000,00', 'R$ 60.000,00')
         await expectSum(window, 'Left over', 'R$ 4.955,10', 'R$ 59.461,20')
@@ -99,7 +99,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await dialog.getByRole('button', { name: 'Save' }).click()
         await expect(dialog).toBeHidden()
         await expect(edit).toBeFocused()
-        await expect(netflix).toHaveText('NetflixR$ 44,90Every 3 months')
+        await expect(netflix).toHaveText('NetflixR$ 44,90Every 3 monthsR$ 14,97R$ 179,60')
         await expectSum(window, 'Expenses', 'R$ 14,97', 'R$ 179,60')
         await expectSum(window, 'Left over', 'R$ 4.985,03', 'R$ 59.820,40')
 
@@ -127,11 +127,11 @@ test('the finance module adds, edits and deletes income and expenses and sums th
 
         // Another currency keeps the amounts as they are, and the choice outlasts a reload.
         await choose(window, 'US Dollar (USD)', 'R$ 1.234.567,89'.replace('R$', 'US$'))
-        await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00Monthly')
+        await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00MonthlyUS$ 5.000,00US$ 60.000,00')
         await expectSum(window, 'Income', 'US$ 5.000,00', 'US$ 60.000,00')
         await window.reload()
         await expect(window.getByRole('combobox', { name: 'Currency' })).toHaveText('US Dollar (USD)')
-        await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00Monthly')
+        await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00MonthlyUS$ 5.000,00US$ 60.000,00')
 
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')
         expect(errors.map((message) => message.text())).toEqual([])
@@ -186,6 +186,17 @@ test('the finance module sorts the expenses by the column whose header is clicke
         await sortBy('Period').click()
         await expect(names).toHaveText(['Domain', 'Bike checkup', 'Netflix'])
         await expect(header('Period')).toHaveAttribute('aria-sort', 'descending')
+
+        // What each one comes to in a month puts the monthly Netflix first, and a year sorts alike.
+        await expect(list.getByRole('row', { name: /Bike checkup/ })).toHaveText('Bike checkupR$ 150,00Every 6 monthsR$ 25,00R$ 300,00')
+        await sortBy('Per month').click()
+        await expect(names).toHaveText(['Netflix', 'Bike checkup', 'Domain'])
+        await expect(header('Per month')).toHaveAttribute('aria-sort', 'descending')
+        await sortBy('Per year').click()
+        await expect(names).toHaveText(['Netflix', 'Bike checkup', 'Domain'])
+        await sortBy('Per year').click()
+        await expect(names).toHaveText(['Domain', 'Bike checkup', 'Netflix'])
+        await expect(header('Per year')).toHaveAttribute('aria-sort', 'ascending')
 
         await sortBy('Name').click()
         await expect(names).toHaveText(['Bike checkup', 'Domain', 'Netflix'])

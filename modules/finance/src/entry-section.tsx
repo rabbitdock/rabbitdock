@@ -1,6 +1,6 @@
 import { Button } from '@rabbitdock/ui'
 import { useId, useRef, useState } from 'react'
-import type { Entry } from './entries'
+import { totals, type Entry } from './entries'
 import { formatPeriod } from './format'
 import type { Money } from './money'
 import { DEFAULT_SORT, nextSort, sortEntries, type Sort, type SortColumn } from './sort'
@@ -57,28 +57,41 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                 <SortableHeader column="amount" sort={sort} onSort={sortBy} className={SHORT_CELL} alignRight>
                                     Amount
                                 </SortableHeader>
-                                <SortableHeader column="months" sort={sort} onSort={sortBy} className={LAST_CELL}>
+                                <SortableHeader column="months" sort={sort} onSort={sortBy} className={SHORT_CELL}>
                                     Period
+                                </SortableHeader>
+                                <SortableHeader column="monthly" sort={sort} onSort={sortBy} className={SHORT_CELL} alignRight>
+                                    Per month
+                                </SortableHeader>
+                                <SortableHeader column="yearly" sort={sort} onSort={sortBy} className={LAST_CELL} alignRight>
+                                    Per year
                                 </SortableHeader>
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((row) => (
-                                <tr key={row.id} className="fin:border-b fin:border-border">
-                                    <td className={CELL}>
-                                        <button
-                                            type="button"
-                                            aria-label={`Edit ${row.name}`}
-                                            className="fin:rounded-sm fin:text-left fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
-                                            onClick={(event) => open(row, event.currentTarget)}
-                                        >
-                                            {row.name}
-                                        </button>
-                                    </td>
-                                    <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(row.amount)}</td>
-                                    <td className={LAST_CELL}>{formatPeriod(row.months)}</td>
-                                </tr>
-                            ))}
+                            {rows.map((row) => {
+                                // Each row rounds on its own, while the summary rounds the sum, so a
+                                // sum of the rows can differ from it by the smallest unit.
+                                const { monthly, yearly } = totals([row], money.digits)
+                                return (
+                                    <tr key={row.id} className="fin:border-b fin:border-border">
+                                        <td className={CELL}>
+                                            <button
+                                                type="button"
+                                                aria-label={`Edit ${row.name}`}
+                                                className="fin:rounded-sm fin:text-left fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                onClick={(event) => open(row, event.currentTarget)}
+                                            >
+                                                {row.name}
+                                            </button>
+                                        </td>
+                                        <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(row.amount)}</td>
+                                        <td className={SHORT_CELL}>{formatPeriod(row.months)}</td>
+                                        <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(monthly)}</td>
+                                        <td className={`${LAST_CELL} fin:text-right fin:tabular-nums`}>{money.format(yearly)}</td>
+                                    </tr>
+                                )
+                            })}
                         </tbody>
                     </table>
                 </div>
