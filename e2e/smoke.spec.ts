@@ -43,6 +43,8 @@ test('the app opens its window and renders the shell', async () => {
         await expect(window).toHaveTitle('RabbitDock')
         await expect(window.getByRole('heading', { name: 'RabbitDock' })).toBeVisible()
         await expect(window.getByText('No modules installed yet.')).toBeVisible()
+        // The symbol next to the name is an image, which the Content-Security-Policy lets load.
+        await expect.poll(() => window.evaluate('document.querySelector("aside img").naturalWidth')).toBeGreaterThan(0)
 
         // Without the stylesheet the sidebar would sit above the content instead of beside it.
         const sidebar = await window.getByRole('complementary').boundingBox()
@@ -110,6 +112,13 @@ test('installed modules show up in the sidebar and load their pages', async () =
         await expect(window.getByText('Choose a module in the sidebar.')).toBeVisible()
         const sidebarPadding = 'getComputedStyle([...document.querySelectorAll("nav button")].find((b) => b.textContent === "Hello")).paddingLeft'
         const sidebarPaddingBefore = await window.evaluate(sidebarPadding)
+
+        // A module's icon.svg gives the shape of its icon in the sidebar, which the
+        // Content-Security-Policy lets load, and a module without one gets a generic icon.
+        await expect(nav.getByRole('button', { name: 'Hello' }).locator('[data-icon="module"]')).toHaveCSS('mask-image', /rabbitdock:\/\/app\/modules\/hello\/icon\.svg/)
+        await expect(nav.getByRole('button', { name: 'Broken' }).locator('[data-icon="generic"]')).toBeVisible()
+        const loadIcon = 'new Promise((resolve) => { const image = new Image(); image.onload = () => resolve("loaded"); image.onerror = () => resolve("blocked"); image.src = "rabbitdock://app/modules/hello/icon.svg" })'
+        expect(await window.evaluate(loadIcon)).toBe('loaded')
 
         // The counter uses a hook, which only works when the module and the app share one React.
         await nav.getByRole('button', { name: 'Hello' }).click()

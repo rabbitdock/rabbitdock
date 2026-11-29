@@ -12,6 +12,10 @@
 // see scripts/module-css.mts. A module cannot bring images or fonts, because library mode inlines
 // them as `data:` URLs, which the Content-Security-Policy blocks.
 //
+// An icon.svg next to the manifest is copied as it is, for the sidebar, which uses it as a mask and
+// paints it in the text color, so only its shape counts. Without one the sidebar shows a generic
+// icon.
+//
 // A module with a src/backend/index.ts also gets a backend.cjs, bundled with everything it imports
 // except Node's own modules, because an installed module has no node_modules. The app runs it in a
 // process of its own, see src/main/module-backends.ts.
@@ -160,4 +164,6 @@ if (await access(backendEntry).then(() => true, () => false)) {
 }
 
 await copyFile(join(moduleDir, 'manifest.json'), join(outDir, 'manifest.json'))
+const icon = join(moduleDir, 'icon.svg')
+if (await access(icon).then(() => true, () => false)) await copyFile(icon, join(outDir, 'icon.svg'))
 console.log(`Built module ${manifest.id} into ${outDir}`)

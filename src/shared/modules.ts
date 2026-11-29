@@ -7,6 +7,8 @@ export interface ModuleInfo {
     entry: string
     // The URL of the module's stylesheet, which every module has.
     styles: string
+    // The URL of the module's icon.svg, when it has one, which the sidebar paints in its text color.
+    icon?: string
 }
 
 // The functions the preload gives the page as window.rabbitdock.

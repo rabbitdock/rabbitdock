@@ -8,6 +8,8 @@ export default defineConfig({
     preload: {},
     renderer: {
         plugins: [react(), tailwindcss()],
+        // The Content-Security-Policy blocks data URLs, so no asset is inlined as one, however small.
+        build: { assetsInlineLimit: 0 },
         resolve: {
             alias: { '@': resolve('src/renderer/src') },
         },

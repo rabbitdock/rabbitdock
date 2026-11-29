@@ -1,5 +1,8 @@
 import { cn } from 'cn'
+import { BoxIcon } from 'lucide-react'
 import { use, useState } from 'react'
+import symbolOnDark from '../../../brand/svg/rabbitdock-symbol-dark-small.svg'
+import symbol from '../../../brand/svg/rabbitdock-symbol-small.svg'
 import { Button } from '@/components/ui/button'
 import { installedModules } from './modules'
 import { ModuleView } from './ModuleView'
@@ -19,9 +22,17 @@ export function App() {
     }
 
     return (
-        <div className="grid h-full grid-cols-[220px_1fr]">
+        <div className="grid h-full grid-cols-[200px_1fr]">
             <aside className="overflow-y-auto border-r border-border bg-sidebar px-3 py-4">
-                <h1 className="px-2 text-[15px] font-semibold">RabbitDock</h1>
+                {/* The symbol's small drawing, made for this size, in the colors of the system's
+                    theme. The name next to it says what it is. */}
+                <h1 className="flex items-center gap-2 px-2 text-[15px] font-semibold">
+                    <picture className="shrink-0">
+                        <source media="(prefers-color-scheme: dark)" srcSet={symbolOnDark} />
+                        <img src={symbol} alt="" className="size-[22px]" />
+                    </picture>
+                    RabbitDock
+                </h1>
                 {modules.length > 0 && (
                     <nav aria-label="Modules">
                         <ul className="mt-4 grid gap-0.5">
@@ -31,10 +42,11 @@ export function App() {
                                     <li key={module.id}>
                                         <Button
                                             variant="ghost"
-                                            className={cn('w-full justify-start px-2 font-normal', current && 'bg-selection font-medium hover:bg-selection')}
+                                            className={cn('w-full justify-start gap-2 px-2 font-normal', current && 'bg-selection font-medium hover:bg-selection')}
                                             aria-current={current ? 'page' : undefined}
                                             onClick={() => select(module.id)}
                                         >
+                                            <ModuleIcon url={module.icon} />
                                             {module.name}
                                         </Button>
                                     </li>
@@ -55,5 +67,19 @@ export function App() {
                 )}
             </main>
         </div>
+    )
+}
+
+// A module's icon in the sidebar's muted text color. Its icon.svg only gives the shape, as a mask,
+// so every module's icon matches the app's in both themes. A module without one gets a box.
+function ModuleIcon({ url }: { url: string | undefined }) {
+    if (!url) return <BoxIcon data-icon="generic" className="text-muted-foreground" />
+    return (
+        <span
+            aria-hidden
+            data-icon="module"
+            className="size-4 shrink-0 bg-muted-foreground"
+            style={{ maskImage: `url("${url}")`, maskSize: 'contain', maskRepeat: 'no-repeat', maskPosition: 'center' }}
+        />
     )
 }

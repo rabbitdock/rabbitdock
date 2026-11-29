@@ -46,7 +46,8 @@ modules live in `modules/`. For now there is `finance`, which keeps track of inc
 expenses, like a salary, subscriptions or a checkup every six months, and of what is left over, in
 any currency. To try it, run `npm run install:module -- modules/finance` and start the app with `npm run dev`. To work on it, keep
 `npm run install:module -- --watch modules/finance` running next to `npm run dev`, and the app shows
-each saved change.
+each saved change. A module can bring an `icon.svg` next to its manifest, whose shape the sidebar
+shows in its own text color.
 
 ## Stack
 

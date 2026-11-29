@@ -7,6 +7,8 @@ export interface InstalledModule {
     dir: string
     // The module's backend.cjs, when it has a backend.
     backend: string | undefined
+    // Whether the module has an icon.svg for the sidebar.
+    hasIcon: boolean
 }
 
 // Reads the modules installed in modulesDir, where each module has a folder named after its id.
@@ -35,8 +37,8 @@ export async function readInstalledModules(modulesDir: string): Promise<Map<stri
             if (owner) throw new Error(`the cssPrefix ${manifest.cssPrefix} is already used by ${owner}`)
             prefixes.set(manifest.cssPrefix, manifest.id)
             const backend = join(dir, 'backend.cjs')
-            const hasBackend = await access(backend).then(() => true, () => false)
-            modules.set(manifest.id, { manifest, dir, backend: hasBackend ? backend : undefined })
+            const exists = (path: string) => access(path).then(() => true, () => false)
+            modules.set(manifest.id, { manifest, dir, backend: (await exists(backend)) ? backend : undefined, hasIcon: await exists(join(dir, 'icon.svg')) })
         } catch (error) {
             console.warn(`Skipping the module in ${dir}: ${(error as Error).message}`)
         }

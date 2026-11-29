@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
-import { APP_URL, handleAppScheme, moduleEntryUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
+import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
@@ -68,7 +68,14 @@ void app.whenReady().then(async () => {
     lockDown(isAppUrl)
     handleFromApp(LIST_MODULES_CHANNEL, isAppUrl, (): ModuleInfo[] =>
         [...modules.values()]
-            .map(({ manifest: { id, name, version } }) => ({ id, name, version, entry: moduleEntryUrl(id), styles: moduleStylesUrl(id) }))
+            .map(({ manifest: { id, name, version }, hasIcon }) => ({
+                id,
+                name,
+                version,
+                entry: moduleEntryUrl(id),
+                styles: moduleStylesUrl(id),
+                ...(hasIcon && { icon: moduleIconUrl(id) }),
+            }))
             .sort((a, b) => a.name.localeCompare(b.name)),
     )
 
