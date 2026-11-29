@@ -50,10 +50,12 @@ export function isModuleId(value: unknown): value is string {
     return typeof value === 'string' && ID_PATTERN.test(value) && !WINDOWS_RESERVED_NAME.test(value)
 }
 
-// Checks the parsed manifest.json of a module and throws with the reason when it is not valid.
-export function parseManifest(value: unknown): ModuleManifest {
-    if (typeof value !== 'object' || value === null) throw new Error('the manifest is not an object')
-    const { id, name, description, version, contract, cssPrefix } = value as Record<string, unknown>
+// The fields that a module's manifest and its entry in the list of modules share, see catalog.mts.
+export type ModuleFields = Pick<ModuleManifest, 'id' | 'name' | 'description' | 'version'>
+
+// Checks those fields and throws with the reason when one is not valid.
+export function parseModuleFields(value: Record<string, unknown>): ModuleFields {
+    const { id, name, description, version } = value
     if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
         throw new Error('the id must be lowercase letters, digits and hyphens, starting with a letter')
     }
@@ -63,9 +65,17 @@ export function parseManifest(value: unknown): ModuleManifest {
         throw new Error(`the description must be a non-empty string of up to ${MAX_DESCRIPTION_LENGTH} characters`)
     }
     if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) throw new Error('the version must look like 1.2.3')
+    return { id, name, description, version }
+}
+
+// Checks the parsed manifest.json of a module and throws with the reason when it is not valid.
+export function parseManifest(value: unknown): ModuleManifest {
+    if (typeof value !== 'object' || value === null) throw new Error('the manifest is not an object')
+    const fields = parseModuleFields(value as Record<string, unknown>)
+    const { contract, cssPrefix } = value as Record<string, unknown>
     if (contract !== MODULE_CONTRACT) throw new Error(`the contract must be ${MODULE_CONTRACT}`)
     if (typeof cssPrefix !== 'string' || !CSS_PREFIX_PATTERN.test(cssPrefix)) {
         throw new Error('the cssPrefix must be lowercase letters only')
     }
-    return { id, name, description, version, contract, cssPrefix }
+    return { ...fields, contract, cssPrefix }
 }

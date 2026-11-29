@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { packageFileName, packModule } from './module-package.mts'
+import { packageFileName, packModule, unpackModule } from './module-package.mts'
 
 const folders: string[] = []
 
@@ -49,13 +49,36 @@ describe('packModule', () => {
         await expect(packModule(built({ 'index.js': '', 'index.css': '', 'notes.txt': '' }))).rejects.toThrow(/holds notes\.txt, which a module's package cannot have$/)
         const withFolder = built({ 'index.js': '', 'index.css': '' })
         mkdirSync(join(withFolder, 'assets'))
-        await expect(packModule(withFolder)).rejects.toThrow(/holds assets, which/)
+        await expect(packModule(withFolder)).rejects.toThrow(/holds assets\/, which/)
+        const withFolderNamedLikeAFile = built({ 'index.js': '' })
+        mkdirSync(join(withFolderNamedLikeAFile, 'index.css'))
+        await expect(packModule(withFolderNamedLikeAFile)).rejects.toThrow(/holds index\.css\/, which/)
         const broken = built({ 'index.js': '', 'index.css': '' })
         writeFileSync(join(broken, 'manifest.json'), JSON.stringify({ ...manifest, version: 'one' }))
         await expect(packModule(broken)).rejects.toThrow('the version must look like 1.2.3')
     })
 
+    it('packs what unpackModule opens again', async () => {
+        const { content } = await packModule(built({ 'index.js': 'code', 'index.css': 'style', 'icon.svg': '<svg/>' }))
+        const { manifest: unpacked, files } = unpackModule(content)
+        expect(unpacked).toEqual(manifest)
+        expect([...files.keys()].toSorted()).toEqual(['icon.svg', 'index.css', 'index.js', 'manifest.json'])
+        expect(strFromU8(files.get('index.css')!)).toBe('style')
+    })
+
     it("names the package after the module's id and version", () => {
         expect(packageFileName({ ...manifest })).toBe('finance-0.2.0.rabbitdock-module')
+    })
+})
+
+describe('unpackModule', () => {
+    const zipped = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([name, content]) => [name, strToU8(content)])))
+    const valid = { 'manifest.json': JSON.stringify(manifest), 'index.js': '', 'index.css': '' }
+
+    it('refuses what is not a package of a module', () => {
+        expect(() => unpackModule(strToU8('not a zip'))).toThrow('invalid zip data')
+        expect(() => unpackModule(zipped({ 'manifest.json': JSON.stringify(manifest), 'index.js': '' }))).toThrow('The package lacks index.css')
+        expect(() => unpackModule(zipped({ ...valid, 'assets/logo.png': '' }))).toThrow("The package holds assets/logo.png, which a module's package cannot have")
+        expect(() => unpackModule(zipped({ ...valid, 'manifest.json': JSON.stringify({ ...manifest, contract: 2 }) }))).toThrow('the contract must be 1')
     })
 })

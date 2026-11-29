@@ -11,12 +11,22 @@ export function userDataDir(): string {
 // break this mode.
 export const packagedApp = process.env['RABBITDOCK_EXECUTABLE']
 
-export function launchApp() {
+// Where the app downloads the list of modules from, and the public key that signed it, see
+// src/main/module-store.ts. Unless a test serves a list of its own, the list is at a port where
+// nothing answers, so that no test reaches the real one.
+export interface TestCatalog {
+    url: string
+    key?: string
+}
+const NO_CATALOG: TestCatalog = { url: 'http://127.0.0.1:9/catalog.json' }
+
+export function launchApp({ catalog = NO_CATALOG }: { catalog?: TestCatalog } = {}) {
     return electron.launch({
         ...(packagedApp ? { executablePath: packagedApp } : {}),
         args: [...(packagedApp ? [] : ['.']), `--user-data-dir=${userDataDir()}`],
         // The app loads ELECTRON_RENDERER_URL when it is set, so clear it to test the built files.
-        env: { ...process.env, ELECTRON_RENDERER_URL: '' } as Record<string, string>,
+        // An empty key counts as unset, so the app's own key checks the list.
+        env: { ...process.env, ELECTRON_RENDERER_URL: '', RABBITDOCK_CATALOG: catalog.url, RABBITDOCK_CATALOG_KEY: catalog.key ?? '' } as Record<string, string>,
         // On Linux, Playwright starts Electron with --no-sandbox unless chromiumSandbox is set.
         // The app runs with the sandbox on, so the tests do too.
         chromiumSandbox: true,

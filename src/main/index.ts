@@ -12,8 +12,10 @@ import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
 import { ModuleBackends } from './module-backends'
+import { handleModuleStore } from './module-store'
 import { watchModules } from './module-watch'
 import { readPreferences, writePreferences } from './preferences'
+import { taskQueue } from './task-queue'
 import moduleHostPath from './module-host?modulePath'
 
 // A backend method name, which the page sends and the backend looks up as a property.
@@ -77,10 +79,10 @@ void app.whenReady().then(async () => {
         writePreferences(preferencesFile, preferences)
     })
 
-    // Installing a module will put it in this folder. Until the app can install modules, the list
-    // is read once at startup, and again with `npm run dev` when a module changes, see below.
+    // The installed modules, each in a folder of its own. The list is read at startup, after each
+    // install and uninstall, and with `npm run dev` when a module changes, see below.
     const modulesDir = join(app.getPath('userData'), 'modules')
-    // Before the list is read, in case a crash stopped an uninstall halfway.
+    // Before the list is read, in case a crash stopped an install or an uninstall halfway.
     await recoverFolders(modulesDir)
     let modules = await readInstalledModules(modulesDir)
     handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, devServerOrigin)
@@ -114,17 +116,27 @@ void app.whenReady().then(async () => {
         return backends.call(module.manifest.id, module.backend, method, params)
     })
 
-    handleDataTransfer({
+    const oneAtATime = taskQueue()
+    handleModuleStore({
         isAppUrl,
         userData: app.getPath('userData'),
         modulesDir,
         moduleDataDir,
-        preferencesFile,
         modules: () => modules,
         reloadModules: async () => {
             modules = await readInstalledModules(modulesDir)
         },
         backends,
+        oneAtATime,
+    })
+    handleDataTransfer({
+        isAppUrl,
+        userData: app.getPath('userData'),
+        moduleDataDir,
+        preferencesFile,
+        modules: () => modules,
+        backends,
+        oneAtATime,
         preferences: () => preferences,
         // Kept first, so preferences that cannot be saved change nothing.
         setPreferences: (next) => {

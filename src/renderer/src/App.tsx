@@ -6,14 +6,12 @@ import type { ImportResult } from '../../shared/modules'
 import type { Theme } from '../../shared/theme'
 import { AppSettings } from './AppSettings'
 import { Button } from '@/components/ui/button'
+import { Welcome } from './ModuleCatalog'
 import { ModuleIcon } from './ModuleIcon'
-import { installedModules } from './modules'
+import { installedModules, SELECTED_MODULE } from './modules'
 import { ModuleView } from './ModuleView'
 import { storedTheme } from './ThemeChoice'
 
-// The chosen module survives a reload of the window, which `npm run dev` does when a module is
-// installed again, see src/main/index.ts. The storage lasts as long as the window.
-const SELECTED_MODULE = 'rabbitdock.selected-module'
 
 export function App() {
     const modules = use(installedModules)
@@ -85,10 +83,10 @@ export function App() {
                     // The key gives each module its own page state and error boundary, and a new
                     // one after an import.
                     <ModuleView key={`${selected.id} ${imports}`} module={selected} />
+                ) : modules.length === 0 ? (
+                    <Welcome />
                 ) : (
-                    <p className="grid h-full place-items-center text-muted-foreground">
-                        {modules.length === 0 ? 'No modules installed yet.' : 'Choose a module in the sidebar.'}
-                    </p>
+                    <p className="grid h-full place-items-center text-muted-foreground">Choose a module in the sidebar.</p>
                 )}
             </main>
         </div>

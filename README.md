@@ -31,7 +31,7 @@ npm run dev
 | `npm run lint` | Checks the code with Oxlint |
 | `npm run test:unit` | Runs the unit tests with Vitest |
 | `npm run test:mutation` | Changes the code the unit tests cover in small ways with Stryker and reports each change the tests miss, in `reports/mutation/mutation.html`. Later runs only test what changed, so add `-- --force` after adding a test for code that did not change or after updating Tailwind or the app's CSS |
-| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that the theme and the export and import of the data work and that the app stays locked down. Run `npm run build` first |
+| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, and that the app stays locked down. Run `npm run build` first |
 | `npm run dist` | Builds and packages the app for the current system into `dist/`, as an installer on Windows and an AppImage on Linux |
 | `npm run brand` | Regenerates the logo and icon files in `brand/` |
 
@@ -49,8 +49,18 @@ currency. To try it, run `npm run install:module -- modules/finance` and start t
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
 manifest, whose shape the sidebar shows in its own text color, and its manifest has a one-sentence
-`description`. The app's settings list the installed modules and uninstall them, keeping their data
-for a later install or deleting it after a backup.
+`description`.
+
+The app installs modules from a list that each release publishes as `catalog.json`, beside the
+packages that `npm run pack:module` makes. While no module is installed, the app offers the list in
+its main area, and the settings install the rest, update a module when the list has a newer
+version and uninstall one, keeping its data for a later install or deleting it after a backup. The
+project's Ed25519 key signs the list, and the app reads only a list that this key signed and
+installs only a package whose SHA-256 is the one the list gives. The public key is in
+`src/main/module-store.ts`, and the private one stays out of the repository.
+`node scripts/make-catalog-key.mts <file>` makes a new pair. `RABBITDOCK_CATALOG` and
+`RABBITDOCK_CATALOG_KEY` point the app to another list and another public key, as the smoke tests
+do with their own.
 
 ## Data
 

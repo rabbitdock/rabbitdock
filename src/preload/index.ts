@@ -4,6 +4,8 @@ import {
     EXPORT_DATA_CHANNEL,
     GET_THEME_CHANNEL,
     IMPORT_DATA_CHANNEL,
+    INSTALL_MODULE_CHANNEL,
+    LIST_CATALOG_CHANNEL,
     LIST_MODULES_CHANNEL,
     MODULE_EVENT_CHANNEL,
     SET_THEME_CHANNEL,
@@ -32,6 +34,8 @@ const api: RabbitdockApi = {
     exportData: (moduleId) => ipcRenderer.invoke(EXPORT_DATA_CHANNEL, moduleId),
     importData: (moduleId) => ipcRenderer.invoke(IMPORT_DATA_CHANNEL, moduleId),
     uninstallModule: (moduleId) => ipcRenderer.invoke(UNINSTALL_MODULE_CHANNEL, moduleId),
+    listCatalog: () => ipcRenderer.invoke(LIST_CATALOG_CHANNEL),
+    installModule: (moduleId) => ipcRenderer.invoke(INSTALL_MODULE_CHANNEL, moduleId),
 }
 
 contextBridge.exposeInMainWorld('rabbitdock', api)

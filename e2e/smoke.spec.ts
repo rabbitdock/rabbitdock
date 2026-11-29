@@ -42,7 +42,9 @@ test('the app opens its window and renders the shell', async () => {
         await expect(window).toHaveURL(APP_URL)
         await expect(window).toHaveTitle('RabbitDock')
         await expect(window.getByRole('heading', { name: 'RabbitDock' })).toBeVisible()
-        await expect(window.getByText('No modules installed yet.')).toBeVisible()
+        // The app starts without modules, so it offers the list of them, which no test reaches here.
+        const welcome = window.getByRole('region', { name: 'Install a module' })
+        await expect(welcome).toContainText('Could not get the list of modules: ')
         // The symbol next to the name is an image, which the Content-Security-Policy lets load.
         await expect.poll(() => window.evaluate('document.querySelector("aside img").naturalWidth')).toBeGreaterThan(0)
 

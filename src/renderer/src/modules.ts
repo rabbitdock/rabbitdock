@@ -9,8 +9,13 @@ declare global {
     }
 }
 
-// The main process reads the installed modules once at startup, so the list is asked for once.
+// The main process reads the installed modules again after each install and uninstall, which
+// reload the page, so the list is asked for once per page.
 export const installedModules: Promise<ModuleInfo[]> = window.rabbitdock.listModules()
+
+// The chosen module survives a reload of the window, which installing a module and `npm run dev`
+// do, see src/main/index.ts. The storage lasts as long as the window.
+export const SELECTED_MODULE = 'rabbitdock.selected-module'
 
 export interface LoadedModule {
     Page: LazyExoticComponent<ComponentType<ModulePageProps>>

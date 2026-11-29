@@ -14,6 +14,17 @@ export interface ModuleInfo {
     icon?: string
 }
 
+// A module that the list of modules offers, see src/main/catalog.mts, in the newest version that
+// this app can run. The list leaves out the installed modules, unless it has a newer version.
+export interface CatalogEntry {
+    id: string
+    name: string
+    description: string
+    version: string
+    // Whether an older version of it is installed, which installing this one updates.
+    isUpdate: boolean
+}
+
 // The functions the preload gives the page as window.rabbitdock.
 export interface RabbitdockApi {
     // The system's regional format, see ModulePageProps.locale in module-contract.ts.
@@ -38,6 +49,10 @@ export interface RabbitdockApi {
     // backup, as the confirmation says. Resolves with whether it uninstalled, after which the page
     // reloads, since it keeps the code of the modules it loaded.
     uninstallModule(moduleId: string): Promise<boolean>
+    // Downloads the list of modules, which each release publishes, and resolves with what it offers.
+    listCatalog(): Promise<CatalogEntry[]>
+    // Installs a module that the list offers, or updates it, after which the page reloads too.
+    installModule(moduleId: string): Promise<void>
 }
 
 export interface ImportResult {
@@ -56,3 +71,5 @@ export const SET_THEME_CHANNEL = 'theme:set'
 export const EXPORT_DATA_CHANNEL = 'data:export'
 export const IMPORT_DATA_CHANNEL = 'data:import'
 export const UNINSTALL_MODULE_CHANNEL = 'modules:uninstall'
+export const LIST_CATALOG_CHANNEL = 'modules:catalog'
+export const INSTALL_MODULE_CHANNEL = 'modules:install'

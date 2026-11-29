@@ -40,7 +40,7 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
 
         // Uninstalling reloads the page without the module, whose data stays.
         await modules.getByRole('button', { name: 'Uninstall Finance' }).click()
-        await expect(window.getByText('No modules installed yet.')).toBeVisible()
+        await expect(window.getByRole('heading', { name: 'Install a module' })).toBeVisible()
         expect(existsSync(join(userDataDir(), 'modules', 'finance'))).toBe(false)
         expect(existsSync(join(userDataDir(), 'module-data', 'finance', 'data.sqlite'))).toBe(true)
         expect(await window.pageErrors()).toEqual([])
@@ -60,7 +60,7 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         await answerDialogs(app, { message: [1] })
         await window.getByRole('button', { name: 'Uninstall Finance' }).click()
-        await expect(window.getByText('No modules installed yet.')).toBeVisible()
+        await expect(window.getByRole('heading', { name: 'Install a module' })).toBeVisible()
         expect(existsSync(join(userDataDir(), 'module-data', 'finance'))).toBe(false)
         const backups = await readdir(join(userDataDir(), 'backups'))
         expect(backups).toHaveLength(1)

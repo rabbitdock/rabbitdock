@@ -228,6 +228,9 @@ export async function writeBackup(dir: string, now: Date, data: Uint8Array): Pro
     }
 }
 
+// How many backups an import or an uninstall leaves, see keepRecentBackups.
+export const KEPT_BACKUPS = 10
+
 // Deletes all but the most recent backups an import made in dir, by when they were written, and
 // nothing else there.
 export async function keepRecentBackups(dir: string, count: number): Promise<void> {
