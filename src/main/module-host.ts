@@ -21,9 +21,9 @@ function send(message: FromBackendHost): void {
 process.parentPort.on('message', ({ data }: { data: ToBackendHost }) => {
     if (data.type === 'start') {
         methods = start(data.backendPath, data.dataDir)
-        // A backend that fails to start fails each call with the reason, instead of ending the
-        // process over an unhandled rejection.
-        methods.catch(() => {})
+        // A backend that fails to start fails each call with the reason, and says so to the main
+        // process, which ends this process, since a failure like a busy database may not last.
+        methods.catch((error: unknown) => send({ type: 'failed', error: error instanceof Error ? error.message : String(error) }))
     } else {
         void answer(data.id, data.method, data.params)
     }

@@ -21,6 +21,7 @@ const fork = vi.mocked(utilityProcess.fork)
 const folders: string[] = []
 
 afterEach(() => {
+    vi.useRealTimers()
     fork.mockClear()
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
@@ -74,6 +75,65 @@ describe('ModuleBackends', () => {
         await expect(call).rejects.toThrow('The backend of finance stopped because its module was updated')
         await expect(stopped).resolves.toBe('done')
         expect(task).toHaveBeenCalledOnce()
+    })
+
+    it('ends a backend that could not start, with the reason, and starts it again at the next call', async () => {
+        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const call = backends.call('finance', 'backend.cjs', 'list', {})
+        const child = spawned()
+        child.emit('message', { type: 'failed', error: 'database is locked' })
+        expect(child.kill).toHaveBeenCalled()
+        await expect(call).rejects.toThrow('The backend of finance stopped because it could not start: database is locked')
+        const again = backends.call('finance', 'backend.cjs', 'list', {})
+        expect(fork).toHaveBeenCalledTimes(2)
+        answer(spawned(1), ['Rent'])
+        await expect(again).resolves.toEqual(['Rent'])
+    })
+
+    it('ends a backend whose call took too long, also before its process spawned', async () => {
+        vi.useFakeTimers()
+        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const failure = backends.call('finance', 'backend.cjs', 'list', {}).catch((error: unknown) => error)
+        const child = fork.mock.results[0]!.value as unknown as FakeProcess
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(await failure).toEqual(new Error('The backend of finance did not answer list within 30 seconds'))
+        // Once it spawns, it gets nothing to start the module with and is killed again.
+        child.kill.mockClear()
+        child.emit('spawn')
+        expect(child.postMessage).not.toHaveBeenCalled()
+        expect(child.kill).toHaveBeenCalled()
+    })
+
+    it('waits for a backend that was ended for taking too long before the task touches its files', async () => {
+        vi.useFakeTimers()
+        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const failure = backends.call('finance', 'backend.cjs', 'list', {}).catch((error: unknown) => error)
+        const child = spawned()
+        // A process that takes its time to exit once killed.
+        child.kill.mockImplementation(() => true)
+        await vi.advanceTimersByTimeAsync(30_000)
+        await failure
+        const task = vi.fn(async () => 'done')
+        const stopped = backends.whileStopped(['finance'], 'because its data was imported', task)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(task).not.toHaveBeenCalled()
+        child.emit('exit', 0)
+        await expect(stopped).resolves.toBe('done')
+    })
+
+    it('goes on after a while when an ended backend never exits, with a warning', async () => {
+        vi.useFakeTimers()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        spawned().kill.mockImplementation(() => true)
+        const stopped = backends.whileStopped(['finance'], 'because its data was imported', async () => 'done')
+        await vi.advanceTimersByTimeAsync(9_999)
+        expect(warn).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        await expect(stopped).resolves.toBe('done')
+        expect(warn).toHaveBeenCalledExactlyOnceWith('The backend of finance did not exit within 10 seconds')
+        warn.mockRestore()
     })
 
     it('leaves the other modules running while one is stopped', async () => {

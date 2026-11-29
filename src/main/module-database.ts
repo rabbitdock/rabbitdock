@@ -9,7 +9,9 @@ export interface ModuleDatabase extends Database {
 // Opens a module's database, see BackendContext.database in module-contract.ts. The number of
 // migrations a database ran is its user_version, which lives in the file itself.
 export function openModuleDatabase(path: string, migrations: readonly string[]): ModuleDatabase {
-    const connection = new Connection(new DatabaseSync(path))
+    // A lock that another connection holds for a moment, like an export's copy, is waited for
+    // instead of failing at once, which is SQLite's default.
+    const connection = new Connection(new DatabaseSync(path, { timeout: 5000 }))
     try {
         migrate(connection, migrations)
     } catch (error) {

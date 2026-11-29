@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +29,18 @@ afterEach(() => {
 const migrations = ['CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)', 'ALTER TABLE notes ADD COLUMN done INTEGER NOT NULL DEFAULT 0']
 
 describe('openModuleDatabase', () => {
+    it('waits for a lock that another connection holds for a moment, instead of failing at once', async () => {
+        const path = databasePath()
+        openModuleDatabase(path, migrations)
+        // In a process of its own, since this thread cannot let go of a lock while it waits for it.
+        const script = `const { DatabaseSync } = require('node:sqlite'); const database = new DatabaseSync(${JSON.stringify(path)}); database.exec('BEGIN EXCLUSIVE'); console.log('locked'); setTimeout(() => { database.exec('COMMIT'); database.close() }, 500)`
+        const holder = spawn(process.execPath, ['-e', script])
+        await new Promise((resolve) => holder.stdout.once('data', resolve))
+        const database = openModuleDatabase(path, [...migrations, 'CREATE TABLE more (x INTEGER)'])
+        expect(database.prepare('SELECT count(*) AS tables FROM sqlite_schema WHERE name = ?').get('more')).toEqual({ tables: 1 })
+        await new Promise((resolve) => holder.once('exit', resolve))
+    })
+
     it('applies the migrations in order, records how many ran and turns foreign keys back on', () => {
         const db = openModuleDatabase(databasePath(), migrations)
         db.prepare('INSERT INTO notes (text, done) VALUES (?, ?)').run('first', 1)

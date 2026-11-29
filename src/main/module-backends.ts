@@ -9,7 +9,10 @@ interface PendingCall {
 }
 
 interface RunningBackend {
+    moduleId: string
     child: UtilityProcess
+    // Settles when the process exits, which no longer holds the module's files then.
+    exited: Promise<void>
     pending: Map<number, PendingCall>
     // Messages wait here until the process exists.
     queue: ToBackendHost[] | undefined
@@ -33,6 +36,9 @@ export class ModuleBackends {
     // The modules kept stopped while something works on their data or code, see whileStopped, with
     // the reason.
     private readonly paused = new Map<string, { done: Promise<void>; reason: string }>()
+    // Backends that were ended but whose processes may not have exited yet, which may still hold
+    // their module's files, see stopAndWait.
+    private readonly ending = new Set<RunningBackend>()
     private nextCallId = 1
 
     constructor(
@@ -53,12 +59,8 @@ export class ModuleBackends {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 if (!backend.pending.delete(id)) return
-                backend.stopReason = `because it did not answer ${method} within ${CALL_TIMEOUT_SECONDS} seconds`
                 reject(new Error(`The backend of ${moduleId} did not answer ${method} within ${CALL_TIMEOUT_SECONDS} seconds`))
-                // Out of the map right away, so the next call starts a new backend instead of
-                // reaching this one before it exits.
-                if (this.running.get(moduleId) === backend) this.running.delete(moduleId)
-                backend.child.kill()
+                this.end(moduleId, backend, `because it did not answer ${method} within ${CALL_TIMEOUT_SECONDS} seconds`)
             }, CALL_TIMEOUT_SECONDS * 1000)
             const settle = () => clearTimeout(timer)
             backend.pending.set(id, {
@@ -79,9 +81,15 @@ export class ModuleBackends {
     // like after the module was installed again. The calls in flight end with the given reason.
     stop(moduleId: string, reason: string): void {
         const backend = this.running.get(moduleId)
-        if (!backend) return
-        this.running.delete(moduleId)
-        backend.stopReason = reason
+        if (backend) this.end(moduleId, backend, reason)
+    }
+
+    // Ends a backend's process. It leaves the map right away, so the next call starts a new backend
+    // instead of reaching this one before it exits.
+    private end(moduleId: string, backend: RunningBackend, reason: string): void {
+        if (this.running.get(moduleId) === backend) this.running.delete(moduleId)
+        backend.stopReason ??= reason
+        this.ending.add(backend)
         // A process that has not spawned yet may not be there to kill, and would start the module's
         // code once it is, so it gets nothing to start and is killed again when it spawns.
         if (backend.queue) {
@@ -110,30 +118,31 @@ export class ModuleBackends {
         }
     }
 
-    // Should a process never report its exit, the task goes on after a while anyway, and a file the
-    // process still holds then makes the task fail instead of waiting forever.
+    // Waits for the module's running backend and for those that were ended before, like one whose
+    // call took too long. Should a process never report its exit, the task goes on after a while
+    // anyway, and a file the process still holds then makes the task fail instead of waiting forever.
     private stopAndWait(moduleId: string, reason: string): Promise<void> {
-        const backend = this.running.get(moduleId)
-        if (!backend) return Promise.resolve()
-        const exited = new Promise<void>((resolve) => {
+        this.stop(moduleId, reason)
+        const backends = [...this.ending].filter((backend) => backend.moduleId === moduleId)
+        if (backends.length === 0) return Promise.resolve()
+        return new Promise<void>((resolve) => {
             const timer = setTimeout(() => {
                 console.warn(`The backend of ${moduleId} did not exit within ${STOP_TIMEOUT_SECONDS} seconds`)
                 resolve()
             }, STOP_TIMEOUT_SECONDS * 1000)
-            backend.child.once('exit', () => {
+            void Promise.all(backends.map((backend) => backend.exited)).then(() => {
                 clearTimeout(timer)
                 resolve()
             })
         })
-        this.stop(moduleId, reason)
-        return exited
     }
 
     private start(moduleId: string, backendPath: string): RunningBackend {
         const dataDir = join(this.dataRoot, moduleId)
         mkdirSync(dataDir, { recursive: true })
         const child = utilityProcess.fork(this.hostPath, [], { serviceName: `RabbitDock module ${moduleId}` })
-        const backend: RunningBackend = { child, pending: new Map(), queue: [{ type: 'start', backendPath, dataDir }] }
+        const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+        const backend: RunningBackend = { moduleId, child, exited, pending: new Map(), queue: [{ type: 'start', backendPath, dataDir }] }
         child.once('spawn', () => {
             for (const message of backend.queue ?? []) child.postMessage(message)
             backend.queue = undefined
@@ -145,6 +154,10 @@ export class ModuleBackends {
                 if (this.running.get(moduleId) === backend) this.onEvent(moduleId, message.event, message.data)
                 return
             }
+            if (message.type === 'failed') {
+                this.end(moduleId, backend, `because it could not start: ${message.error}`)
+                return
+            }
             const call = backend.pending.get(message.id)
             if (!call) return
             backend.pending.delete(message.id)
@@ -153,6 +166,7 @@ export class ModuleBackends {
         })
         child.on('exit', (code) => {
             if (this.running.get(moduleId) === backend) this.running.delete(moduleId)
+            this.ending.delete(backend)
             // On Windows a killed process can also exit with code 0.
             const reason = backend.stopReason ?? `with code ${code}`
             for (const call of backend.pending.values()) call.reject(new Error(`The backend of ${moduleId} stopped ${reason}`))
@@ -167,8 +181,8 @@ export class ModuleBackends {
 // anything, which must not throw in the main process.
 function isHostMessage(message: unknown): message is FromBackendHost {
     if (typeof message !== 'object' || message === null) return false
-    const { type, id, event } = message as Record<string, unknown>
-    return (type === 'result' && typeof id === 'number') || (type === 'event' && typeof event === 'string')
+    const { type, id, event, error } = message as Record<string, unknown>
+    return (type === 'result' && typeof id === 'number') || (type === 'event' && typeof event === 'string') || (type === 'failed' && typeof error === 'string')
 }
 
 function send(backend: RunningBackend, message: ToBackendHost): void {
