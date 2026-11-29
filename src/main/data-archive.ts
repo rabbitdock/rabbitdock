@@ -52,15 +52,21 @@ export interface ArchiveSource {
 
 // Builds a .rabbitdock file. Each module's database is copied through SQLite's backup, which gives a
 // consistent copy while its backend keeps writing, and every other regular file in its folder is
-// read as it is. A module that never stored anything has no folder and comes out empty.
+// read as it is. A module that never stored anything has no folder and comes out empty. Nothing
+// goes in that readArchive would refuse, so that every file it builds, its backups included, can
+// be imported again.
 export async function buildArchive(source: ArchiveSource): Promise<Uint8Array> {
     const files: Zippable = {}
     for (const module of source.modules) {
-        for (const [path, content] of await readModuleData(join(source.moduleDataDir, module.id))) {
-            files[`module-data/${module.id}/${path}`] = content
-        }
+        const dir = join(source.moduleDataDir, module.id)
+        const paths = await moduleDataPaths(dir)
+        checkArchivablePaths(module, paths)
+        for (const path of paths) files[`module-data/${module.id}/${path}`] = path === DATABASE ? await copyDatabase(join(dir, path)) : await readFile(join(dir, path))
     }
-    const preferences = source.preferencesFile ? await readIfThere(source.preferencesFile) : undefined
+    // Preferences that are not JSON are what the app runs without, on its defaults, see
+    // preferences.ts, and the file leaves them out, so it imports those defaults.
+    const read = source.preferencesFile ? await readIfThere(source.preferencesFile) : undefined
+    const preferences = parseJson(read) === NOT_JSON ? undefined : read
     if (preferences) files['preferences.json'] = preferences
     const index: ArchiveIndex = {
         format: ARCHIVE_FORMAT,
@@ -72,6 +78,15 @@ export async function buildArchive(source: ArchiveSource): Promise<Uint8Array> {
     }
     files[ARCHIVE_INDEX] = strToU8(`${JSON.stringify(index, null, 4)}\n`)
     return zipSync(files)
+}
+
+// Throws unless readArchive would take these paths of a module's data folder. Another system can
+// write a name that Windows does not allow, like one with a colon, or two that differ only in case.
+export function checkArchivablePaths(module: ArchivedModule, paths: string[]): void {
+    const taken = { files: new Set<string>(), folders: new Set<string>() }
+    for (const path of paths) {
+        if (!isSafePath(path) || !take(taken, path)) throw new ArchiveError(`The data of ${module.name ?? module.id} holds ${path}, which a RabbitDock data file cannot hold`)
+    }
 }
 
 // The ids of the modules that have a data folder, installed or not, so that all of the app's data
@@ -93,21 +108,15 @@ export function archiveFileName(name: string, now: Date): string {
     return `${name.replace(/[\\/:*?"<>|]/g, '')} data ${date}.${ARCHIVE_EXTENSION}`
 }
 
-// The files in a module's data folder, by their path inside it with forward slashes.
-async function readModuleData(dir: string): Promise<[string, Uint8Array][]> {
-    let paths
+// The files in a module's data folder, by their path inside it with forward slashes, without the
+// files SQLite keeps beside the database, which the copy of the database already holds.
+async function moduleDataPaths(dir: string): Promise<string[]> {
     try {
-        paths = await listFiles(dir, '')
+        return (await listFiles(dir, '')).filter((path) => !DATABASE_SIDE_FILES.has(path))
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
         throw error
     }
-    const files: [string, Uint8Array][] = []
-    for (const path of paths.filter((item) => !DATABASE_SIDE_FILES.has(item))) {
-        const file = join(dir, path)
-        files.push([path, path === DATABASE ? await copyDatabase(file) : await readFile(file)])
-    }
-    return files
 }
 
 // The regular files under folder within dir. It goes down into real folders only, because Node's

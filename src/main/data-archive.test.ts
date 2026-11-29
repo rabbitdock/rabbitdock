@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,6 +12,7 @@ import {
     databaseOf,
     backupFileName,
     buildArchive,
+    checkArchivablePaths,
     isSoundDatabase,
     keepRecentBackups,
     moduleDataFolders,
@@ -24,7 +25,8 @@ import {
 // another program holds.
 vi.mock(import('node:fs/promises'), async (importOriginal) => {
     const fs = await importOriginal()
-    return { ...fs, writeFile: vi.fn(fs.writeFile) }
+    // readdir has overloads, which vi.fn cannot pick from.
+    return { ...fs, readdir: vi.fn(fs.readdir as (path: string) => Promise<string[]>) as unknown as typeof fs.readdir, writeFile: vi.fn(fs.writeFile) }
 })
 const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
 
@@ -37,6 +39,7 @@ const databases: DatabaseSync[] = []
 
 afterEach(() => {
     vi.restoreAllMocks()
+    vi.mocked(readdir).mockImplementation(fs.readdir as never)
     vi.mocked(writeFile).mockImplementation(fs.writeFile)
     for (const database of databases.splice(0)) database.close()
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
@@ -125,6 +128,25 @@ describe('buildArchive', () => {
         expect(JSON.parse(strFromU8(withPreferences[ARCHIVE_INDEX]!))).toMatchObject({ preferences: true })
     })
 
+    it('leaves out preferences that are not JSON, which the app runs without, so the file imports again', async () => {
+        const root = folder()
+        const preferencesFile = join(root, 'preferences.json')
+        for (const broken of ['', '{ "theme": "da']) {
+            writeFileSync(preferencesFile, broken)
+            const archive = await buildArchive(source(join(root, 'module-data'), { modules: [{ id: 'finance' }], preferencesFile }))
+            expect(Object.keys(unzipSync(archive))).toEqual([ARCHIVE_INDEX])
+            expect(readArchive(archive)).toMatchObject({ index: { scope: 'all', preferences: false }, preferences: undefined })
+        }
+    })
+
+    it('refuses data that the import would refuse, before it reads any of it', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        // A name that Linux allows and Windows does not, which a test on Windows cannot write.
+        vi.mocked(readdir).mockResolvedValueOnce([{ name: 'a:b', isDirectory: () => false, isFile: () => true }] as never)
+        await expect(buildArchive(source(moduleDataDir, { modules: [{ id: 'finance', name: 'Finance' }] }))).rejects.toThrow(new ArchiveError('The data of Finance holds a:b, which a RabbitDock data file cannot hold'))
+    })
+
     it('copies a database file that SQLite cannot read as it is, so a module left with one can still be exported', async () => {
         const moduleDataDir = join(folder(), 'module-data')
         mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
@@ -149,6 +171,18 @@ describe('buildArchive', () => {
         writeFileSync(join(root, 'module-data', 'finance'), 'a file where the folder should be')
         await expect(buildArchive(source(join(root, 'module-data')))).rejects.toMatchObject({ code: 'ENOTDIR' })
         await expect(buildArchive(source(join(root, 'nothing'), { preferencesFile: root }))).rejects.toMatchObject({ code: 'EISDIR' })
+    })
+})
+
+describe('checkArchivablePaths', () => {
+    it('takes the paths that readArchive takes', () => {
+        expect(() => checkArchivablePaths({ id: 'finance' }, ['data.sqlite', 'files/note.txt', 'files/other.txt'])).not.toThrow()
+    })
+
+    it.each([['note.'], ['aux.txt'], ['files/a*b'], ['data.sqlite-wal'], ['Note.txt', 'note.txt'], ['files', 'files/note.txt']])('refuses %j, by the name of the module or its id', (...paths) => {
+        const refused = paths.at(-1)
+        expect(() => checkArchivablePaths({ id: 'finance', name: 'Finance' }, paths)).toThrow(`The data of Finance holds ${refused}, which`)
+        expect(() => checkArchivablePaths({ id: 'finance' }, paths)).toThrow(`The data of finance holds ${refused}, which`)
     })
 })
 
