@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { cp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, open, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { unzipSync } from 'fflate'
@@ -73,6 +73,33 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
         } finally {
             database.close()
         }
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+test('an uninstall whose data cannot be deleted still uninstalls, and says that the data stayed', async () => {
+    test.skip(process.platform !== 'win32', 'Only Windows keeps a folder with a file open in it from moving')
+    await installFinance()
+    // A file in the module's data that another program holds open, like an antivirus would.
+    const data = join(userDataDir(), 'module-data', 'finance')
+    await mkdir(data, { recursive: true })
+    await writeFile(join(data, 'note.txt'), 'held')
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        const held = await open(join(data, 'note.txt'), 'r')
+        try {
+            await window.getByRole('button', { name: 'Settings', exact: true }).click()
+            await answerDialogs(app, { message: [1, 0] })
+            await window.getByRole('button', { name: 'Uninstall Finance' }).click()
+            await expect(window.getByRole('heading', { name: 'Welcome to RabbitDock' })).toBeVisible()
+        } finally {
+            await held.close()
+        }
+        expect((await dialogsShown(app)).messages).toEqual(['Uninstall Finance?', 'Finance is uninstalled, but its data could not be deleted'])
+        expect(existsSync(join(userDataDir(), 'modules', 'finance'))).toBe(false)
+        expect(await readFile(join(data, 'note.txt'), 'utf8')).toBe('held')
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()

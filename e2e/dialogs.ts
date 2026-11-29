@@ -9,10 +9,11 @@ interface Answers {
     message?: number[]
 }
 
-// Replaces the dialogs, which then count how many times each one showed.
+// Replaces the dialogs, which then count how many times each one showed, and keep the message of
+// each message box.
 export async function answerDialogs(app: ElectronApplication, answers: Answers) {
     await app.evaluate(({ dialog }, { save, open, message }) => {
-        const shown = { save: 0, open: 0, message: 0 }
+        const shown = { save: 0, open: 0, message: 0, messages: [] as string[] }
         Object.assign(globalThis, { dialogsShown: shown })
         Object.assign(dialog, {
             showSaveDialog: async () => {
@@ -23,11 +24,15 @@ export async function answerDialogs(app: ElectronApplication, answers: Answers) 
                 const filePath = open![shown.open++]
                 return { canceled: filePath === null, filePaths: filePath === null ? [] : [filePath] }
             },
-            showMessageBox: async () => ({ response: message![shown.message++], checkboxChecked: false }),
+            // Called with the window first when one has the focus.
+            showMessageBox: async (...args: { message?: string }[]) => {
+                shown.messages.push(args.at(-1)!.message!)
+                return { response: message![shown.message++], checkboxChecked: false }
+            },
         })
     }, { save: answers.save ?? [], open: answers.open ?? [], message: answers.message ?? [] })
 }
 
-export function dialogsShown(app: ElectronApplication): Promise<{ save: number; open: number; message: number }> {
-    return app.evaluate(() => (globalThis as unknown as { dialogsShown: { save: number; open: number; message: number } }).dialogsShown)
+export function dialogsShown(app: ElectronApplication): Promise<{ save: number; open: number; message: number; messages: string[] }> {
+    return app.evaluate(() => (globalThis as unknown as { dialogsShown: { save: number; open: number; message: number; messages: string[] } }).dialogsShown)
 }

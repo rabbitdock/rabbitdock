@@ -76,7 +76,7 @@ export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string)
     }))
 
     // The code goes first, so a module whose data cannot be deleted is still uninstalled, and the
-    // error says its data stayed.
+    // page reloads without it, while a message says that its data stayed.
     handleFromApp(UNINSTALL_MODULE_CHANNEL, store.isAppUrl, (moduleId) => store.oneAtATime(async () => {
         const module = typeof moduleId === 'string' ? store.modules().get(moduleId) : undefined
         if (!module) throw new Error(`${String(moduleId)} is not an installed module`)
@@ -93,6 +93,7 @@ export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string)
         })
         if (response !== 0 && response !== 1) return false
         const deleteData = response === 1
+        let dataStayed: string | undefined
         await store.backends.whileStopped([id], 'because its module was uninstalled', async () => {
             const now = new Date()
             const backupsDir = join(store.userData, 'backups')
@@ -105,10 +106,12 @@ export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string)
             try {
                 await replaceFolder(store.moduleDataDir, id, null)
             } catch (error) {
-                throw new Error(`${error instanceof Error ? error.message : String(error)}. ${name} is uninstalled, and its data stays, with a backup of it in ${backup}`)
+                dataStayed = `${error instanceof Error ? error.message : String(error)}. The data stays in its folder, with a backup of it in ${backup}, and installing ${name} again brings it back.`
             }
             await keepRecentBackups(backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
         })
+        // After the pause, so that the module's calls do not wait on the message.
+        if (dataStayed) await showMessageBox({ type: 'warning', title: 'Uninstall module', message: `${name} is uninstalled, but its data could not be deleted`, detail: dataStayed, noLink: true })
         return true
     }))
 
