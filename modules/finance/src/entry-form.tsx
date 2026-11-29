@@ -123,7 +123,7 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
             <div className="fin:grid fin:grid-cols-2 fin:gap-4">
                 <Group>
                     <Label htmlFor={`${id}-amount`}>Amount</Label>
-                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" />
+                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
                     {message('amount')}
                 </Group>
                 <Group>

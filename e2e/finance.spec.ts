@@ -84,9 +84,9 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(netflix).toHaveText('NetflixR$ 44,90MonthlyR$ 44,90R$ 538,80')
         await expectSum(window, 'Income', 'R$ 0,00', 'R$ 0,00')
         await expectSum(window, 'Expenses', 'R$ 44,90', 'R$ 538,80')
-        await expectSum(window, 'Left over', '-R$ 44,90', '-R$ 538,80')
+        await expectSum(window, 'Remaining', '-R$ 44,90', '-R$ 538,80')
 
-        // Income goes in its own list, and what is left over is what it leaves after the expenses.
+        // Income goes in its own list, and what remains is what it leaves after the expenses.
         const addIncome = window.getByRole('button', { name: 'Add income' })
         await addIncome.click()
         await expect(dialog.getByRole('heading', { name: 'Add income' })).toBeVisible()
@@ -98,7 +98,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(window.getByRole('region', { name: 'Income' }).getByRole('row', { name: /Salary/ })).toHaveText('SalaryR$ 5.000,00MonthlyR$ 5.000,00R$ 60.000,00')
         await expect(window.getByRole('region', { name: 'Recurring expenses' }).getByRole('row', { name: /Salary/ })).toHaveCount(0)
         await expectSum(window, 'Income', 'R$ 5.000,00', 'R$ 60.000,00')
-        await expectSum(window, 'Left over', 'R$ 4.955,10', 'R$ 59.461,20')
+        await expectSum(window, 'Remaining', 'R$ 4.955,10', 'R$ 59.461,20')
 
         // The eye leaves an entry out of the sums, greyed out in its list, until it is clicked again.
         const leaveOut = window.getByRole('button', { name: 'Leave Netflix out of the totals' })
@@ -108,11 +108,11 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(leaveOut).toBeFocused()
         await expect(netflix).toHaveClass(/fin:text-muted-foreground/)
         await expectSum(window, 'Expenses', 'R$ 0,00', 'R$ 0,00')
-        await expectSum(window, 'Left over', 'R$ 5.000,00', 'R$ 60.000,00')
+        await expectSum(window, 'Remaining', 'R$ 5.000,00', 'R$ 60.000,00')
         await leaveOut.click()
         await expect(leaveOut).toHaveAttribute('aria-pressed', 'false')
         await expect(netflix).not.toHaveClass(/fin:text-muted-foreground/)
-        await expectSum(window, 'Left over', 'R$ 4.955,10', 'R$ 59.461,20')
+        await expectSum(window, 'Remaining', 'R$ 4.955,10', 'R$ 59.461,20')
 
         // Editing starts from what was saved. The period can be any whole number of months, and the
         // sums spread the amount over them.
@@ -131,7 +131,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(edit).toBeFocused()
         await expect(netflix).toHaveText('NetflixR$ 44,90Every 3 monthsR$ 14,97R$ 179,60')
         await expectSum(window, 'Expenses', 'R$ 14,97', 'R$ 179,60')
-        await expectSum(window, 'Left over', 'R$ 4.985,03', 'R$ 59.820,40')
+        await expectSum(window, 'Remaining', 'R$ 4.985,03', 'R$ 59.820,40')
 
         // Escape closes without saving.
         await edit.click()
@@ -153,7 +153,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(dialog).toBeHidden()
         await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
         await expect(add).toBeFocused()
-        await expectSum(window, 'Left over', 'R$ 5.000,00', 'R$ 60.000,00')
+        await expectSum(window, 'Remaining', 'R$ 5.000,00', 'R$ 60.000,00')
 
         // Another currency keeps the amounts as they are, and the choice outlasts a reload.
         await choose(window, 'US Dollar (USD)', 'R$ 1.234.567,89'.replace('R$', 'US$'))
@@ -201,6 +201,10 @@ test('the finance module sorts the expenses by the column whose header is clicke
         await expect(names).toHaveText(['Bike checkup', 'Domain', 'Netflix'])
         await expect(header('Name')).toHaveAttribute('aria-sort', 'ascending')
         await expect(header('Amount')).not.toHaveAttribute('aria-sort')
+
+        // The labels on the right, whose arrow comes first, sit at the same height as the others.
+        const tops = await list.getByRole('columnheader').getByRole('button').evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top))
+        expect(new Set(tops).size, JSON.stringify(tops)).toBe(1)
 
         // Amount starts from the most expensive, and a second click, here from the keyboard, turns
         // it around.

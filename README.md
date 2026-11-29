@@ -43,11 +43,11 @@ the installed app's, so they never touch it. To run the smoke test against the p
 
 The app opens with no modules, and each one is built and installed on its own. The project's
 modules live in `modules/`. For now there is `finance`, which keeps track of income and recurring
-expenses, like a salary, subscriptions or a checkup every six months, and of what is left over, in
-any currency. To try it, run `npm run install:module -- modules/finance` and start the app with `npm run dev`. To work on it, keep
-`npm run install:module -- --watch modules/finance` running next to `npm run dev`, and the app shows
-each saved change. A module can bring an `icon.svg` next to its manifest, whose shape the sidebar
-shows in its own text color.
+expenses, like a salary, subscriptions or a checkup every six months, and of what remains, in any
+currency. To try it, run `npm run install:module -- modules/finance` and start the app with
+`npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
+to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
+manifest, whose shape the sidebar shows in its own text color.
 
 ## Stack
 

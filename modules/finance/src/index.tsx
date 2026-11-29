@@ -1,7 +1,7 @@
 import './index.css'
 import type { ModulePageProps } from '@rabbitdock/contract'
 import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@rabbitdock/ui'
-import { CoinsIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { CoinsIcon, SettingsIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Entry, Kind, Settings } from './entries'
 import { EntryForm } from './entry-form'
@@ -83,13 +83,15 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
     return (
         // A wide window leaves the page at a width that still reads well. The one column may get
         // narrower than a list, which then scrolls on its own instead of the whole page.
-        <div className="fin:mx-auto fin:grid fin:w-full fin:max-w-5xl fin:grid-cols-1 fin:gap-6 fin:p-6">
+        <div className="fin:mx-auto fin:grid fin:w-full fin:max-w-5xl fin:grid-cols-1 fin:gap-6 fin:px-5 fin:py-6">
             <div className="fin:flex fin:min-h-8 fin:items-center fin:justify-between fin:gap-4">
                 <h2 className="fin:text-xl fin:font-semibold fin:tracking-tight">Finance</h2>
                 {settings?.currency && (
                     <Dialog>
-                        <DialogTrigger render={<Button aria-label={`Settings (${settings.currency})`} />}>
-                            <SlidersHorizontalIcon />
+                        {/* Outlined, so that it reads as a button where nothing else is, with the gear
+                            and the currency that the settings choose. */}
+                        <DialogTrigger render={<Button aria-label={`Settings (${settings.currency})`} className="fin:border-border" />}>
+                            <SettingsIcon />
                             {settings.currency}
                         </DialogTrigger>
                         <DialogContent className="fin:sm:max-w-sm">
@@ -113,11 +115,9 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
             {settings && !amounts && (
                 <section
                     aria-labelledby={welcomeId}
-                    className="fin:mx-auto fin:mt-8 fin:grid fin:w-full fin:max-w-sm fin:justify-items-center fin:gap-4 fin:rounded-xl fin:border fin:border-border fin:p-6 fin:text-center fin:shadow-xs"
+                    className="fin:mx-auto fin:mt-8 fin:grid fin:w-full fin:max-w-sm fin:justify-items-center fin:gap-4 fin:rounded-lg fin:border fin:border-border fin:p-6 fin:text-center"
                 >
-                    <span className="fin:grid fin:size-10 fin:place-items-center fin:rounded-full fin:bg-ring/10 fin:text-ring">
-                        <CoinsIcon className="fin:size-5" />
-                    </span>
+                    <CoinsIcon className="fin:size-5 fin:text-muted-foreground" />
                     <h3 id={welcomeId} className="fin:font-semibold">
                         Which currency are your amounts in?
                     </h3>

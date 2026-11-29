@@ -43,7 +43,7 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
     const rows = sortEntries(entries, sort)
 
     return (
-        <section aria-labelledby={titleId} className="fin:rounded-xl fin:border fin:border-border fin:shadow-xs">
+        <section aria-labelledby={titleId} className="fin:rounded-lg fin:border fin:border-border">
             <div className="fin:flex fin:items-center fin:justify-between fin:gap-4 fin:py-3 fin:pr-3 fin:pl-5">
                 <h3 id={titleId} className="fin:font-semibold">
                     {title}
@@ -57,9 +57,9 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                 <p className="fin:border-t fin:border-border fin:px-5 fin:py-8 fin:text-center fin:text-sm fin:text-muted-foreground">{emptyText}</p>
             ) : (
                 // In a narrow window the list scrolls on its own, instead of the whole page.
-                <div className="fin:overflow-x-auto fin:rounded-b-xl fin:border-t fin:border-border">
+                <div className="fin:overflow-x-auto fin:rounded-b-lg fin:border-t fin:border-border">
                     <table aria-labelledby={titleId} className="fin:w-full fin:text-sm">
-                        <thead className="fin:bg-sidebar fin:text-left fin:text-xs fin:text-muted-foreground">
+                        <thead className="fin:bg-sidebar fin:text-left fin:text-xs fin:text-foreground/80">
                             <tr>
                                 <th className={EYE_CELL}>
                                     <span className="fin:sr-only">In the totals</span>
