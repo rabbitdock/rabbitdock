@@ -8,12 +8,23 @@ async function installFinance() {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
 }
 
-// Chooses the currency and the format, by the labels of their choices.
+// Chooses the currency and the format in the settings, by the labels of their choices.
 async function choose(window: Page, currency: string, format: string) {
+    await window.getByRole('button', { name: /^Settings \(/ }).click()
+    const settings = window.getByRole('dialog', { name: 'Settings' })
+    await settings.getByRole('combobox', { name: 'Currency' }).click()
+    await window.getByRole('option', { name: currency, exact: true }).click()
+    await settings.getByRole('combobox', { name: 'Number format' }).click()
+    await window.getByRole('option', { name: format, exact: true }).click()
+    await settings.getByRole('button', { name: 'Done' }).click()
+    await expect(settings).toBeHidden()
+}
+
+// Chooses the currency that the first visit asks for, and then the format.
+async function chooseFirst(window: Page, currency: string, format: string) {
     await window.getByRole('combobox', { name: 'Currency' }).click()
     await window.getByRole('option', { name: currency, exact: true }).click()
-    await window.getByRole('combobox', { name: 'Number format' }).click()
-    await window.getByRole('option', { name: format, exact: true }).click()
+    await choose(window, currency, format)
 }
 
 // Checks one of the summary's sums, with what it shows for a month and for a year.
@@ -31,12 +42,17 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
 
         // Nothing shows until the currency is chosen, and the format follows the system's until
-        // another is chosen.
-        await expect(window.getByText('Choose the currency of your amounts to start.')).toBeVisible()
+        // another is chosen in the settings.
+        await expect(window.getByRole('heading', { name: 'Which currency are your amounts in?' })).toBeVisible()
         await expect(window.getByRole('button', { name: 'Add expense' })).toBeHidden()
         await window.getByRole('combobox', { name: 'Currency' }).click()
         await window.getByRole('option', { name: 'Brazilian Real (BRL)' }).click()
-        await expect(window.getByRole('combobox', { name: 'Number format' })).toHaveText(/^System \(.*1.*234.*567.*89/)
+        await expect(window.getByRole('heading', { name: 'Which currency are your amounts in?' })).toBeHidden()
+        await window.getByRole('button', { name: 'Settings (BRL)' }).click()
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        await expect(settings.getByRole('combobox', { name: 'Number format' })).toHaveText(/^System \(.*1.*234.*567.*89/)
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await expect(window.getByRole('button', { name: 'Settings (BRL)' })).toBeFocused()
         await choose(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
         await expect(window.getByText('No income yet.')).toBeVisible()
         await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
@@ -144,7 +160,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00MonthlyUS$ 5.000,00US$ 60.000,00')
         await expectSum(window, 'Income', 'US$ 5.000,00', 'US$ 60.000,00')
         await window.reload()
-        await expect(window.getByRole('combobox', { name: 'Currency' })).toHaveText('US Dollar (USD)')
+        await expect(window.getByRole('button', { name: 'Settings (USD)' })).toBeVisible()
         await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00MonthlyUS$ 5.000,00US$ 60.000,00')
 
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')
@@ -161,7 +177,7 @@ test('the finance module sorts the expenses by the column whose header is clicke
     try {
         const window = await app.firstWindow()
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
-        await choose(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
+        await chooseFirst(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
         const dialog = window.getByRole('dialog')
         async function add(name: string, amount: string, period: string) {
             await window.getByRole('button', { name: 'Add expense' }).click()
@@ -217,6 +233,11 @@ test('the finance module sorts the expenses by the column whose header is clicke
         await sortBy('Name').click()
         await expect(names).toHaveText(['Netflix', 'Domain', 'Bike checkup'])
         await expect(header('Name')).toHaveAttribute('aria-sort', 'descending')
+
+        // In a narrow window the list scrolls on its own, and the page does not.
+        await window.setViewportSize({ width: 700, height: 900 })
+        expect(await list.evaluate((section) => [...section.querySelectorAll('div')].some((box) => box.scrollWidth > box.clientWidth))).toBe(true)
+        expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
 
         expect(await window.pageErrors()).toEqual([])
     } finally {

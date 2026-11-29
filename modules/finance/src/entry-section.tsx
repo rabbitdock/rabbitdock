@@ -1,5 +1,5 @@
 import { Button } from '@rabbitdock/ui'
-import { EyeIcon, EyeOffIcon } from 'lucide-react'
+import { EyeIcon, EyeOffIcon, PlusIcon } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { totals, type Entry } from './entries'
 import { formatPeriod } from './format'
@@ -7,14 +7,15 @@ import type { Money } from './money'
 import { DEFAULT_SORT, nextSort, sortEntries, type Sort, type SortColumn } from './sort'
 import { SortableHeader } from './sortable-header'
 
-// Every column but the last keeps a gap to the next one. Amounts and periods stay on one line, so
-// the name takes the wrapping.
-const CELL = 'fin:py-2 fin:pr-6'
-const SHORT_CELL = `${CELL} fin:whitespace-nowrap`
-const LAST_CELL = 'fin:py-2 fin:whitespace-nowrap'
+// Columns keep a gap between them and the card's padding at its edges. Amounts and periods stay on
+// one line, in columns of the same width in both lists so that they line up, and the name takes the
+// rest of the width and the wrapping.
+const CELL = 'fin:px-3 fin:py-2.5'
+const SHORT_CELL = `${CELL} fin:w-36 fin:whitespace-nowrap`
+const LAST_CELL = 'fin:w-36 fin:py-2.5 fin:pr-5 fin:pl-3 fin:whitespace-nowrap'
 // The eye, a little shorter than the text so the rows keep their height, in a column as narrow as
 // it, which takes none of the spare width.
-const EYE_CELL = 'fin:w-0 fin:py-1 fin:pr-2'
+const EYE_CELL = 'fin:w-0 fin:py-1.5 fin:pr-0 fin:pl-3'
 
 interface EntrySectionProps {
     title: string
@@ -29,9 +30,10 @@ interface EntrySectionProps {
     onToggle(entry: Entry): void
 }
 
-// The income or the recurring expenses, by name until the header of another column sorts them by
-// that column. The name of each opens it for editing, and the eye before it leaves it out of the
-// totals, greyed out, until it is clicked again.
+// The income or the recurring expenses in a card, by name until the header of another column sorts
+// them by that column. The name of each opens it for editing, and the eye before it leaves it out
+// of the totals, greyed out, until it is clicked again. The eye stays faint until the pointer is on
+// its row, except on a row left out.
 export function EntrySection({ title, addLabel, emptyText, entries, money, onOpen, onToggle }: EntrySectionProps) {
     const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
     const titleId = useId()
@@ -41,23 +43,24 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
     const rows = sortEntries(entries, sort)
 
     return (
-        <section aria-labelledby={titleId} className="fin:grid fin:gap-4">
-            <div className="fin:flex fin:items-center fin:justify-between fin:gap-4">
-                <h2 id={titleId} className="fin:text-lg fin:font-semibold">
+        <section aria-labelledby={titleId} className="fin:rounded-xl fin:border fin:border-border fin:shadow-xs">
+            <div className="fin:flex fin:items-center fin:justify-between fin:gap-4 fin:py-3 fin:pr-3 fin:pl-5">
+                <h3 id={titleId} className="fin:font-semibold">
                     {title}
-                </h2>
-                <Button ref={addButton} variant="primary" onClick={(event) => open(null, event.currentTarget)}>
+                </h3>
+                <Button ref={addButton} onClick={(event) => open(null, event.currentTarget)}>
+                    <PlusIcon />
                     {addLabel}
                 </Button>
             </div>
             {rows.length === 0 ? (
-                <p className="fin:text-muted-foreground">{emptyText}</p>
+                <p className="fin:border-t fin:border-border fin:px-5 fin:py-8 fin:text-center fin:text-sm fin:text-muted-foreground">{emptyText}</p>
             ) : (
                 // In a narrow window the list scrolls on its own, instead of the whole page.
-                <div className="fin:overflow-x-auto">
+                <div className="fin:overflow-x-auto fin:rounded-b-xl fin:border-t fin:border-border">
                     <table aria-labelledby={titleId} className="fin:w-full fin:text-sm">
-                        <thead className="fin:text-left fin:text-muted-foreground">
-                            <tr className="fin:border-b fin:border-border">
+                        <thead className="fin:bg-sidebar fin:text-left fin:text-xs fin:text-muted-foreground">
+                            <tr>
                                 <th className={EYE_CELL}>
                                     <span className="fin:sr-only">In the totals</span>
                                 </th>
@@ -84,13 +87,16 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                 // sum of the rows can differ from it by the smallest unit.
                                 const { monthly, yearly } = totals([row], money.digits)
                                 return (
-                                    <tr key={row.id} className={`fin:border-b fin:border-border${row.excluded ? ' fin:text-muted-foreground' : ''}`}>
+                                    <tr
+                                        key={row.id}
+                                        className={`fin:group/row fin:border-t fin:border-border fin:transition-colors fin:hover:bg-accent/50${row.excluded ? ' fin:text-muted-foreground' : ''}`}
+                                    >
                                         <td className={EYE_CELL}>
                                             <button
                                                 type="button"
                                                 aria-label={`Leave ${row.name} out of the totals`}
                                                 aria-pressed={row.excluded}
-                                                className="fin:grid fin:size-7 fin:place-items-center fin:rounded-sm fin:text-muted-foreground fin:hover:text-foreground fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                className={`fin:grid fin:size-7 fin:place-items-center fin:rounded-md fin:text-muted-foreground fin:transition fin:hover:bg-accent fin:hover:text-foreground fin:focus-visible:opacity-100 fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${row.excluded ? '' : ' fin:opacity-40 fin:group-hover/row:opacity-100'}`}
                                                 onClick={() => onToggle(row)}
                                             >
                                                 {row.excluded ? <EyeOffIcon className="fin:size-4" /> : <EyeIcon className="fin:size-4" />}
@@ -100,14 +106,14 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                             <button
                                                 type="button"
                                                 aria-label={`Edit ${row.name}`}
-                                                className="fin:rounded-sm fin:text-left fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
                                                 onClick={(event) => open(row, event.currentTarget)}
                                             >
                                                 {row.name}
                                             </button>
                                         </td>
                                         <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(row.amount)}</td>
-                                        <td className={SHORT_CELL}>{formatPeriod(row.months)}</td>
+                                        <td className={`${SHORT_CELL} fin:text-muted-foreground`}>{formatPeriod(row.months)}</td>
                                         <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(monthly)}</td>
                                         <td className={`${LAST_CELL} fin:text-right fin:tabular-nums`}>{money.format(yearly)}</td>
                                     </tr>

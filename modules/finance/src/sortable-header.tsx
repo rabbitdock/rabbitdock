@@ -14,7 +14,8 @@ interface SortableHeaderProps {
 
 // The header of a column, which sorts the list by that column when clicked. Only the column the list
 // is sorted by has aria-sort, which tells a screen reader the order. Its arrow points up from A to Z
-// or from the smallest, and the other columns show a faint arrow both ways.
+// or from the smallest, and the other columns show an arrow both ways only under the pointer or the
+// keyboard focus, in a space they always keep so the labels never move.
 export function SortableHeader({ column, sort, onSort, className, alignRight = false, children }: SortableHeaderProps) {
     const active = sort.column === column
     const Arrow = active ? (sort.direction === 'ascending' ? ArrowUpIcon : ArrowDownIcon) : ArrowUpDownIcon
@@ -23,10 +24,12 @@ export function SortableHeader({ column, sort, onSort, className, alignRight = f
             <button
                 type="button"
                 onClick={() => onSort(column)}
-                className={`fin:inline-flex fin:items-center fin:gap-1 fin:rounded-sm fin:hover:text-foreground fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${active ? ' fin:text-foreground' : ''}${alignRight ? ' fin:flex-row-reverse' : ''}`}
+                className={`fin:group fin:inline-flex fin:items-center fin:gap-1 fin:rounded-sm fin:transition-colors fin:hover:text-foreground fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${active ? ' fin:text-foreground' : ''}${alignRight ? ' fin:flex-row-reverse' : ''}`}
             >
                 {children}
-                <Arrow className={`fin:size-3.5 fin:shrink-0${active ? '' : ' fin:opacity-50'}`} />
+                <Arrow
+                    className={`fin:size-3.5 fin:shrink-0${active ? '' : ' fin:opacity-0 fin:transition-opacity fin:group-hover:opacity-60 fin:group-focus-visible:opacity-60'}`}
+                />
             </button>
         </th>
     )

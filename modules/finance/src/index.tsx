@@ -1,7 +1,8 @@
 import './index.css'
 import type { ModulePageProps } from '@rabbitdock/contract'
-import { Dialog, DialogContent } from '@rabbitdock/ui'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@rabbitdock/ui'
+import { CoinsIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Entry, Kind, Settings } from './entries'
 import { EntryForm } from './entry-form'
 import { EntrySection } from './entry-section'
@@ -10,8 +11,10 @@ import { Preferences } from './preferences'
 import { Summary } from './summary'
 
 // Sums up the income and the recurring expenses and lists each of them, in the currency and the
-// format chosen at the top. An entry opens in a dialog for editing.
+// format chosen in the settings, which the first visit asks for before anything else. An entry
+// opens in a dialog for editing.
 export default function FinancePage({ backend, locale: systemLocale }: ModulePageProps) {
+    const welcomeId = useId()
     const [settings, setSettings] = useState<Settings>()
     const [entries, setEntries] = useState<Entry[]>()
     const [error, setError] = useState('')
@@ -78,15 +81,51 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
     const expenses = entries?.filter((entry) => entry.kind === 'expense') ?? []
 
     return (
-        <div className="fin:grid fin:gap-8 fin:p-6">
+        // A wide window leaves the page at a width that still reads well. The one column may get
+        // narrower than a list, which then scrolls on its own instead of the whole page.
+        <div className="fin:mx-auto fin:grid fin:w-full fin:max-w-5xl fin:grid-cols-1 fin:gap-6 fin:p-6">
+            <div className="fin:flex fin:min-h-8 fin:items-center fin:justify-between fin:gap-4">
+                <h2 className="fin:text-xl fin:font-semibold fin:tracking-tight">Finance</h2>
+                {settings?.currency && (
+                    <Dialog>
+                        <DialogTrigger render={<Button aria-label={`Settings (${settings.currency})`} />}>
+                            <SlidersHorizontalIcon />
+                            {settings.currency}
+                        </DialogTrigger>
+                        <DialogContent className="fin:sm:max-w-sm">
+                            <DialogHeader>
+                                <DialogTitle>Settings</DialogTitle>
+                            </DialogHeader>
+                            <Preferences settings={settings} systemLocale={systemLocale} onChange={changeSettings} />
+                            <DialogFooter>
+                                <DialogClose render={<Button variant="primary" />}>Done</DialogClose>
+                            </DialogFooter>
+                        </DialogContent>
+                    </Dialog>
+                )}
+            </div>
             {error && <p role="alert">{error}</p>}
             {!error && settings === undefined && (
                 <p role="status" className="fin:text-muted-foreground">
                     Loading...
                 </p>
             )}
-            {settings && <Preferences settings={settings} systemLocale={systemLocale} onChange={changeSettings} />}
-            {settings && !amounts && <p className="fin:text-muted-foreground">Choose the currency of your amounts to start.</p>}
+            {settings && !amounts && (
+                <section
+                    aria-labelledby={welcomeId}
+                    className="fin:mx-auto fin:mt-8 fin:grid fin:w-full fin:max-w-sm fin:justify-items-center fin:gap-4 fin:rounded-xl fin:border fin:border-border fin:p-6 fin:text-center fin:shadow-xs"
+                >
+                    <span className="fin:grid fin:size-10 fin:place-items-center fin:rounded-full fin:bg-ring/10 fin:text-ring">
+                        <CoinsIcon className="fin:size-5" />
+                    </span>
+                    <h3 id={welcomeId} className="fin:font-semibold">
+                        Which currency are your amounts in?
+                    </h3>
+                    <div className="fin:w-full">
+                        <Preferences settings={settings} systemLocale={systemLocale} onChange={changeSettings} hideLabels />
+                    </div>
+                </section>
+            )}
             {entries && amounts && (
                 <>
                     {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} />}
