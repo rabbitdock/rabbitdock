@@ -30,8 +30,9 @@ const STOP_TIMEOUT_SECONDS = 10
 // permissions, which is fine because modules are the project's own.
 export class ModuleBackends {
     private readonly running = new Map<string, RunningBackend>()
-    // The modules kept stopped while something works on their data, see whileStopped.
-    private readonly paused = new Map<string, Promise<void>>()
+    // The modules kept stopped while something works on their data or code, see whileStopped, with
+    // the reason.
+    private readonly paused = new Map<string, { done: Promise<void>; reason: string }>()
     private nextCallId = 1
 
     constructor(
@@ -41,8 +42,12 @@ export class ModuleBackends {
     ) {}
 
     call(moduleId: string, backendPath: string, method: string, params: unknown): Promise<unknown> {
+        // A call during a pause comes from a page that saw the data and the code from before, so
+        // afterwards it would work on what replaced them, like changing an entry by an id that an
+        // import gave to another, or starting a module that was just uninstalled and making its
+        // data folder again. It fails instead, and the page loads again once the pause ends.
         const pause = this.paused.get(moduleId)
-        if (pause) return pause.then(() => this.call(moduleId, backendPath, method, params))
+        if (pause) return Promise.reject(new Error(`The backend of ${moduleId} is stopped ${pause.reason}`))
         const backend = this.running.get(moduleId) ?? this.start(moduleId, backendPath)
         const id = this.nextCallId++
         return new Promise((resolve, reject) => {
@@ -88,13 +93,14 @@ export class ModuleBackends {
 
     // Stops the backends of these modules, waits until their processes are gone, so that nothing
     // holds their files open, and keeps them stopped while task runs, like an import replacing their
-    // data folders. A call in the meantime waits for task and then starts its backend again.
+    // data folders. A call in the meantime fails, see call, and the first call after task starts
+    // the backend again.
     async whileStopped<T>(moduleIds: readonly string[], reason: string, task: () => Promise<T>): Promise<T> {
         // One task at a time for a module. Nothing waits between the last check and the pause.
-        while (moduleIds.some((id) => this.paused.has(id))) await Promise.all(moduleIds.map((id) => this.paused.get(id)))
+        while (moduleIds.some((id) => this.paused.has(id))) await Promise.all(moduleIds.map((id) => this.paused.get(id)?.done))
         let resume!: () => void
-        const pause = new Promise<void>((resolve) => (resume = resolve))
-        for (const id of moduleIds) this.paused.set(id, pause)
+        const done = new Promise<void>((resolve) => (resume = resolve))
+        for (const id of moduleIds) this.paused.set(id, { done, reason })
         try {
             await Promise.all(moduleIds.map((id) => this.stopAndWait(id, reason)))
             return await task()
