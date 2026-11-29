@@ -40,10 +40,16 @@ export interface Entry extends EntryFields {
 }
 
 // What the entries come to in a month and in a year, with each amount spread over the months it
-// covers and the sums taken once to the currency's smallest unit, given by its number of decimals.
+// covers and the sums taken once to the currency's smallest unit, given by its number of decimals,
+// a half rounding up. The sum is one exact fraction over a common multiple of the periods, the
+// product of the different ones, since adding the shares in floating point can leave a sum of
+// exactly a half a hair below it, which would round down.
 export function totals(entries: readonly EntryFields[], digits: number): { monthly: number; yearly: number } {
-    const unit = 10 ** (SCALE_DIGITS - digits)
-    let monthly = 0
-    for (const { amount, months } of entries) monthly += amount / months
-    return { monthly: Math.round(monthly / unit) * unit, yearly: Math.round((monthly * 12) / unit) * unit }
+    const unit = 10n ** BigInt(SCALE_DIGITS - digits)
+    const common = [...new Set(entries.map(({ months }) => months))].reduce((product, months) => product * BigInt(months), 1n)
+    const monthly = entries.reduce((sum, { amount, months }) => sum + BigInt(amount) * (common / BigInt(months)), 0n)
+    // The sums are never negative, so dividing drops the decimals the way rounding down does.
+    const round = (numerator: bigint) => Number(((2n * numerator + common * unit) / (2n * common * unit)) * unit)
+    return { monthly: round(monthly), yearly: round(12n * monthly) }
 }
+
