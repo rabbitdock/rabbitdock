@@ -1,9 +1,13 @@
 import type { BackendClient } from '@rabbitdock/contract'
-import { Button, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@rabbitdock/ui'
+import { Button, DialogFooter, DialogHeader, DialogTitle, Input, Label, Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@rabbitdock/ui'
 import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { formatMoney, formatPeriod } from './format'
-import { amountText, MAX_AMOUNT, MAX_MONTHS, parseAmount, type Entry, type EntryFields, type Kind } from './entries'
+import { formatPeriod } from './format'
+import { MAX_AMOUNT, MAX_MONTHS, type Entry, type EntryFields, type Kind } from './entries'
+import type { Money } from './money'
+
+// 44.9 in the currency, like R$ 44,90, as an example of how to write an amount.
+const EXAMPLE_AMOUNT = 449_000
 
 // The usual periods, and a choice that asks for any other number of months.
 const PRESETS = [1, 3, 6, 12]
@@ -22,6 +26,7 @@ interface EntryFormProps {
     // The entry to edit, or null for a new one of this kind.
     entry: Entry | null
     kind: Kind
+    money: Money
     backend: BackendClient
     // Called with true while the form waits for the backend, and with false when it stops waiting.
     onSaving(saving: boolean): void
@@ -32,9 +37,9 @@ interface EntryFormProps {
 // What the dialog that adds or edits an entry shows. It checks the fields before it sends them, so
 // that each mistake shows next to its field, and shows anything the backend still refuses at the
 // bottom.
-export function EntryForm({ entry, kind, backend, onSaving, onDone }: EntryFormProps) {
+export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: EntryFormProps) {
     const [name, setName] = useState(entry?.name ?? '')
-    const [amount, setAmount] = useState(entry ? amountText(entry.amount) : '')
+    const [amount, setAmount] = useState(entry ? money.text(entry.amount) : '')
     const initialMonths = entry?.months ?? 1
     const [period, setPeriod] = useState(PRESETS.includes(initialMonths) ? String(initialMonths) : OTHER)
     const [otherMonths, setOtherMonths] = useState(PRESETS.includes(initialMonths) ? '' : String(initialMonths))
@@ -65,12 +70,12 @@ export function EntryForm({ entry, kind, backend, onSaving, onDone }: EntryFormP
 
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
-        const cents = parseAmount(amount)
+        const value = money.parse(amount)
         const found: Partial<Record<Field, string>> = {}
         if (name.trim() === '') found.name = 'Give it a name.'
-        if (cents === null) found.amount = 'Write an amount in reais, like 44,90.'
-        else if (cents <= 0) found.amount = 'The amount must be above zero.'
-        else if (cents > MAX_AMOUNT) found.amount = `The amount can be at most ${formatMoney(MAX_AMOUNT)}.`
+        if (value === null) found.amount = `Write an amount, like ${money.text(EXAMPLE_AMOUNT)}.`
+        else if (value <= 0) found.amount = 'The amount must be above zero.'
+        else if (value > MAX_AMOUNT) found.amount = `The amount can be at most ${money.format(MAX_AMOUNT)}.`
         if (months === null) found.months = `Write a whole number of months, from 1 to ${MAX_MONTHS}.`
         // Rendered before the focus moves, so that a screen reader hears the field as invalid.
         flushSync(() => setErrors(found))
@@ -79,7 +84,7 @@ export function EntryForm({ entry, kind, backend, onSaving, onDone }: EntryFormP
             document.getElementById(`${id}-${first}`)?.focus()
             return
         }
-        const fields: EntryFields = { name: name.trim(), amount: cents!, months: months! }
+        const fields: EntryFields = { name: name.trim(), amount: value!, months: months! }
         void send(entry ? 'update' : 'create', entry ? { ...fields, id: entry.id } : { ...fields, kind })
     }
 
@@ -109,7 +114,6 @@ export function EntryForm({ entry, kind, backend, onSaving, onDone }: EntryFormP
             <DialogHeader>
                 {/* Room for the dialog's close button, which sits over the corner. */}
                 <DialogTitle className="fin:pr-8">{entry ? `Edit ${entry.name}` : kind === 'income' ? 'Add income' : 'Add a recurring expense'}</DialogTitle>
-                <DialogDescription>Amounts are in reais.</DialogDescription>
             </DialogHeader>
             <Group>
                 <Label htmlFor={`${id}-name`}>Name</Label>
@@ -119,7 +123,7 @@ export function EntryForm({ entry, kind, backend, onSaving, onDone }: EntryFormP
             <div className="fin:grid fin:grid-cols-2 fin:gap-4">
                 <Group>
                     <Label htmlFor={`${id}-amount`}>Amount</Label>
-                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder="44,90" autoComplete="off" />
+                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" />
                     {message('amount')}
                 </Group>
                 <Group>

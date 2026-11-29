@@ -1,15 +1,18 @@
 import './index.css'
 import type { ModulePageProps } from '@rabbitdock/contract'
 import { Dialog, DialogContent } from '@rabbitdock/ui'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Entry, Kind } from './entries'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Entry, Kind, Settings } from './entries'
 import { EntryForm } from './entry-form'
 import { EntrySection } from './entry-section'
+import { money } from './money'
+import { Preferences } from './preferences'
 import { Summary } from './summary'
 
-// Sums up the income and the recurring expenses and lists each of them. An entry opens in a dialog
-// for editing.
-export default function FinancePage({ backend }: ModulePageProps) {
+// Sums up the income and the recurring expenses and lists each of them, in the currency and the
+// format chosen at the top. An entry opens in a dialog for editing.
+export default function FinancePage({ backend, locale: systemLocale }: ModulePageProps) {
+    const [settings, setSettings] = useState<Settings>()
     const [entries, setEntries] = useState<Entry[]>()
     const [error, setError] = useState('')
     // The entry in the dialog, or null for a new one of the kind, or undefined while the dialog is
@@ -25,18 +28,31 @@ export default function FinancePage({ backend }: ModulePageProps) {
 
     const load = useCallback(
         () =>
-            backend.call('list').then(
-                (result) => {
-                    setEntries(result as Entry[])
+            Promise.all([backend.call('settings'), backend.call('list')]).then(
+                ([loadedSettings, list]) => {
+                    setSettings(loadedSettings as Settings)
+                    setEntries(list as Entry[])
                     setError('')
                 },
-                (reason: Error) => setError(reason.message),
+                (reason: Error) => setError(`Could not load the income and expenses: ${reason.message}`),
             ),
         [backend],
     )
     useEffect(() => {
         void load()
     }, [load])
+
+    function changeSettings(next: Settings & { currency: string }) {
+        backend.call('saveSettings', next).then(
+            (saved) => {
+                setSettings(saved as Settings)
+                setError('')
+            },
+            (reason: Error) => setError(`Could not save the settings: ${reason.message}`),
+        )
+    }
+
+    const amounts = useMemo(() => (settings?.currency ? money(settings.currency, settings.locale ?? systemLocale) : undefined), [settings, systemLocale])
 
     const openFor = (kind: Kind) => (entry: Entry | null, button: HTMLElement, add: HTMLElement | null) => {
         opener.current = button
@@ -56,21 +72,24 @@ export default function FinancePage({ backend }: ModulePageProps) {
 
     return (
         <div className="fin:grid fin:gap-8 fin:p-6">
-            {error && <p role="alert">Could not load the income and expenses: {error}</p>}
-            {!error && entries === undefined && (
+            {error && <p role="alert">{error}</p>}
+            {!error && settings === undefined && (
                 <p role="status" className="fin:text-muted-foreground">
                     Loading...
                 </p>
             )}
-            {entries && (
+            {settings && <Preferences settings={settings} systemLocale={systemLocale} onChange={changeSettings} />}
+            {settings && !amounts && <p className="fin:text-muted-foreground">Choose the currency of your amounts to start.</p>}
+            {entries && amounts && (
                 <>
-                    {entries.length > 0 && <Summary income={income} expenses={expenses} />}
-                    <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} onOpen={openFor('income')} />
+                    {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} />}
+                    <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} />
                     <EntrySection
                         title="Recurring expenses"
                         addLabel="Add expense"
                         emptyText="No recurring expenses yet."
                         entries={expenses}
+                        money={amounts}
                         onOpen={openFor('expense')}
                     />
                 </>
@@ -79,11 +98,12 @@ export default function FinancePage({ backend }: ModulePageProps) {
                 the close button close it, and not during a save. */}
             <Dialog open={editing !== undefined} onOpenChange={(isOpen) => !isOpen && !saving && setEditing(undefined)} disablePointerDismissal>
                 <DialogContent className="fin:sm:max-w-md" finalFocus={() => (opener.current?.isConnected ? opener.current : fallback.current)}>
-                    {editing && (
+                    {editing && amounts && (
                         <EntryForm
                             key={editing.entry?.id ?? `new ${editing.kind}`}
                             entry={editing.entry}
                             kind={editing.kind}
+                            money={amounts}
                             backend={backend}
                             onSaving={setSaving}
                             onDone={done}

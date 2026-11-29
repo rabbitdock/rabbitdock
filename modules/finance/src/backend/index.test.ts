@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { SqlValue } from '@rabbitdock/contract'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openModuleDatabase, type ModuleDatabase } from '../../../../src/main/module-database'
-import type { Entry, EntryFields, Kind } from '../entries'
+import { MAX_AMOUNT, type Entry, type EntryFields, type Kind } from '../entries'
 import backend from './index'
 
 const folders = new Set<string>()
@@ -34,8 +34,8 @@ async function start(folder = mkdtempSync(join(tmpdir(), 'rabbitdock-finance-'))
     return { folder, call }
 }
 
-const netflix: EntryFields & { kind: Kind } = { kind: 'expense', name: 'Netflix', amount: 4490, months: 1 }
-const salary: EntryFields & { kind: Kind } = { kind: 'income', name: 'Salary', amount: 500000, months: 1 }
+const netflix: EntryFields & { kind: Kind } = { kind: 'expense', name: 'Netflix', amount: 449_000, months: 1 }
+const salary: EntryFields & { kind: Kind } = { kind: 'income', name: 'Salary', amount: 50_000_000, months: 1 }
 
 describe('the finance backend', () => {
     it('creates income and expenses, lists them and still has them after a restart', async () => {
@@ -53,7 +53,7 @@ describe('the finance backend', () => {
     it('updates an entry, which keeps its kind', async () => {
         const { call } = await start()
         const { id } = (await call('create', netflix)) as Entry
-        const changed = { name: 'Netflix Premium', amount: 5990, months: 3 }
+        const changed = { name: 'Netflix Premium', amount: 599_000, months: 3 }
         expect(await call('update', { id, ...changed, kind: 'income' })).toEqual({ id, kind: 'expense', ...changed })
         expect(await call('list')).toEqual([{ id, kind: 'expense', ...changed }])
     })
@@ -90,7 +90,7 @@ describe('the finance backend', () => {
 
     it('takes the largest amount and the longest period it allows', async () => {
         const { call } = await start()
-        expect(await call('create', { ...netflix, amount: 1_000_000_000, months: 120 })).toMatchObject({ amount: 1_000_000_000, months: 120 })
+        expect(await call('create', { ...netflix, amount: MAX_AMOUNT, months: 120 })).toMatchObject({ amount: MAX_AMOUNT, months: 120 })
     })
 
     // Each case checks the message, because the database refuses some of them too, with a message
@@ -99,7 +99,7 @@ describe('the finance backend', () => {
         ['no name', { ...netflix, name: undefined }, 'needs a name'],
         ['a blank name', { ...netflix, name: '   ' }, 'needs a name'],
         ['an amount of zero', { ...netflix, amount: 0 }, 'The amount must be'],
-        ['an amount above the limit', { ...netflix, amount: 1_000_000_001 }, 'The amount must be'],
+        ['an amount above the limit', { ...netflix, amount: MAX_AMOUNT + 1 }, 'The amount must be'],
         ['an amount with a fraction of a cent', { ...netflix, amount: 44.9 }, 'The amount must be'],
         ['an amount as text', { ...netflix, amount: '4490' }, 'The amount must be'],
         ['a period of no months', { ...netflix, months: 0 }, 'The period must be'],
@@ -117,13 +117,13 @@ describe('the finance backend', () => {
     it('has a database that refuses the same rows, in case something else writes to it', async () => {
         await start()
         const insert = opened[0]!.prepare('INSERT INTO entries (kind, name, amount, months) VALUES (?, ?, ?, ?)')
-        const valid: SqlValue[] = ['expense', 'Netflix', 4490, 1]
+        const valid: SqlValue[] = ['expense', 'Netflix', 449_000, 1]
         const broken: [number, SqlValue][] = [
             [0, 'salary'],
             [0, ''],
             [1, ' '],
             [2, 0],
-            [2, 1_000_000_001],
+            [2, MAX_AMOUNT + 1],
             [3, 0],
             [3, 121],
         ]
@@ -141,5 +141,35 @@ describe('the finance backend', () => {
         const { id } = (await call('create', netflix)) as Entry
         await call('remove', id)
         expect(((await call('create', netflix)) as Entry).id).toBe(id + 1)
+    })
+
+    it('has no settings until the currency is chosen, and keeps them after a restart', async () => {
+        const { folder, call } = await start()
+        expect(await call('settings')).toEqual({ currency: null, locale: null })
+        expect(await call('saveSettings', { currency: 'BRL', locale: null })).toEqual({ currency: 'BRL', locale: null })
+        expect(await call('settings')).toEqual({ currency: 'BRL', locale: null })
+        expect(await call('saveSettings', { currency: 'JPY', locale: 'pt-BR' })).toEqual({ currency: 'JPY', locale: 'pt-BR' })
+        const again = await start(folder)
+        expect(await again.call('settings')).toEqual({ currency: 'JPY', locale: 'pt-BR' })
+    })
+
+    it('refuses settings without a currency in use or with a format it does not offer', async () => {
+        const { call } = await start()
+        for (const params of [null, 'BRL', {}, { currency: 'brl', locale: null }, { currency: 'ZZZ', locale: null }, { currency: 1, locale: null }]) {
+            await expect(call('saveSettings', params)).rejects.toThrow('The currency must be the code of one in use')
+        }
+        for (const locale of [undefined, '', 'xx-YY', 'system']) {
+            await expect(call('saveSettings', { currency: 'BRL', locale })).rejects.toThrow("The locale must be null for the system's or one of en-US, pt-BR")
+        }
+        expect(await call('settings')).toEqual({ currency: null, locale: null })
+    })
+
+    it('has a settings row that refuses the same values, in case something else writes to it', async () => {
+        await start()
+        const insert = opened[0]!.prepare('INSERT INTO settings (id, currency, locale) VALUES (?, ?, ?)')
+        for (const row of [[2, 'BRL', null], [1, 'brl', null], [1, 'BRLX', null], [1, 'BR', null], [1, 'BRL', '']] as SqlValue[][]) {
+            expect(() => insert.run(...row), JSON.stringify(row)).toThrow('CHECK constraint failed')
+        }
+        expect(insert.run(1, 'BRL', 'pt-BR').changes).toBe(1)
     })
 })

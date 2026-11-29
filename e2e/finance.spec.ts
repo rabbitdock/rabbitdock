@@ -8,6 +8,14 @@ async function installFinance() {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
 }
 
+// Chooses the currency and the format, by the labels of their choices.
+async function choose(window: Page, currency: string, format: string) {
+    await window.getByRole('combobox', { name: 'Currency' }).click()
+    await window.getByRole('option', { name: currency, exact: true }).click()
+    await window.getByRole('combobox', { name: 'Number format' }).click()
+    await window.getByRole('option', { name: format, exact: true }).click()
+}
+
 // Checks one of the summary's sums, with what it shows for a month and for a year.
 async function expectSum(window: Page, label: string, monthly: string, yearly: string) {
     const sum = window.getByRole('group', { name: label, exact: true })
@@ -21,6 +29,15 @@ test('the finance module adds, edits and deletes income and expenses and sums th
     try {
         const window = await app.firstWindow()
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+
+        // Nothing shows until the currency is chosen, and the format follows the system's until
+        // another is chosen.
+        await expect(window.getByText('Choose the currency of your amounts to start.')).toBeVisible()
+        await expect(window.getByRole('button', { name: 'Add expense' })).toBeHidden()
+        await window.getByRole('combobox', { name: 'Currency' }).click()
+        await window.getByRole('option', { name: 'Brazilian Real (BRL)' }).click()
+        await expect(window.getByRole('combobox', { name: 'Number format' })).toHaveText(/^System \(.*1.*234.*567.*89/)
+        await choose(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
         await expect(window.getByText('No income yet.')).toBeVisible()
         await expect(window.getByText('No recurring expenses yet.')).toBeVisible()
         await expect(window.getByRole('region', { name: 'Summary' })).toBeHidden()
@@ -38,7 +55,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(name).toBeFocused()
         await expect(name).toHaveAttribute('aria-invalid', 'true')
         await expect(name).toHaveAccessibleDescription('Give it a name.')
-        await expect(dialog.getByLabel('Amount')).toHaveAccessibleDescription('Write an amount in reais, like 44,90.')
+        await expect(dialog.getByLabel('Amount')).toHaveAccessibleDescription('Write an amount, like 44,90.')
 
         // A click outside keeps the dialog and what was typed, and Enter saves.
         await window.mouse.click(5, 5)
@@ -108,6 +125,14 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(add).toBeFocused()
         await expectSum(window, 'Left over', 'R$ 5.000,00', 'R$ 60.000,00')
 
+        // Another currency keeps the amounts as they are, and the choice outlasts a reload.
+        await choose(window, 'US Dollar (USD)', 'R$ 1.234.567,89'.replace('R$', 'US$'))
+        await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00Monthly')
+        await expectSum(window, 'Income', 'US$ 5.000,00', 'US$ 60.000,00')
+        await window.reload()
+        await expect(window.getByRole('combobox', { name: 'Currency' })).toHaveText('US Dollar (USD)')
+        await expect(window.getByRole('row', { name: /Salary/ })).toHaveText('SalaryUS$ 5.000,00Monthly')
+
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')
         expect(errors.map((message) => message.text())).toEqual([])
         expect(await window.pageErrors()).toEqual([])
@@ -122,6 +147,7 @@ test('the finance module sorts the expenses by the column whose header is clicke
     try {
         const window = await app.firstWindow()
         await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await choose(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
         const dialog = window.getByRole('dialog')
         async function add(name: string, amount: string, period: string) {
             await window.getByRole('button', { name: 'Add expense' }).click()

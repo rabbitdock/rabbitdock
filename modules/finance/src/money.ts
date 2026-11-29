@@ -1,0 +1,73 @@
+import { AMOUNT_SCALE, SCALE_DIGITS } from './entries'
+
+// What the amounts look like in the formats on offer, a large one so that every separator shows.
+const SAMPLE = 1_234_567.89 * AMOUNT_SCALE
+
+// Formats that differ in their separators or in where the currency goes, which the module offers
+// next to the system's. Each one looks different from the others for every currency.
+export const FORMAT_LOCALES = ['en-US', 'pt-BR', 'de-DE', 'fr-FR', 'de-CH', 'en-IN']
+
+// The value of the choice that follows the system's format, which the settings keep as null.
+export const SYSTEM_FORMAT = 'system'
+
+// Amounts in one currency, written the way one locale writes numbers, always with the digits 0 to 9,
+// which parse reads.
+export interface Money {
+    // How many decimals the currency has, 2 for most, 0 for the yen and 3 for the Kuwaiti dinar.
+    digits: number
+    // With the currency, like R$ 44,90, for showing.
+    format(amount: number): string
+    // Without the currency or a thousands separator, like 44,90, for a field that parse reads.
+    text(amount: number): string
+    // Reads an amount typed with or without the currency and thousands separators, like 44,90,
+    // 1.234,56 or R$ 44 in Brazil. A thousands separator must be followed by three digits, and with
+    // none, a dot and a comma both start the decimals, up to the currency's. Returns null for
+    // anything else, like 44 90.
+    parse(text: string): number | null
+}
+
+export function money(currency: string, locale: string): Money {
+    const latin = { numberingSystem: 'latn' }
+    const withCurrency = new Intl.NumberFormat(locale, { ...latin, style: 'currency', currency })
+    const digits = withCurrency.resolvedOptions().maximumFractionDigits!
+    const plain = new Intl.NumberFormat(locale, { ...latin, useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits })
+    const parts = new Intl.NumberFormat(locale, latin).formatToParts(1_234_567.89)
+    // Punctuation or a space, none of which means anything else inside the brackets of a pattern.
+    const decimal = parts.find((part) => part.type === 'decimal')!.value
+    const group = parts.find((part) => part.type === 'group')!.value
+    // A space-like separator, like the narrow one in French, can be typed as a space, and the Swiss
+    // apostrophe as either apostrophe.
+    const groups = /\s/.test(group) ? `${group} ` : /['’]/.test(group) ? "'’" : group
+    const decimals = (separators: string) => (digits > 0 ? `(?:[${separators}](\\d{1,${digits}}))?` : '')
+    const grouped = new RegExp(`^(\\d{1,3}(?:[${groups}]\\d{3})+)${decimals(decimal)}$`)
+    const ungrouped = new RegExp(`^(\\d+)${decimals(`${decimal}.,`)}$`)
+    return {
+        digits,
+        format: (amount) => withCurrency.format(amount / AMOUNT_SCALE),
+        text: (amount) => plain.format(amount / AMOUNT_SCALE),
+        parse(text) {
+            // The currency, spaces and the marks that set the direction of the text, around the number.
+            const number = text.replace(/^[\p{L}\p{Sc}\p{Cf}\s]+|[\p{L}\p{Sc}\p{Cf}\s]+$/gu, '')
+            const match = grouped.exec(number) ?? ungrouped.exec(number)
+            if (!match) return null
+            const [, whole, decimalDigits = ''] = match
+            return Number(whole!.replace(/\D/g, '')) * AMOUNT_SCALE + Number(decimalDigits.padEnd(SCALE_DIGITS, '0'))
+        },
+    }
+}
+
+// The choices of format for a currency, the system's first, which may look like one of the others.
+export function formatChoices(currency: string, systemLocale: string): { value: string; label: string }[] {
+    return [
+        { value: SYSTEM_FORMAT, label: `System (${money(currency, systemLocale).format(SAMPLE)})` },
+        ...FORMAT_LOCALES.map((locale) => ({ value: locale, label: money(currency, locale).format(SAMPLE) })),
+    ]
+}
+
+// Every currency in use, by its English name, like the rest of the module.
+export function currencyChoices(): { value: string; label: string }[] {
+    const names = new Intl.DisplayNames('en', { type: 'currency' })
+    return Intl.supportedValuesOf('currency')
+        .map((code) => ({ value: code, label: `${names.of(code)} (${code})` }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'en'))
+}

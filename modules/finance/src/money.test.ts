@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import { AMOUNT_SCALE, SCALE_DIGITS } from './entries'
+import { currencyChoices, FORMAT_LOCALES, formatChoices, money, SYSTEM_FORMAT } from './money'
+
+// An amount in the currency's unit, like 44.9 for R$ 44,90.
+const units = (value: number) => Math.round(value * AMOUNT_SCALE)
+// Intl separates with a no-break space, and with a narrow one in French.
+const nbsp = (text: string) => text.replaceAll('_', ' ').replaceAll('~', ' ')
+
+describe('money', () => {
+    it('writes an amount with the currency the way the locale does, in the digits 0 to 9', () => {
+        expect(money('BRL', 'pt-BR').format(units(1234.5))).toBe(nbsp('R$_1.234,50'))
+        expect(money('BRL', 'en-US').format(units(-44.9))).toBe('-R$44.90')
+        expect(money('EUR', 'de-DE').format(units(44.9))).toBe(nbsp('44,90_€'))
+        expect(money('JPY', 'en-US').format(units(44.9))).toBe('¥45')
+        expect(money('KWD', 'en-US').format(units(44.9))).toBe(nbsp('KWD_44.900'))
+        expect(money('EGP', 'ar-EG').format(units(44.9))).toMatch(/44\.90/)
+    })
+
+    it('knows how many decimals each currency has, never more than the amounts keep', () => {
+        expect(['BRL', 'JPY', 'KWD'].map((currency) => money(currency, 'en-US').digits)).toEqual([2, 0, 3])
+        for (const currency of Intl.supportedValuesOf('currency')) expect(money(currency, 'en-US').digits).toBeLessThanOrEqual(SCALE_DIGITS)
+    })
+
+    it('writes an amount for a field without the currency or a thousands separator', () => {
+        expect(money('BRL', 'pt-BR').text(units(1234567.8))).toBe('1234567,80')
+        expect(money('BRL', 'en-US').text(units(44.9))).toBe('44.90')
+        expect(money('JPY', 'en-US').text(units(44.9))).toBe('45')
+        expect(money('KWD', 'de-DE').text(units(44.9))).toBe('44,900')
+    })
+
+    it.each([
+        ['pt-BR', 'BRL', '44,90', 44.9],
+        ['pt-BR', 'BRL', '44.90', 44.9],
+        ['pt-BR', 'BRL', '44', 44],
+        ['pt-BR', 'BRL', '44,9', 44.9],
+        ['pt-BR', 'BRL', 'R$ 44,90', 44.9],
+        ['pt-BR', 'BRL', 'R$44,90', 44.9],
+        ['pt-BR', 'BRL', ' 44,90 ', 44.9],
+        ['pt-BR', 'BRL', '1.234,56', 1234.56],
+        ['pt-BR', 'BRL', '1.234', 1234],
+        ['pt-BR', 'BRL', '1234,5', 1234.5],
+        ['pt-BR', 'BRL', '12.345', 12345],
+        ['pt-BR', 'BRL', '1.234.567,89', 1234567.89],
+        ['pt-BR', 'BRL', '0,99', 0.99],
+        ['pt-BR', 'BRL', '1.23', 1.23],
+        ['en-US', 'USD', '1,23', 1.23],
+        ['en-US', 'USD', '1,234.56', 1234.56],
+        ['en-US', 'USD', '1,234', 1234],
+        ['en-US', 'USD', '44,90', 44.9],
+        ['en-US', 'USD', '$44.90', 44.9],
+        ['en-US', 'USD', 'USD 44.90', 44.9],
+        ['de-DE', 'EUR', '44,90 €', 44.9],
+        ['de-DE', 'EUR', '44,90 EUR', 44.9],
+        ['fr-FR', 'EUR', nbsp('1~234,56'), 1234.56],
+        ['fr-FR', 'EUR', '1 234 567,89', 1234567.89],
+        ['de-CH', 'CHF', "1'234.56", 1234.56],
+        ['de-CH', 'CHF', '1’234.56', 1234.56],
+        ['ar-EG', 'EGP', '‏1,234.56', 1234.56],
+        ['en-US', 'JPY', '1,234', 1234],
+        ['en-US', 'KWD', '1,234.567', 1234.567],
+        ['pt-BR', 'KWD', '1,234', 1.234],
+    ])('reads %s %s %j as %d', (locale, currency, text, value) => {
+        expect(money(currency, locale).parse(text)).toBe(units(value))
+    })
+
+    it.each([
+        ['pt-BR', 'BRL', ['', 'abc', '44,901', '1,234.56', '12.34.56', '-5', '44,', '44 90', '1.234.56', '1.234,5,6', '4R$4', ',90']],
+        ['en-US', 'USD', ['1.234,56', '12,34,567']],
+        ['en-US', 'JPY', ['44.90', '44,9', '1,234.5']],
+        ['de-CH', 'CHF', ['1.234.56', '1 234']],
+        ['fr-FR', 'EUR', ['1.234,56']],
+    ])('refuses in %s %s each of %j', (locale, currency, texts) => {
+        expect(texts.map((text) => money(currency, locale).parse(text))).toEqual(texts.map(() => null))
+    })
+
+    it('reads back what text writes, down to the decimals of the currency', () => {
+        for (const [currency, locale] of [['BRL', 'pt-BR'], ['USD', 'en-US'], ['JPY', 'ja-JP'], ['KWD', 'fr-FR'], ['CHF', 'de-CH'], ['EGP', 'ar-EG']] as const) {
+            const format = money(currency, locale)
+            const values = format.digits > 0 ? [44, 1234567, 0.5] : [44, 1234567]
+            expect(values.map((value) => format.parse(format.text(units(value))))).toEqual(values.map(units))
+        }
+    })
+})
+
+describe('formatChoices', () => {
+    it('offers the system format first, then each of the others, with the currency', () => {
+        expect(formatChoices('BRL', 'en-US')).toEqual([
+            { value: 'system', label: 'System (R$1,234,567.89)' },
+            { value: 'en-US', label: 'R$1,234,567.89' },
+            { value: 'pt-BR', label: nbsp('R$_1.234.567,89') },
+            { value: 'de-DE', label: nbsp('1.234.567,89_R$') },
+            { value: 'fr-FR', label: nbsp('1~234~567,89_R$') },
+            { value: 'de-CH', label: nbsp("R$_1'234'567.89") },
+            { value: 'en-IN', label: 'R$12,34,567.89' },
+        ])
+        expect(formatChoices('JPY', 'pt-BR')[0]).toEqual({ value: SYSTEM_FORMAT, label: nbsp('System (JP¥_1.234.568)') })
+    })
+
+    it('offers formats that look different from each other for every currency', () => {
+        for (const currency of Intl.supportedValuesOf('currency')) {
+            const labels = formatChoices(currency, 'en-US').slice(1).map((choice) => choice.label)
+            expect(new Set(labels).size, currency).toBe(FORMAT_LOCALES.length)
+        }
+    })
+})
+
+describe('currencyChoices', () => {
+    it('offers every currency in use by its English name', () => {
+        const choices = currencyChoices()
+        expect(choices.map((choice) => choice.value).toSorted()).toEqual(Intl.supportedValuesOf('currency'))
+        expect(choices.slice(0, 3)).toEqual([
+            { value: 'AFN', label: 'Afghan Afghani (AFN)' },
+            { value: 'ALL', label: 'Albanian Lek (ALL)' },
+            { value: 'DZD', label: 'Algerian Dinar (DZD)' },
+        ])
+        expect(choices).toContainEqual({ value: 'BRL', label: 'Brazilian Real (BRL)' })
+    })
+})

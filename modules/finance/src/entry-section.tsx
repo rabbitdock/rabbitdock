@@ -1,7 +1,8 @@
 import { Button } from '@rabbitdock/ui'
 import { useId, useRef, useState } from 'react'
 import type { Entry } from './entries'
-import { formatMoney, formatPeriod } from './format'
+import { formatPeriod } from './format'
+import type { Money } from './money'
 import { DEFAULT_SORT, nextSort, sortEntries, type Sort, type SortColumn } from './sort'
 import { SortableHeader } from './sortable-header'
 
@@ -16,6 +17,7 @@ interface EntrySectionProps {
     addLabel: string
     emptyText: string
     entries: Entry[]
+    money: Money
     // Called with the entry to edit, or null for a new one, the button that asked for it and the
     // add button, which gets the focus back if that button is gone when the dialog closes.
     onOpen(entry: Entry | null, opener: HTMLElement, fallback: HTMLElement | null): void
@@ -23,7 +25,7 @@ interface EntrySectionProps {
 
 // The income or the recurring expenses, by name until the header of another column sorts them by
 // that column. The name of each opens it for editing.
-export function EntrySection({ title, addLabel, emptyText, entries, onOpen }: EntrySectionProps) {
+export function EntrySection({ title, addLabel, emptyText, entries, money, onOpen }: EntrySectionProps) {
     const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
     const titleId = useId()
     const addButton = useRef<HTMLButtonElement>(null)
@@ -73,7 +75,7 @@ export function EntrySection({ title, addLabel, emptyText, entries, onOpen }: En
                                             {row.name}
                                         </button>
                                     </td>
-                                    <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{formatMoney(row.amount)}</td>
+                                    <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(row.amount)}</td>
                                     <td className={LAST_CELL}>{formatPeriod(row.months)}</td>
                                 </tr>
                             ))}
