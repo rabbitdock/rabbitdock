@@ -75,7 +75,10 @@ do with their own.
 4. Publishing the draft makes it the latest release, whose list the apps read.
 
 The workflow signs with the private key in the repository's `CATALOG_SIGNING_KEY` secret, and stops
-when that key does not pair with the public key in the app.
+when that key does not pair with the public key in the app. The new list keeps the versions of the
+published one that were written for another contract, so an app that is not up to date still finds
+the modules it can run after the contract changes. Their packages stay in the releases that
+published them, so old releases are never deleted.
 
 ## Data
 

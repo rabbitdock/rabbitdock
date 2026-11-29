@@ -7,8 +7,10 @@ import {
     catalogEntry,
     CatalogError,
     catalogKey,
+    carryOver,
     fetchCatalog,
     fetchPackage,
+    fetchPublishedCatalog,
     MAX_ICON_LENGTH,
     MAX_PACKAGE_SIZE,
     modulesFor,
@@ -198,9 +200,9 @@ describe('fetchCatalog', () => {
 
     it('refuses an answer that is not a success, and stops its download', async () => {
         const { cancel, body } = endlessBody(10)
-        await expect(fetchCatalog(fetching(() => new Response(body, { status: 404 })), url, key)).rejects.toThrow(new CatalogError(`${url} answered 404`))
+        await expect(fetchCatalog(fetching(() => new Response(body, { status: 404 })), url, key)).rejects.toThrow(new CatalogError(`${url} answered 404`, 404))
         expect(cancel).toHaveBeenCalled()
-        await expect(fetchCatalog(fetching(() => new Response(null, { status: 503 })), url, key)).rejects.toThrow(new CatalogError(`${url} answered 503`))
+        await expect(fetchCatalog(fetching(() => new Response(null, { status: 503 })), url, key)).rejects.toThrow(new CatalogError(`${url} answered 503`, 503))
     })
 
     it('refuses a list larger than a mebibyte, by its declared size or by what comes', async () => {
@@ -222,6 +224,39 @@ describe('fetchCatalog', () => {
     it('takes an empty answer for a list that is not signed', async () => {
         await expect(fetchCatalog(fetching(() => new Response(null, { status: 204 })), url, key)).rejects.toThrow('The list of modules is not signed by RabbitDock')
         await expect(fetchCatalog(fetching(() => new Response('')), url, key)).rejects.toThrow('The list of modules is not signed by RabbitDock')
+    })
+})
+
+describe('fetchPublishedCatalog and carryOver', () => {
+    const url = 'https://example.test/latest/catalog.json'
+
+    it('reads the published list, or nothing before the first release', async () => {
+        expect(await fetchPublishedCatalog(fetching(() => new Response(signCatalog(catalog, privateKey))), url, key)).toEqual(catalog)
+        expect(await fetchPublishedCatalog(fetching(() => new Response('Not Found', { status: 404 })), url, key)).toBeUndefined()
+    })
+
+    it('fails on anything else, so that no release drops the older versions by mistake', async () => {
+        const failure = await fetchPublishedCatalog(fetching(() => new Response('', { status: 500 })), url, key).catch((error: unknown) => error)
+        expect(failure).toEqual(new CatalogError(`${url} answered 500`, 500))
+        expect((failure as CatalogError).status).toBe(500)
+        await expect(fetchPublishedCatalog(fetching(() => new Response(signCatalog(catalog, other.privateKey))), url, key)).rejects.toThrow('The list of modules is not signed by RabbitDock')
+        const offline = new TypeError('fetch failed')
+        await expect(fetchPublishedCatalog(vi.fn<Fetch>(async () => Promise.reject(offline)), url, key)).rejects.toBe(offline)
+    })
+
+    it('keeps the versions of the published list for other contracts, after those of this release', () => {
+        const whole = (version: string, contract: number) => entry({ version, contract, file: `https://example.test/v${version}/finance-${version}.rabbitdock-module` })
+        const published: Catalog = { format: 1, modules: [whole('0.3.0', 2), whole('0.2.0', 1), whole('0.1.0', 1)] }
+        const current = [whole('0.4.0', 2), entry({ id: 'notes', name: 'Notes', contract: 2 })]
+        expect(carryOver(published, current, 2)).toEqual([...current, whole('0.2.0', 1), whole('0.1.0', 1)])
+        expect(carryOver(undefined, current, 2)).toEqual(current)
+        expect(carryOver({ format: 1, modules: [whole('0.1.0', 1)] }, [whole('0.2.0', 1)])).toEqual([whole('0.2.0', 1)])
+    })
+
+    it('refuses to keep a version whose package is at an address relative to the old list', () => {
+        const published: Catalog = { format: 1, modules: [entry({ version: '0.1.0', contract: 1, file: 'finance-0.1.0.rabbitdock-module' })] }
+        expect(() => carryOver(published, [], 2)).toThrow(new CatalogError('Finance 0.1.0 in the published list is at finance-0.1.0.rabbitdock-module, which is not a whole address'))
+        expect(carryOver(published, [], 1)).toEqual([])
     })
 })
 

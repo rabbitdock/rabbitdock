@@ -45,7 +45,15 @@ export interface Catalog {
 // Node's fetch, or Electron's net.fetch, which follows the system's proxy settings.
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
-export class CatalogError extends Error {}
+// The status says why a download failed when the server answered, like 404.
+export class CatalogError extends Error {
+    status: number | undefined
+
+    constructor(message: string, status?: number) {
+        super(message)
+        this.status = status
+    }
+}
 
 const NOT_SIGNED = 'The list of modules is not signed by RabbitDock'
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
@@ -157,6 +165,29 @@ export async function fetchCatalog(fetch: Fetch, url: string, key: KeyObject): P
     return readCatalog(new TextDecoder().decode(await download(fetch, url, MAX_CATALOG_SIZE, CATALOG_TIMEOUT_MS)), key)
 }
 
+// The list that the latest release published, for the next one to build on, or undefined before
+// the first release, when there is none. Any other failure throws, so that a release never drops
+// the versions an older list kept by mistake.
+export async function fetchPublishedCatalog(fetch: Fetch, url: string, key: KeyObject): Promise<Catalog | undefined> {
+    try {
+        return await fetchCatalog(fetch, url, key)
+    } catch (error) {
+        if (error instanceof CatalogError && error.status === 404) return undefined
+        throw error
+    }
+}
+
+// The modules of a new list, which the packages of this release give for the app's contract, and
+// the versions of the published list for other contracts. An app keeps reading the latest list
+// after a newer app moves to another contract, and finds the newest versions it can run in it.
+// Their packages stay in the releases that published them, so their addresses have to be whole.
+export function carryOver(published: Catalog | undefined, current: CatalogModule[], contract = MODULE_CONTRACT): CatalogModule[] {
+    const kept = (published?.modules ?? []).filter((module) => module.contract !== contract)
+    const relative = kept.find((module) => !URL.canParse(module.file))
+    if (relative) throw new CatalogError(`${relative.name} ${relative.version} in the published list is at ${relative.file}, which is not a whole address`)
+    return [...current, ...kept]
+}
+
 // Downloads the package of a module in the list that came from catalogUrl, and checks it against
 // the list, which only the project could have signed. A package that matches yet fails to open or
 // holds another module is a mistake of the release.
@@ -184,7 +215,7 @@ async function download(fetch: Fetch, url: string, maxSize: number, timeoutMs: n
     const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
     if (!response.ok) {
         await response.body?.cancel()
-        throw new CatalogError(`${url} answered ${response.status}`)
+        throw new CatalogError(`${url} answered ${response.status}`, response.status)
     }
     const tooLarge = new CatalogError(`${url} is larger than the ${maxSize} bytes expected`)
     if (Number(response.headers.get('content-length')) > maxSize) {
