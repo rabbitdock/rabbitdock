@@ -31,23 +31,34 @@ export function money(currency: string, locale: string): Money {
     const withCurrency = new Intl.NumberFormat(locale, { ...latin, style: 'currency', currency })
     const digits = withCurrency.resolvedOptions().maximumFractionDigits!
     const plain = new Intl.NumberFormat(locale, { ...latin, useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits })
-    const parts = new Intl.NumberFormat(locale, latin).formatToParts(1_234_567.89)
+    const parts = new Intl.NumberFormat(locale, latin).formatToParts(123_456_789.12)
     // Punctuation or a space, none of which means anything else inside the brackets of a pattern.
     const decimal = parts.find((part) => part.type === 'decimal')!.value
     const group = parts.find((part) => part.type === 'group')!.value
     // A space-like separator, like the narrow one in French, can be typed as a space, and the Swiss
     // apostrophe as either apostrophe.
     const groups = /\s/.test(group) ? `${group} ` : /['’]/.test(group) ? "'’" : group
+    // How many digits the last group before the decimals has, and the groups before it, which have
+    // two in Indian formats, like 12,34,56,789.
+    const sizes = parts.filter((part) => part.type === 'integer').map((part) => part.value.length)
+    const [before, last] = sizes.slice(-2)
     const decimals = (separators: string) => (digits > 0 ? `(?:[${separators}](\\d{1,${digits}}))?` : '')
-    const grouped = new RegExp(`^(\\d{1,3}(?:[${groups}]\\d{3})+)${decimals(decimal)}$`)
+    const grouped = new RegExp(`^(\\d{1,${before}}(?:[${groups}]\\d{${before}})*[${groups}]\\d{${last}})${decimals(decimal)}$`)
     const ungrouped = new RegExp(`^(\\d+)${decimals(`${decimal}.,`)}$`)
+    // The currency's own symbol, which may hold punctuation, like kr. or S/. The marks that set the
+    // direction of the text come apart from it.
+    const symbol = withCurrency.formatToParts(1).find((part) => part.type === 'currency')!.value
     return {
         digits,
         format: (amount) => withCurrency.format(amount / AMOUNT_SCALE),
         text: (amount) => plain.format(amount / AMOUNT_SCALE),
         parse(text) {
-            // The currency, spaces and the marks that set the direction of the text, around the number.
-            const number = text.replace(/^[\p{L}\p{Sc}\p{Cf}\s]+|[\p{L}\p{Sc}\p{Cf}\s]+$/gu, '')
+            // The currency's symbol at either end, then any letters, currency signs, spaces and marks
+            // that set the direction of the text around the number.
+            let number = text.replace(/^[\p{Cf}\s]+|[\p{Cf}\s]+$/gu, '')
+            if (number.startsWith(symbol)) number = number.slice(symbol.length)
+            if (number.endsWith(symbol)) number = number.slice(0, -symbol.length)
+            number = number.replace(/^[\p{L}\p{Sc}\p{Cf}\s]+|[\p{L}\p{Sc}\p{Cf}\s]+$/gu, '')
             const match = grouped.exec(number) ?? ungrouped.exec(number)
             if (!match) return null
             const [, whole, decimalDigits = ''] = match

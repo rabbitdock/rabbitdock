@@ -59,6 +59,17 @@ describe('money', () => {
         ['ar-EG', 'EGP', '‏1,234.56', 1234.56],
         ['en-US', 'JPY', '1,234', 1234],
         ['en-US', 'KWD', '1,234.567', 1234.567],
+        ['en-IN', 'INR', '1,00,000', 100000],
+        ['en-IN', 'INR', '12,34,567.89', 1234567.89],
+        ['en-IN', 'INR', '₹1,234', 1234],
+        ['en-IN', 'INR', '12,345', 12345],
+        ['hi-IN', 'INR', '1,23,45,678', 12345678],
+        ['da-DK', 'DKK', '1.234,56 kr.', 1234.56],
+        ['da-DK', 'DKK', 'kr. 44,90', 44.9],
+        ['da-DK', 'DKK', '  kr. 44,90', 44.9],
+        ['da-DK', 'DKK', '1.234,56 kr.  ', 1234.56],
+        ['es-PE', 'PEN', 'S/ 44.90', 44.9],
+        ['es-PE', 'PEN', 'S/44.90', 44.9],
         ['pt-BR', 'KWD', '1,234', 1.234],
     ])('reads %s %s %j as %d', (locale, currency, text, value) => {
         expect(money(currency, locale).parse(text)).toBe(units(value))
@@ -67,11 +78,21 @@ describe('money', () => {
     it.each([
         ['pt-BR', 'BRL', ['', 'abc', '44,901', '1,234.56', '12.34.56', '-5', '44,', '44 90', '1.234.56', '1.234,5,6', '4R$4', ',90']],
         ['en-US', 'USD', ['1.234,56', '12,34,567']],
+        ['en-IN', 'INR', ['123,45,678', '1,2,345', '12,34,5678']],
+        ['da-DK', 'DKK', ['kr 44,90.', 'kr.. 44,90']],
         ['en-US', 'JPY', ['44.90', '44,9', '1,234.5']],
         ['de-CH', 'CHF', ['1.234.56', '1 234']],
         ['fr-FR', 'EUR', ['1.234,56']],
     ])('refuses in %s %s each of %j', (locale, currency, texts) => {
         expect(texts.map((text) => money(currency, locale).parse(text))).toEqual(texts.map(() => null))
+    })
+
+    it('reads back what format writes, so an amount the page shows can be typed as it is', () => {
+        const amounts = [0.5, 44.9, 1234.56, 1_234_567.89]
+        for (const [currency, locale] of [['BRL', 'pt-BR'], ['USD', 'en-US'], ['INR', 'en-IN'], ['DKK', 'da-DK'], ['PEN', 'es-PE'], ['EUR', 'fr-FR'], ['CHF', 'de-CH'], ['EGP', 'ar-EG'], ['BRL', 'es-ES']] as const) {
+            const format = money(currency, locale)
+            expect(amounts.map((value) => format.parse(format.format(units(value)))), `${currency} ${locale}`).toEqual(amounts.map(units))
+        }
     })
 
     it('reads back what text writes, down to the decimals of the currency', () => {
