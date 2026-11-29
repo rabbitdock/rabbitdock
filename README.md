@@ -8,7 +8,8 @@
 <p align="center">A modular desktop app for Windows and Linux.</p>
 
 > [!NOTE]
-> RabbitDock is in early development. For now it opens a window and little else.
+> RabbitDock is in early development. It starts empty and installs modules from its own list, which
+> for now holds one, `finance`.
 
 ## Development
 
@@ -57,10 +58,24 @@ its main area, and the settings install the rest, update a module when the list 
 version and uninstall one, keeping its data for a later install or deleting it after a backup. The
 project's Ed25519 key signs the list, and the app reads only a list that this key signed and
 installs only a package whose SHA-256 is the one the list gives. The public key is in
-`src/main/module-store.ts`, and the private one stays out of the repository.
+`src/main/catalog.mts`, and the private one stays out of the repository.
 `node scripts/make-catalog-key.mts <file>` makes a new pair. `RABBITDOCK_CATALOG` and
 `RABBITDOCK_CATALOG_KEY` point the app to another list and another public key, as the smoke tests
 do with their own.
+
+## Releases
+
+1. Raise the version in `package.json`, and in the manifest of each module that changed, since an
+   installed module only updates to a newer version.
+2. Commit, then push a tag with the app's version, such as `git tag v0.2.0` and
+   `git push origin v0.2.0`.
+3. The release workflow runs the checks of the CI, which package the app for Windows and Linux, and
+   `node scripts/make-catalog.mts`, which packs every module in `modules/` and signs their list.
+   It ends with a draft release that holds the installers, the packages and `catalog.json`.
+4. Publishing the draft makes it the latest release, whose list the apps read.
+
+The workflow signs with the private key in the repository's `CATALOG_SIGNING_KEY` secret, and stops
+when that key does not pair with the public key in the app.
 
 ## Data
 

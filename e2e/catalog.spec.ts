@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { createHash, generateKeyPairSync } from 'node:crypto'
+import { generateKeyPairSync } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { cp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { signCatalog, type CatalogModule } from '../src/main/catalog.mts'
+import { catalogEntry, signCatalog } from '../src/main/catalog.mts'
 import { packageFileName, packModule } from '../src/main/module-package.mts'
 import { launchApp, userDataDir } from './app'
 
@@ -26,9 +26,7 @@ async function pack(id: string, version?: string) {
     }
     const { manifest, content } = await packModule(dir)
     const file = packageFileName(manifest)
-    const { name, description, contract } = manifest
-    const entry: CatalogModule = { id: manifest.id, name, description, version: manifest.version, contract, file, size: content.length, sha256: createHash('sha256').update(content).digest('hex') }
-    return { entry, file, content }
+    return { entry: catalogEntry(manifest, content, file), file, content }
 }
 
 // Serves the files to the app from a port of its own. A test can change them while the app runs.

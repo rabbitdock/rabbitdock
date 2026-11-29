@@ -10,6 +10,12 @@ import { unpackModule, type UnpackedModule } from './module-package.mts'
 // list gives, so a package changed anywhere between the release and the app never installs.
 export const CATALOG_FORMAT = 1
 
+// The list in the latest published release, and the public key that must have signed it, as the x
+// of its JWK. scripts/make-catalog-key.mts makes a pair, and scripts/make-catalog.mts refuses to
+// sign with a private key that is not this one's.
+export const CATALOG_URL = 'https://github.com/rabbitdock/rabbitdock/releases/latest/download/catalog.json'
+export const CATALOG_KEY = 'RIE_frjnhTlKQDPDDklin7CMQXaWpFKUt_tO5SLV9dc'
+
 // Far more than the list and a package need, against a server that sends without end.
 const MAX_CATALOG_SIZE = 2 ** 20
 export const MAX_PACKAGE_SIZE = 2 ** 26
@@ -49,6 +55,16 @@ export function signCatalog(catalog: Catalog, privateKey: KeyObject | string): s
 // A public key from the x of its JWK, its 32 bytes in base64url, which is how the app keeps it.
 export function catalogKey(x: string): KeyObject {
     return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' })
+}
+
+// The x of the public key that pairs with a private one.
+export function publicKeyOf(privateKey: KeyObject): string {
+    return createPublicKey(privateKey).export({ format: 'jwk' }).x!
+}
+
+// What the list says of a package, which will be at the address in file.
+export function catalogEntry({ id, name, description, version, contract }: ModuleManifest, content: Uint8Array, file: string): CatalogModule {
+    return { id, name, description, version, contract, file, size: content.length, sha256: createHash('sha256').update(content).digest('hex') }
 }
 
 // Checks the signature of the published file, then the list in it, and throws a CatalogError with

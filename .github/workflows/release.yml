@@ -1,0 +1,54 @@
+name: release
+
+# A tag like v0.2.0, which has to be the version in package.json, runs the checks of ci.yml, which
+# package the app for each system on the way, then packs the modules and signs their list, and makes
+# a draft release with all of it. A person publishes the draft, and only then does the list reach
+# the apps, which read it from the latest published release.
+on:
+    push:
+        tags: ['v*']
+
+permissions:
+    contents: read
+
+jobs:
+    ci:
+        uses: ./.github/workflows/ci.yml
+
+    modules:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 26
+            - name: Check that the tag is the app's version
+              run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+            - run: npm ci
+            # The list points to the packages in this release by its tag, so that a later release
+            # never leaves it pointing to packages that are gone. The script refuses a key that the
+            # app would not accept.
+            - run: node scripts/make-catalog.mts "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
+              env:
+                  CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: modules
+                  path: out/release/*
+                  if-no-files-found: error
+
+    # Only once everything above passed, so a release never has some of its files.
+    release:
+        needs: [ci, modules]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            # Every artifact of the run, the installers from ci.yml and the modules from above.
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  path: release
+                  merge-multiple: true
+            - run: gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+              env:
+                  GH_TOKEN: ${{ github.token }}

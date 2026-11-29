@@ -3,13 +3,13 @@
 //     node scripts/install-module.mts [--watch] <module folder>
 // `npm run dev` loads it again on its own, while `npm run preview` needs a restart. With --watch it
 // builds and installs the module again whenever a file in its folder changes.
-import { spawn } from 'node:child_process'
 import { watch } from 'node:fs'
 import { cp, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEV_PROFILE_FOLDER } from '../src/main/dev-profile.mts'
 import { parseManifest } from '../src/main/module-manifest.mts'
+import { buildModule } from './spawn-build.mts'
 
 // Electron's app.getPath('appData'). On Windows Electron asks the system for the roaming app data
 // folder, which APPDATA names too unless someone changed the variable. On Linux both read
@@ -25,15 +25,9 @@ const folder = args.find((arg) => arg !== '--watch')
 if (!folder) throw new Error('Usage: node scripts/install-module.mts [--watch] <module folder>')
 const moduleDir = resolve(folder)
 
-// Resolves with whether the build succeeded, which it reports itself.
-function build(): Promise<boolean> {
-    return new Promise((done) => {
-        spawn(process.execPath, [join(import.meta.dirname, 'build-module.mts'), moduleDir], { stdio: 'inherit' }).on('exit', (code) => done(code === 0))
-    })
-}
 
 async function install(): Promise<boolean> {
-    if (!(await build())) return false
+    if (!(await buildModule(moduleDir))) return false
     const manifest = parseManifest(JSON.parse(await readFile(join(moduleDir, 'manifest.json'), 'utf8')))
     const built = join(import.meta.dirname, '..', 'out', 'modules', manifest.id)
     const installed = join(appDataDir(), DEV_PROFILE_FOLDER, 'modules', manifest.id)

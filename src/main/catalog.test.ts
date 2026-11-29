@@ -1,7 +1,23 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CatalogError, catalogKey, fetchCatalog, fetchPackage, MAX_PACKAGE_SIZE, modulesFor, readCatalog, signCatalog, type Catalog, type CatalogModule, type Fetch } from './catalog.mts'
+import {
+    CATALOG_KEY,
+    CATALOG_URL,
+    catalogEntry,
+    CatalogError,
+    catalogKey,
+    fetchCatalog,
+    fetchPackage,
+    MAX_PACKAGE_SIZE,
+    modulesFor,
+    publicKeyOf,
+    readCatalog,
+    signCatalog,
+    type Catalog,
+    type CatalogModule,
+    type Fetch,
+} from './catalog.mts'
 
 afterEach(() => {
     vi.restoreAllMocks()
@@ -104,6 +120,23 @@ describe('signCatalog and readCatalog', () => {
     it('takes the widest size and the smallest contract', () => {
         const list = { format: 1, modules: [entry({ size: MAX_PACKAGE_SIZE, contract: 1 }), entry({ size: 1 })] }
         expect(readCatalog(signed(JSON.stringify(list)), key).modules.map((module) => module.size)).toEqual([MAX_PACKAGE_SIZE, 1])
+    })
+})
+
+describe('keys and entries', () => {
+    it('reads the list from the latest published release, where the release workflow puts catalog.json', () => {
+        expect(CATALOG_URL).toBe('https://github.com/rabbitdock/rabbitdock/releases/latest/download/catalog.json')
+    })
+
+    it("finds the public key of a private one, and takes the app's own", () => {
+        expect(publicKeyOf(privateKey)).toBe(publicKey.export({ format: 'jwk' }).x)
+        expect(catalogKey(CATALOG_KEY).asymmetricKeyType).toBe('ed25519')
+    })
+
+    it('describes a package as the list holds it', () => {
+        const content = packageOf()
+        const manifest = { id: 'finance', name: 'Finance', description: 'Money.', version: '0.2.0', contract: 1, cssPrefix: 'fin' }
+        expect(catalogEntry(manifest, content, 'https://example.test/v0.2.0/finance-0.2.0.rabbitdock-module')).toEqual(entry({ file: 'https://example.test/v0.2.0/finance-0.2.0.rabbitdock-module' }, content))
     })
 })
 

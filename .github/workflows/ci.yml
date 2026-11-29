@@ -4,6 +4,8 @@ on:
     push:
         branches: [main]
     pull_request:
+    # release.yml runs these checks too, and takes the packaged app from their artifacts.
+    workflow_call:
 
 jobs:
     build:

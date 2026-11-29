@@ -1,7 +1,7 @@
 import { app, net } from 'electron'
 import { join } from 'node:path'
 import { INSTALL_MODULE_CHANNEL, LIST_CATALOG_CHANNEL, UNINSTALL_MODULE_CHANNEL, type CatalogEntry } from '../shared/modules'
-import { catalogKey, fetchCatalog, fetchPackage, modulesFor, type CatalogModule, type Fetch } from './catalog.mts'
+import { CATALOG_KEY, CATALOG_URL, catalogKey, fetchCatalog, fetchPackage, modulesFor, type CatalogModule, type Fetch } from './catalog.mts'
 import { buildArchive, KEPT_BACKUPS, keepRecentBackups, writeBackup } from './data-archive'
 import { showMessageBox } from './dialogs'
 import { replaceFolder } from './folders'
@@ -24,15 +24,12 @@ export interface ModuleStore {
     oneAtATime: TaskQueue
 }
 
-// The list of modules in the latest release, and the public key that must have signed it, see
-// catalog.mts. RABBITDOCK_CATALOG and RABBITDOCK_CATALOG_KEY, which the end-to-end tests set, take
-// their place. That trusts nothing the app did not trust before, since whoever can set the app's
-// environment can as well put a module in its modules folder, which the app loads as it is.
-const CATALOG_URL = 'https://github.com/rabbitdock/rabbitdock/releases/latest/download/catalog.json'
-const CATALOG_KEY = 'RIE_frjnhTlKQDPDDklin7CMQXaWpFKUt_tO5SLV9dc'
-
 // The page gets the modules of the list that it can install, and asks for one of them by its id.
 // The main process downloads and checks the package itself, so the page never says where from.
+// RABBITDOCK_CATALOG and RABBITDOCK_CATALOG_KEY, which the end-to-end tests set, take the place of
+// the list and the public key in catalog.mts. That trusts nothing the app did not trust before,
+// since whoever can set the app's environment can as well put a module in its modules folder,
+// which the app loads as it is.
 export function handleModuleStore(store: ModuleStore): void {
     const catalogUrl = process.env['RABBITDOCK_CATALOG'] || CATALOG_URL
     const key = catalogKey(process.env['RABBITDOCK_CATALOG_KEY'] || CATALOG_KEY)

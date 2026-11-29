@@ -1,6 +1,6 @@
 // Makes the Ed25519 key pair that signs the list of modules, see src/main/catalog.mts. The private
 // key goes in the file given, which must not exist yet, and stays out of the repository. The public
-// key, which this prints, goes in CATALOG_KEY in src/main/module-store.ts. Usage:
+// key, which this prints, goes in CATALOG_KEY in src/main/catalog.mts. Usage:
 //     node scripts/make-catalog-key.mts <private key file>
 import { generateKeyPairSync } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
