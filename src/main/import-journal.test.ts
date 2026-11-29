@@ -60,6 +60,15 @@ describe('beginImport and endImport', () => {
         await endImport(journalFile)
     })
 
+    it('removes a journal that another program holds for a moment, at a later try', async () => {
+        const { journalFile, backup } = await profileWithBackup()
+        await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
+        failToRemove(journalFile, 'EBUSY', 2)
+        await endImport(journalFile)
+        expect(existsSync(journalFile)).toBe(false)
+        expect(vi.mocked(rm).mock.calls.filter(([path]) => String(path) === journalFile)).toHaveLength(3)
+    })
+
     it('refuses to write over the journal of an import whose data is not back yet', async () => {
         const { journalFile, backup } = await profileWithBackup()
         await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
@@ -68,9 +77,13 @@ describe('beginImport and endImport', () => {
     })
 })
 
-// Makes the journal stay, like one that another program holds open.
-function holdJournal(journalFile: string) {
-    vi.mocked(rm).mockImplementation(async (path, options) => (String(path) === journalFile ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })) : fs.rm(path, options)))
+// Makes removing the journal fail with this error, like a disk error for good, or a moment where
+// another program holds it for only so many tries.
+function failToRemove(journalFile: string, code: string, times = Infinity) {
+    let failures = 0
+    vi.mocked(rm).mockImplementation(async (path, options) =>
+        String(path) === journalFile && failures++ < times ? Promise.reject(Object.assign(new Error(code), { code })) : fs.rm(path, options),
+    )
 }
 
 describe('finishImport', () => {
@@ -86,10 +99,10 @@ describe('finishImport', () => {
     it('holds back the modules when the journal will not go, since the next start would put the data back', async () => {
         const { journalFile, backup } = await profileWithBackup()
         await beginImport(journalFile, { backup, modules: ['finance', 'notes'], preferences: true })
-        holdJournal(journalFile)
+        failToRemove(journalFile, 'EIO')
         const hold = vi.fn()
         await expect(finishImport(journalFile, ['finance', 'notes'], hold)).rejects.toThrow(
-            'Its journal could not be removed, EBUSY, so the next start puts back the data from before it, and the modules it touched stay closed until then',
+            'Its journal could not be removed, EIO, so the next start puts back the data from before it, and the modules it touched stay closed until then',
         )
         expect(hold).toHaveBeenCalledExactlyOnceWith({ modules: ['finance', 'notes'] })
         expect(existsSync(journalFile)).toBe(true)
@@ -178,9 +191,9 @@ describe('recoverImport', () => {
         const { moduleDataDir, preferencesFile, backup, journalFile } = await profileWithBackup()
         writeFileSync(join(moduleDataDir, 'finance', 'note.txt'), 'finance imported')
         await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
-        holdJournal(journalFile)
+        failToRemove(journalFile, 'EIO')
         const error = await failure(recoverImport(journalFile, moduleDataDir, preferencesFile))
-        expect(error.message).toBe('The data is as it was before the import, but its journal could not be removed, EBUSY')
+        expect(error.message).toBe('The data is as it was before the import, but its journal could not be removed, EIO')
         expect(error.pending).toEqual({ modules: ['finance'] })
         expect(note(moduleDataDir, 'finance')).toBe('finance before')
         expect(existsSync(journalFile)).toBe(true)

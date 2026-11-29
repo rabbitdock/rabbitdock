@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { strFromU8 } from 'fflate'
 import { keepRecentBackups, readArchive } from './data-archive'
-import { replaceFolder } from './folders'
+import { replaceFolder, retrying } from './folders'
 import { isModuleId } from './module-manifest.mts'
 import { parsePreferences, writePreferences } from './preferences'
 
@@ -51,9 +51,10 @@ export async function beginImport(file: string, journal: ImportJournal): Promise
     await rename(`${file}.tmp`, file)
 }
 
-// rm tries again by itself on a file that another program holds for a moment.
+// A file that another program holds for a moment is tried again, see retrying, since rm only does
+// that by itself for a folder.
 export async function endImport(file: string): Promise<void> {
-    await rm(file, { force: true, maxRetries: 5, retryDelay: 100 })
+    await retrying(() => rm(file, { force: true }))
 }
 
 // Removes the journal of an import that is done, or whose data came back after it failed. A journal
