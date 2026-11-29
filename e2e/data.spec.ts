@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { cp, mkdir, open, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, open, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
@@ -156,6 +156,35 @@ test("the settings import one module's data or all of the app's, after a confirm
     } finally {
         await app.close()
     }
+})
+
+test('quitting during an import lets it end first', async () => {
+    const { app, window } = await openFinanceWithRent()
+    const settings = window.getByRole('dialog', { name: 'Settings' })
+    const allFile = test.info().outputPath('all.rabbitdock')
+    await window.getByRole('button', { name: 'Settings', exact: true }).click()
+    await answerDialogs(app, { save: [allFile] })
+    await settings.getByRole('button', { name: 'Export all data' }).click()
+    await expect(settings.getByRole('status')).toHaveText(/^Exported all data/)
+    await settings.getByRole('button', { name: 'Done' }).click()
+    await addExpense(window, 'Gym')
+
+    // The confirmation answers a moment later, while the app is asked to quit.
+    await app.evaluate(({ dialog }, file) => {
+        Object.assign(dialog, {
+            showOpenDialog: async () => ({ canceled: false, filePaths: [file] }),
+            showMessageBox: () => new Promise((resolve) => setTimeout(() => resolve({ response: 0, checkboxChecked: false }), 1500)),
+        })
+    }, allFile)
+    await window.getByRole('button', { name: 'Settings', exact: true }).click()
+    await settings.getByRole('button', { name: 'Import all data' }).click()
+    const exited = new Promise((resolve) => app.process().once('exit', resolve))
+    // The process may end before the answer comes back.
+    await app.evaluate(({ app: electronApp }) => setTimeout(() => electronApp.quit(), 100)).catch(() => {})
+    await exited
+
+    expect((await readdir(join(userDataDir(), 'backups'))).filter((name) => name.startsWith('Before import'))).toHaveLength(1)
+    expect(await entryNames(await readFile(join(userDataDir(), 'module-data', 'finance', 'data.sqlite')))).toEqual(['Rent'])
 })
 
 test('an import that fails partway puts back the data it already replaced', async () => {

@@ -134,6 +134,14 @@ void app.whenReady().then(async () => {
     })
 
     const oneAtATime = taskQueue()
+    // An import, an install or an uninstall that closing the window would cut short goes on to its
+    // end first, since stopping between two of its steps would leave the data neither as it was
+    // nor as it should be. A crash in the middle still can, short of a journal of the steps.
+    app.on('before-quit', (event) => {
+        if (!oneAtATime.busy()) return
+        event.preventDefault()
+        void oneAtATime.idle().then(() => app.quit())
+    })
     const { catalogIcon } = handleModuleStore({
         isAppUrl,
         userData: app.getPath('userData'),
