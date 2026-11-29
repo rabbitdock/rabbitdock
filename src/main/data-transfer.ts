@@ -1,6 +1,7 @@
 import { app } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { strFromU8 } from 'fflate'
 import { EXPORT_DATA_CHANNEL, IMPORT_DATA_CHANNEL, type ImportResult } from '../shared/modules'
@@ -22,8 +23,8 @@ import {
     type ArchivedModule,
 } from './data-archive'
 import { showMessageBox, showOpenDialog, showSaveDialog } from './dialogs'
-import { replaceFolder } from './folders'
-import { beginImport, finishImport, rotateBackups, type PendingImport } from './import-journal'
+import { replaceFolder, retrying } from './folders'
+import { beginImport, finishImport, holdsModule, rotateBackups, type PendingImport } from './import-journal'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
@@ -73,13 +74,34 @@ export function handleDataTransfer(transfer: DataTransfer): void {
 
     handleFromApp(EXPORT_DATA_CHANNEL, transfer.isAppUrl, (moduleId) => oneAtATime(async () => {
         const module = installed(moduleId)
+        // Data that waits to be put back from before an import that did not finish may be partly
+        // imported, which a file would hand on as if it were whole. The modules that the import
+        // did not touch export as usual.
+        const pending = transfer.pendingImport()
+        if (module ? holdsModule(pending, module.manifest.id) : pending) {
+            throw new ArchiveError(
+                module
+                    ? `The data of ${module.manifest.name} waits to be put back from before an import that did not finish, so it cannot be exported until then`
+                    : 'Some of the data waits to be put back from before an import that did not finish, so all of it cannot be exported until then',
+            )
+        }
         const now = new Date()
         const { canceled, filePath } = await showSaveDialog({
             defaultPath: join(app.getPath('documents'), archiveFileName(module?.manifest.name ?? 'RabbitDock', now)),
             filters: FILTERS,
         })
         if (canceled || !filePath) return null
-        await writeFile(filePath, await archive(module ? [module.manifest.id] : (await allModuleIds()).sort(), now, !module))
+        const content = await archive(module ? [module.manifest.id] : (await allModuleIds()).sort(), now, !module)
+        // Written beside the chosen file, in the same folder, and renamed over it, so that a write
+        // or a rename that fails, like on a full disk, leaves a file that was there as it was.
+        const temporary = `${filePath}.${randomUUID()}.tmp`
+        try {
+            await writeFile(temporary, content)
+            await retrying(() => rename(temporary, filePath))
+        } catch (error) {
+            await rm(temporary, { force: true }).catch((failure: unknown) => console.warn(`Could not remove ${temporary}:`, failure))
+            throw error
+        }
         return filePath
     }))
 

@@ -35,8 +35,11 @@ export function App() {
         window.rabbitdock.setTheme(value).catch((error: unknown) => console.error('Could not keep the theme:', error))
     }
 
+    // A failed import may still have applied the theme it brings, like one that only could not
+    // remove its journal, so the theme is read again then.
     function imported(result?: ImportResult) {
         if (result) setTheme(result.theme)
+        else window.rabbitdock.getTheme().then(setTheme, (error: unknown) => console.error('Could not read the theme:', error))
         setImports((count) => count + 1)
     }
 

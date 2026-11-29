@@ -1,9 +1,10 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, open, readdir, readFile, utimes, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { readArchive } from '../src/main/data-archive'
 import { launchApp, userDataDir } from './app'
 import { answerDialogs, dialogsShown } from './dialogs'
 
@@ -221,14 +222,16 @@ test('a start after a crash in the middle of an import puts the data back as it 
 test('a start that cannot put the data back keeps the journal and holds the modules back, until the data is left as it is', async () => {
     const opened = await openFinanceWithRent()
     await opened.app.close()
+    await cp(join('out', 'modules', 'hello'), join(userDataDir(), 'modules', 'hello'), { recursive: true })
     // The journal of an import whose backup is gone, so that its data cannot come back.
     const journal = join(userDataDir(), 'import-journal.json')
     const contents = JSON.stringify({ backup: join(userDataDir(), 'backups', 'gone.rabbitdock'), modules: ['finance'], preferences: false })
     await writeFile(journal, contents)
+    const helloFile = test.info().outputPath('hello.rabbitdock')
 
     let app = await launchApp()
     try {
-        await answerDialogs(app, { message: [0] })
+        await answerDialogs(app, { message: [0], save: [helloFile] })
         const window = await app.firstWindow()
         await expect.poll(async () => (await dialogsShown(app)).messages).toEqual(['An import did not finish'])
         // Nothing changes Finance's data while it waits: not its backend, another import or an uninstall.
@@ -243,6 +246,15 @@ test('a start that cannot put the data back keeps the journal and holds the modu
         await expect(status).toHaveText('Could not import all data: An import that did not finish waits for its data to be put back, so no other import starts until the next start puts it back')
         await settings.getByRole('button', { name: 'Uninstall Finance' }).click()
         await expect(status).toHaveText('Could not uninstall Finance: The data of Finance waits to be put back from before an import that did not finish, so it cannot be uninstalled until then')
+        // Nor does a file take Finance's data as if it were whole, while Hello, which the import
+        // did not touch, still exports.
+        await settings.getByRole('button', { name: 'Export Finance' }).click()
+        await expect(status).toHaveText('Could not export Finance: The data of Finance waits to be put back from before an import that did not finish, so it cannot be exported until then')
+        await settings.getByRole('button', { name: 'Export all data' }).click()
+        await expect(status).toHaveText('Could not export all data: Some of the data waits to be put back from before an import that did not finish, so all of it cannot be exported until then')
+        await settings.getByRole('button', { name: 'Export Hello' }).click()
+        await expect(status).toHaveText(`Exported Hello to ${helloFile}`)
+        expect(readArchive(await readFile(helloFile)).index.modules).toEqual([{ id: 'hello', name: 'Hello', version: '0.1.0' }])
         expect((await dialogsShown(app)).messages).toEqual(['An import did not finish'])
         expect(await readFile(journal, 'utf8')).toBe(contents)
     } finally {
@@ -295,6 +307,81 @@ test('the backup of an import that did not finish stays while other modules are 
         expect(left).toHaveLength(11)
         expect(left).toContain(names[0])
         expect(existsSync(journal)).toBe(true)
+    } finally {
+        await app.close()
+    }
+})
+
+test('an export that fails leaves the file it would replace as it was', async () => {
+    const { app, window } = await openFinanceWithRent()
+    try {
+        const file = test.info().outputPath('finance.rabbitdock')
+        await writeFile(file, 'an earlier export')
+        const temporaries = async () => (await readdir(dirname(file))).filter((name) => name.endsWith('.tmp'))
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        const status = settings.getByRole('status')
+        await answerDialogs(app, { save: [file, file] })
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+
+        // A write that stops halfway, like on a full disk.
+        await app.evaluate(() => {
+            const fs = process.getBuiltinModule('node:fs/promises')
+            const write = fs.writeFile
+            Object.assign(globalThis, { realWriteFile: write })
+            Object.assign(fs, {
+                writeFile: async (path: string, data: Uint8Array, ...rest: never[]) => {
+                    if (!String(path).includes('finance.rabbitdock')) return write(path, data, ...rest)
+                    await write(path, data.subarray(0, 10))
+                    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+                },
+            })
+        })
+        await settings.getByRole('button', { name: 'Export Finance' }).click()
+        await expect(status).toHaveText('Could not export Finance: ENOSPC: no space left on device')
+        expect(await readFile(file, 'utf8')).toBe('an earlier export')
+        expect(await temporaries()).toEqual([])
+
+        // A rename over the file that fails, once the write went through.
+        await app.evaluate(() => {
+            const fs = process.getBuiltinModule('node:fs/promises')
+            const move = fs.rename
+            Object.assign(fs, {
+                writeFile: (globalThis as unknown as { realWriteFile: typeof fs.writeFile }).realWriteFile,
+                rename: async (from: string, to: string) => (String(to).endsWith('finance.rabbitdock') ? Promise.reject(Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' })) : move(from, to)),
+            })
+        })
+        await settings.getByRole('button', { name: 'Export Finance' }).click()
+        await expect(status).toHaveText('Could not export Finance: EIO: i/o error, rename')
+        expect(await readFile(file, 'utf8')).toBe('an earlier export')
+        expect(await temporaries()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('the theme follows an import that applied it, also when the import failed afterwards', async () => {
+    const { app, window } = await openFinanceWithRent()
+    try {
+        const allFile = test.info().outputPath('dark.rabbitdock')
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await settings.getByRole('radio', { name: 'Dark' }).click()
+        await answerDialogs(app, { save: [allFile], open: [allFile], message: [0] })
+        await settings.getByRole('button', { name: 'Export all data' }).click()
+        await expect(settings.getByRole('status')).toHaveText(/^Exported all data/)
+        await settings.getByRole('radio', { name: 'Light' }).click()
+
+        // An import that replaces the data and the theme, and then cannot remove its journal.
+        await app.evaluate(() => {
+            const fs = process.getBuiltinModule('node:fs/promises')
+            const remove = fs.rm
+            Object.assign(fs, {
+                rm: async (path: string, options: object) => (String(path).endsWith('import-journal.json') ? Promise.reject(Object.assign(new Error('EIO: i/o error, unlink'), { code: 'EIO' })) : remove(path, options)),
+            })
+        })
+        await settings.getByRole('button', { name: 'Import all data' }).click()
+        await expect(settings.getByRole('status')).toHaveText(/^Could not import all data: The import is done\. Its journal could not be removed, EIO/)
+        await expect(settings.getByRole('radio', { name: 'Dark' })).toBeChecked()
     } finally {
         await app.close()
     }

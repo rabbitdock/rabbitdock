@@ -85,7 +85,7 @@ published them, so old releases are never deleted.
 ## Data
 
 The app's settings, at the foot of the sidebar, export all of the app's data, or one module's, into
-a `.rabbitdock` file. It is a zip with an index, the data folder of each module it holds and, for
+a `.rabbitdock` file, which replaces a file of the same name only once it is written whole. It is a zip with an index, the data folder of each module it holds and, for
 all of the app's data, its preferences, like the theme. Importing a file replaces the data it holds
 after a confirmation. All of the app's data replaces every module's, so a module that is not in the
 file loses its data, and a file with one module's data only imports from that module's row. Before it replaces anything, the import keeps a backup of what it replaces in
@@ -93,8 +93,8 @@ the profile's `backups` folder, as does an uninstall that deletes a module's dat
 the last ten. An import notes what it replaces in the profile's `import-journal.json` until it is
 done, so that a start after a crash in the middle puts the data back from the backup, as it was
 before the import, and says so. When the data cannot come back, the journal stays, and the modules
-it touched stay closed, with no other import, until a later start puts it back or the data is left
-as it is. Meanwhile no backup is removed, so the one it needs stays.
+it touched stay closed, with no other import and no export of their data, until a later start puts
+it back or the data is left as it is. Meanwhile no backup is removed, so the one it needs stays.
 
 ## Stack
 
