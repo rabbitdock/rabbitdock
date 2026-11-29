@@ -1,4 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, open, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -179,6 +180,39 @@ test('an import refuses data without a version that a newer version of the modul
         expect((await dialogsShown(app)).message).toBe(0)
         await settings.getByRole('button', { name: 'Done' }).click()
         await expect(window.getByRole('button', { name: 'Edit Rent' })).toBeVisible()
+    } finally {
+        await app.close()
+    }
+})
+
+test('a start after a crash in the middle of an import puts the data back as it was before it', async () => {
+    const before = test.info().outputPath('before.rabbitdock')
+    const opened = await openFinanceWithRent()
+    try {
+        const settings = opened.window.getByRole('dialog', { name: 'Settings' })
+        await opened.window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await answerDialogs(opened.app, { save: [before] })
+        await settings.getByRole('button', { name: 'Export all data' }).click()
+        await expect(settings.getByRole('status')).toHaveText(/^Exported all data/)
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await addExpense(opened.window, 'Gym')
+    } finally {
+        await opened.app.close()
+    }
+    // What a crash halfway through an import leaves, its journal next to data it already replaced.
+    const journal = join(userDataDir(), 'import-journal.json')
+    await writeFile(journal, JSON.stringify({ backup: before, modules: ['finance'], preferences: true }))
+
+    const app = await launchApp()
+    try {
+        // Before the page loads, which is when the message shows.
+        await answerDialogs(app, { message: [0] })
+        const window = await app.firstWindow()
+        await expect.poll(async () => (await dialogsShown(app)).messages).toEqual(['An import did not finish'])
+        expect(existsSync(journal)).toBe(false)
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await expect(window.getByRole('region', { name: 'Recurring expenses' }).getByRole('button', { name: /^Edit / })).toHaveText(['Rent'])
+        expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()
     }

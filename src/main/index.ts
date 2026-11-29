@@ -6,6 +6,7 @@ import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
 import { handleDataTransfer } from './data-transfer'
 import { recoverFolders } from './folders'
+import { IMPORT_JOURNAL, recoverImport } from './import-journal'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
@@ -68,7 +69,7 @@ function isAppUrl(url: string): boolean {
 
 // The system locale follows the regional format on Windows, while the page's own language follows
 // the system's language, so the preload gets it from here for the modules.
-function createWindow(): void {
+function createWindow(): BrowserWindow {
     const window = new BrowserWindow({
         width: 1200,
         height: 800,
@@ -80,10 +81,22 @@ function createWindow(): void {
 
     // Electron already logs a load that fails, so the returned promise is left alone.
     void window.loadURL(rendererUrl)
+    return window
 }
 
 void app.whenReady().then(async () => {
     if (!isFirstInstance) return
+    // Each module's data goes in module-data/<id>, apart from its code in modules/<id>, so that an
+    // update can replace the code folder whole. Before any backend opens its data and before the
+    // preferences are read, a swap or an import that a crash stopped halfway is finished or undone,
+    // see folders.ts and import-journal.ts.
+    const moduleDataDir = join(app.getPath('userData'), 'module-data')
+    const journalFile = join(app.getPath('userData'), IMPORT_JOURNAL)
+    await recoverFolders(moduleDataDir)
+    const importNotice = await recoverImport(journalFile, moduleDataDir, join(app.getPath('userData'), 'preferences.json')).then(
+        (backup) => backup && `The app stopped in the middle of an import, so the data is as it was before it. A backup of it is in ${backup}.`,
+        (error: unknown) => `The app stopped in the middle of an import, and putting back the data from before it failed. ${error instanceof Error ? error.message : String(error)}.`,
+    )
     // The theme applies before the window shows, so it never opens in the wrong one. A theme that
     // cannot be saved still applies until the app closes, and the page hears of the failure.
     const preferencesFile = join(app.getPath('userData'), 'preferences.json')
@@ -118,11 +131,7 @@ void app.whenReady().then(async () => {
             .sort((a, b) => a.name.localeCompare(b.name)),
     )
 
-    // Each module's data goes in module-data/<id>, apart from its code in modules/<id>, so that an
-    // update can replace the code folder whole.
-    const moduleDataDir = join(app.getPath('userData'), 'module-data')
-    // Before any backend opens its data, in case a crash stopped an import halfway.
-    await recoverFolders(moduleDataDir)
+
     const backends = new ModuleBackends(moduleHostPath, moduleDataDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
@@ -160,6 +169,7 @@ void app.whenReady().then(async () => {
         userData: app.getPath('userData'),
         moduleDataDir,
         preferencesFile,
+        journalFile,
         modules: () => modules,
         backends,
         oneAtATime,
@@ -183,7 +193,13 @@ void app.whenReady().then(async () => {
             for (const window of BrowserWindow.getAllWindows()) window.webContents.reloadIgnoringCache()
         })
     }
-    createWindow()
+    const window = createWindow()
+    // Once the page shows, so that the message has the window to belong to.
+    if (importNotice) {
+        window.webContents.once('did-finish-load', () => {
+            void dialog.showMessageBox(window, { type: 'warning', title: 'Import data', message: 'An import did not finish', detail: importNotice, noLink: true })
+        })
+    }
 }).catch((error: unknown) => {
     // A start that fails before the window, like on a folder of the profile that cannot be read,
     // would leave a process without a window that keeps the lock above, so every later start would

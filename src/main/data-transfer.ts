@@ -24,6 +24,7 @@ import {
 } from './data-archive'
 import { showMessageBox, showOpenDialog, showSaveDialog } from './dialogs'
 import { replaceFolder } from './folders'
+import { beginImport, endImport } from './import-journal'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
@@ -37,6 +38,8 @@ export interface DataTransfer {
     userData: string
     moduleDataDir: string
     preferencesFile: string
+    // Where an import notes what it does, see import-journal.ts.
+    journalFile: string
     modules(): Map<string, InstalledModule>
     backends: ModuleBackends
     oneAtATime: TaskQueue
@@ -112,6 +115,7 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         await transfer.backends.whileStopped(ids, 'because its data was imported', async () => {
             const before = await archive(ids, now, !module)
             backup = await writeBackup(backupsDir, 'import', now, before)
+            await beginImport(transfer.journalFile, { backup, modules: ids, preferences: !module })
             const replaced: string[] = []
             try {
                 for (const id of ids) {
@@ -125,8 +129,16 @@ export function handleDataTransfer(transfer: DataTransfer): void {
                 // Any other failed swap left the folder as it was.
                 const failed = ids[replaced.length]
                 const stranded = failed !== undefined && !existsSync(join(transfer.moduleDataDir, failed))
-                throw await putBack(transfer.moduleDataDir, before, stranded ? [...replaced, failed] : replaced, error, backup)
+                const reason = error instanceof Error ? error.message : String(error)
+                // When the data cannot come back now, the journal stays, so the next start puts it
+                // back from the backup.
+                if (!(await putBack(transfer.moduleDataDir, before, stranded ? [...replaced, failed] : replaced))) {
+                    throw new Error(`${reason}. Putting the data back failed too, so the next start puts it back from the backup in ${backup}`)
+                }
+                await endImport(transfer.journalFile)
+                throw new Error(`${reason}. The data is as it was, and a backup of it is in ${backup}`)
             }
+            await endImport(transfer.journalFile)
             // The import is done by now, and the oldest backups go at the next one.
             await keepRecentBackups(backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
         })
@@ -135,17 +147,16 @@ export function handleDataTransfer(transfer: DataTransfer): void {
 }
 
 // Gives the modules an import already replaced their data from before it, which the backup also
-// holds, and returns the error to report, which says what became of the data.
-async function putBack(moduleDataDir: string, before: Uint8Array, replaced: string[], error: unknown, backup: string): Promise<Error> {
-    const reason = error instanceof Error ? error.message : String(error)
+// holds, and says whether it could.
+async function putBack(moduleDataDir: string, before: Uint8Array, replaced: string[]): Promise<boolean> {
     try {
         const earlier = readArchive(before)
         for (const id of replaced) await replaceFolder(moduleDataDir, id, earlier.modules.get(id) ?? null)
+        return true
     } catch (failure) {
         console.error('Could not put the data back after a failed import:', failure)
-        return new Error(`${reason}. Putting the data back failed too, so import the backup in ${backup} to have it back`)
+        return false
     }
-    return new Error(`${reason}. The data is as it was, and a backup of it is in ${backup}`)
 }
 
 // What an import checks against the installed modules, besides what readArchive checks in the file.

@@ -90,7 +90,9 @@ all of the app's data, its preferences, like the theme. Importing a file replace
 after a confirmation. All of the app's data replaces every module's, so a module that is not in the
 file loses its data, and a file with one module's data only imports from that module's row. Before it replaces anything, the import keeps a backup of what it replaces in
 the profile's `backups` folder, as does an uninstall that deletes a module's data. The folder holds
-the last ten.
+the last ten. An import notes what it replaces in the profile's `import-journal.json` until it is
+done, so that a start after a crash in the middle puts the data back from the backup, as it was
+before the import, and says so.
 
 ## Stack
 
