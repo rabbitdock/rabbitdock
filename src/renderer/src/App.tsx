@@ -6,6 +6,7 @@ import symbol from '../../../brand/svg/rabbitdock-symbol-small.svg'
 import { Button } from '@/components/ui/button'
 import { installedModules } from './modules'
 import { ModuleView } from './ModuleView'
+import { ThemeChoice } from './ThemeChoice'
 
 // The chosen module survives a reload of the window, which `npm run dev` does when a module is
 // installed again, see src/main/index.ts. The storage lasts as long as the window.
@@ -23,7 +24,7 @@ export function App() {
 
     return (
         <div className="grid h-full grid-cols-[200px_1fr]">
-            <aside className="overflow-y-auto border-r border-border bg-sidebar px-3 py-4">
+            <aside className="flex flex-col overflow-y-auto border-r border-border bg-sidebar px-3 py-4">
                 {/* The symbol's small drawing, made for this size, in the colors of the system's
                     theme. The name next to it says what it is. */}
                 <h1 className="flex items-center gap-2 px-2 text-[15px] font-semibold">
@@ -55,6 +56,9 @@ export function App() {
                         </ul>
                     </nav>
                 )}
+                <div className="mt-auto pt-4">
+                    <ThemeChoice />
+                </div>
             </aside>
             <main className="overflow-auto">
                 {selected ? (

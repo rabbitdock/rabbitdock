@@ -1,3 +1,5 @@
+import type { Theme } from './theme'
+
 // What the main process tells the page about each installed module.
 export interface ModuleInfo {
     id: string
@@ -20,8 +22,13 @@ export interface RabbitdockApi {
     callModule(moduleId: string, method: string, params?: unknown): Promise<unknown>
     // Listens to the events of every module's backend until the returned function is called.
     onModuleEvent(listener: (moduleId: string, event: string, data: unknown) => void): () => void
+    // The theme chosen in the sidebar, which the main process keeps and applies.
+    getTheme(): Promise<Theme>
+    setTheme(theme: Theme): Promise<void>
 }
 
 export const LIST_MODULES_CHANNEL = 'modules:list'
 export const CALL_MODULE_CHANNEL = 'modules:call'
 export const MODULE_EVENT_CHANNEL = 'modules:event'
+export const GET_THEME_CHANNEL = 'theme:get'
+export const SET_THEME_CHANNEL = 'theme:set'

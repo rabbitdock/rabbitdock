@@ -62,6 +62,43 @@ test('the app opens its window and renders the shell', async () => {
     }
 })
 
+test('the theme follows the choice in the sidebar and outlasts a restart', async () => {
+    const dark = 'rgb(27, 31, 36)'
+    let app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        const theme = window.getByRole('radiogroup', { name: 'Theme' })
+        await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
+        await theme.getByRole('radio', { name: 'Dark' }).click()
+        await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked()
+        await expect(window.locator('body')).toHaveCSS('background-color', dark)
+        expect(await window.evaluate('matchMedia("(prefers-color-scheme: dark)").matches')).toBe(true)
+        // The arrow keys move the choice, like in any group of radio buttons.
+        await window.keyboard.press('ArrowLeft')
+        await expect(theme.getByRole('radio', { name: 'Light' })).toBeChecked()
+        await expect(window.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+        await window.keyboard.press('ArrowRight')
+        await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked()
+        // The main process applies the theme and saves it in one go, so this waits for the file.
+        await expect.poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe('dark')
+    } finally {
+        await app.close()
+    }
+
+    app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        const theme = window.getByRole('radiogroup', { name: 'Theme' })
+        await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked()
+        await expect(window.locator('body')).toHaveCSS('background-color', dark)
+        await theme.getByRole('radio', { name: 'System' }).click()
+        await expect.poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe('system')
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
 // The checks run inside the page, so they are passed as strings rather than typed as Node code.
 test('the page cannot leave the app or reach the system', async () => {
     const app = await launchApp()

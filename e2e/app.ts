@@ -20,5 +20,8 @@ export function launchApp() {
         // On Linux, Playwright starts Electron with --no-sandbox unless chromiumSandbox is set.
         // The app runs with the sandbox on, so the tests do too.
         chromiumSandbox: true,
+        // Playwright pretends the system is in light mode unless told otherwise, which would hide
+        // the theme the app applies itself.
+        colorScheme: null,
     })
 }

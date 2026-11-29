@@ -1,8 +1,9 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, nativeTheme } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { CALL_MODULE_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, type ModuleInfo } from '../shared/modules'
+import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
+import { isTheme } from '../shared/theme'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
@@ -10,6 +11,7 @@ import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
 import { ModuleBackends } from './module-backends'
 import { watchModules } from './module-watch'
+import { readPreferences, writePreferences } from './preferences'
 import moduleHostPath from './module-host?modulePath'
 
 // A backend method name, which the page sends and the backend looks up as a property.
@@ -60,6 +62,19 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(async () => {
+    // The theme applies before the window shows, so it never opens in the wrong one. A theme that
+    // cannot be saved still applies until the app closes, and the page hears of the failure.
+    const preferencesFile = join(app.getPath('userData'), 'preferences.json')
+    let preferences = readPreferences(preferencesFile)
+    nativeTheme.themeSource = preferences.theme
+    handleFromApp(GET_THEME_CHANNEL, isAppUrl, () => preferences.theme)
+    handleFromApp(SET_THEME_CHANNEL, isAppUrl, (theme) => {
+        if (!isTheme(theme)) throw new Error(`${String(theme)} is not a theme`)
+        preferences = { ...preferences, theme }
+        nativeTheme.themeSource = theme
+        writePreferences(preferencesFile, preferences)
+    })
+
     // Installing a module will put it in this folder. Until the app can install modules, the list
     // is read once at startup, and again with `npm run dev` when a module changes, see below.
     const modulesDir = join(app.getPath('userData'), 'modules')

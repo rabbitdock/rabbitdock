@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { CALL_MODULE_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, type RabbitdockApi } from '../shared/modules'
+import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type RabbitdockApi } from '../shared/modules'
 import { systemLocaleFrom } from '../shared/system-locale'
 
 // The page reaches the main process only through these functions, each of which uses one fixed
@@ -17,6 +17,8 @@ const api: RabbitdockApi = {
             ipcRenderer.removeListener(MODULE_EVENT_CHANNEL, forward)
         }
     },
+    getTheme: () => ipcRenderer.invoke(GET_THEME_CHANNEL),
+    setTheme: (theme) => ipcRenderer.invoke(SET_THEME_CHANNEL, theme),
 }
 
 contextBridge.exposeInMainWorld('rabbitdock', api)
