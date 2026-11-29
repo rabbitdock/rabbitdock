@@ -6,18 +6,22 @@ import { EXPORT_DATA_CHANNEL, IMPORT_DATA_CHANNEL, type ImportResult } from '../
 import {
     ARCHIVE_EXTENSION,
     ArchiveError,
+    databaseOf,
     archiveFileName,
     buildArchive,
     keepRecentBackups,
     moduleDataFolders,
+    isSoundDatabase,
     readArchive,
     replaceModuleData,
     writeBackup,
+    type ArchiveContents,
     type ArchivedModule,
 } from './data-archive'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
+import { isNewerVersion } from './module-manifest.mts'
 import { parsePreferences, type Preferences } from './preferences'
 
 export interface DataTransfer {
@@ -77,6 +81,7 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         if (opened.canceled || !file) return null
         const contents = readArchive(await readFile(file))
         if (module && !contents.modules.has(module.manifest.id)) throw new ArchiveError(`This file has no data of ${module.manifest.name}`)
+        checkImport(contents, module?.manifest.id, transfer.modules())
 
         const exportedOn = new Date(contents.index.exportedAt).toLocaleString(app.getSystemLocale())
         const { response } = await showMessageBox({
@@ -119,4 +124,25 @@ function showOpenDialog(options: OpenDialogOptions) {
 function showMessageBox(options: MessageBoxOptions) {
     const window = BrowserWindow.getFocusedWindow()
     return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
+}
+
+// What an import checks against the installed modules, besides what readArchive checks in the file.
+// All of the data cannot come from a file with one module's, whose import would empty the others,
+// and a module's data cannot come from a newer version of it, which the installed one cannot open,
+// or hold a damaged database.
+function checkImport(contents: ArchiveContents, moduleId: string | undefined, modules: Map<string, InstalledModule>): void {
+    const { index } = contents
+    const title = (id: string) => modules.get(id)?.manifest.name ?? index.modules.find((module) => module.id === id)?.name ?? id
+    if (moduleId === undefined && index.scope === 'module') {
+        throw new ArchiveError(`This file holds only the data of ${title(index.modules[0]!.id)}, which its own row in the settings imports`)
+    }
+    for (const id of moduleId === undefined ? contents.modules.keys() : [moduleId]) {
+        const installed = modules.get(id)?.manifest.version
+        const version = index.modules.find((module) => module.id === id)?.version
+        if (installed && version && isNewerVersion(version, installed)) {
+            throw new ArchiveError(`This file holds the data of ${title(id)} ${version}, which the installed ${installed} cannot open`)
+        }
+        const database = databaseOf(contents.modules.get(id))
+        if (database && !isSoundDatabase(database)) throw new ArchiveError(`The data of ${title(id)} in this file is damaged`)
+    }
 }

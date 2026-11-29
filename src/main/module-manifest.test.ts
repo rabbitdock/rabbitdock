@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isModuleId, MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
+import { isModuleId, isNewerVersion, MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
 
 const valid = { id: 'hello', name: 'Hello', version: '0.1.0', contract: MODULE_CONTRACT, cssPrefix: 'hello' }
 
@@ -59,5 +59,22 @@ describe('isModuleId', () => {
     it('takes the ids a manifest takes and nothing else', () => {
         expect(['finance', 'a', 'my-module-2'].every(isModuleId)).toBe(true)
         expect(['', 'Finance', '2fast', '-a', 'a_b', '.importing-finance', 'con', 'lpt1', undefined, 1].some(isModuleId)).toBe(false)
+    })
+})
+
+describe('isNewerVersion', () => {
+    it('compares each part as a number, from the first', () => {
+        expect(isNewerVersion('1.10.0', '1.9.2')).toBe(true)
+        expect(isNewerVersion('2.0.0', '1.99.99')).toBe(true)
+        expect(isNewerVersion('1.2.4', '1.2.3')).toBe(true)
+        expect(isNewerVersion('1.2.3', '1.2.3')).toBe(false)
+        expect(isNewerVersion('1.9.2', '1.10.0')).toBe(false)
+        expect(isNewerVersion('0.1.0', '0.2.0')).toBe(false)
+    })
+
+    it('takes a version in another form as newer than nothing', () => {
+        expect(isNewerVersion('2', '1.0.0')).toBe(false)
+        expect(isNewerVersion('2.0.0-beta', '1.0.0')).toBe(false)
+        expect(isNewerVersion('2.0.0', '1.0')).toBe(false)
     })
 })

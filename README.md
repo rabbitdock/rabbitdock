@@ -55,7 +55,7 @@ The app's settings, at the foot of the sidebar, export all of the app's data, or
 a `.rabbitdock` file. It is a zip with an index, the data folder of each module it holds and, for
 all of the app's data, its preferences, like the theme. Importing a file replaces the data it holds
 after a confirmation. All of the app's data replaces every module's, so a module that is not in the
-file loses its data. Before it replaces anything, the import keeps a backup of what it replaces in
+file loses its data, and a file with one module's data only imports from that module's row. Before it replaces anything, the import keeps a backup of what it replaces in
 the profile's `backups` folder, which holds the last ten.
 
 ## Stack

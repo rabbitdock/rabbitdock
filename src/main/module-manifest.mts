@@ -29,6 +29,18 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
 // Tailwind only takes lowercase letters as a prefix.
 const CSS_PREFIX_PATTERN = /^[a-z]+$/
 
+// Whether version, like 1.10.0, comes after than, like 1.9.2, both in a manifest's form. A version
+// in another form comes after nothing.
+export function isNewerVersion(version: string, than: string): boolean {
+    if (!VERSION_PATTERN.test(version) || !VERSION_PATTERN.test(than)) return false
+    const [a, b] = [version, than].map((text) => text.split('.').map(Number))
+    const difference = a!.findIndex((part, index) => part !== b![index])
+    // With no part different both sides are undefined, which is not greater. Where the parts differ,
+    // > and >= agree.
+    // Stryker disable next-line EqualityOperator
+    return a![difference]! > b![difference]!
+}
+
 // Whether a module could have this id, which also names its folders, like in a .rabbitdock file.
 export function isModuleId(value: unknown): value is string {
     return typeof value === 'string' && ID_PATTERN.test(value) && !WINDOWS_RESERVED_NAME.test(value)

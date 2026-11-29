@@ -9,8 +9,10 @@ import {
     ARCHIVE_INDEX,
     ArchiveError,
     archiveFileName,
+    databaseOf,
     backupFileName,
     buildArchive,
+    isSoundDatabase,
     keepRecentBackups,
     moduleDataFolders,
     readArchive,
@@ -84,6 +86,7 @@ describe('buildArchive', () => {
             format: 1,
             app: '0.1.0',
             exportedAt: '2026-11-29T12:00:00.000Z',
+            scope: 'module',
             modules: [{ id: 'finance', name: 'Finance', version: '0.1.0' }],
             preferences: false,
         })
@@ -99,6 +102,18 @@ describe('buildArchive', () => {
         symlinkSync(outside, join(dir, 'link'), 'junction')
         const files = unzipSync(await buildArchive(source(moduleDataDir)))
         expect(Object.keys(files).toSorted()).toEqual(['module-data/finance/keep.txt', ARCHIVE_INDEX])
+    })
+
+    it("copies only the module's database through SQLite's backup, and every other file as it is", async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        const dir = join(moduleDataDir, 'finance')
+        mkdirSync(dir, { recursive: true })
+        // As it is, this file still lacks the row that waits in other.sqlite-wal.
+        const other = new DatabaseSync(join(dir, 'other.sqlite'))
+        databases.push(other)
+        other.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1)')
+        const files = unzipSync(await buildArchive(source(moduleDataDir)))
+        expect(Buffer.from(files['module-data/finance/other.sqlite']!).equals(readFileSync(join(dir, 'other.sqlite')))).toBe(true)
     })
 
     it('holds the preferences when asked for them and they exist, and an empty module without a folder', async () => {
@@ -163,11 +178,28 @@ describe('archiveFileName', () => {
 })
 
 const NOT_AN_ARCHIVE = 'This is not a RabbitDock data file'
-const index = { format: 1, app: '0.1.0', exportedAt: '2026-11-29T12:00:00.000Z', modules: [{ id: 'finance', name: 'Finance', version: '0.1.0' }, { id: 'gone' }], preferences: true }
+const index = { format: 1, app: '0.1.0', exportedAt: '2026-11-29T12:00:00.000Z', scope: 'all', modules: [{ id: 'finance', name: 'Finance', version: '0.1.0' }, { id: 'gone' }], preferences: true }
 
 // A .rabbitdock file with this index, like the one above, and these other files.
 function archive(files: Zippable, indexContent: unknown = index): Uint8Array {
     return zipSync({ [ARCHIVE_INDEX]: strToU8(JSON.stringify(indexContent)), ...files })
+}
+
+// The zip with the central directory's entry for name listed a second time, at the directory's end.
+function listedTwice(zip: Uint8Array, name: string): Uint8Array {
+    const view = Buffer.from(zip)
+    const end = view.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+    let at = view.readUInt32LE(end + 16)
+    while (view.toString('utf8', at + 46, at + 46 + view.readUInt16LE(at + 28)) !== name) {
+        at += 46 + view.readUInt16LE(at + 28) + view.readUInt16LE(at + 30) + view.readUInt16LE(at + 32)
+    }
+    const entry = view.subarray(at, at + 46 + view.readUInt16LE(at + 28) + view.readUInt16LE(at + 30) + view.readUInt16LE(at + 32))
+    const out = Buffer.concat([view.subarray(0, end), entry, view.subarray(end)])
+    const record = end + entry.length
+    out.writeUInt16LE(out.readUInt16LE(record + 8) + 1, record + 8)
+    out.writeUInt16LE(out.readUInt16LE(record + 10) + 1, record + 10)
+    out.writeUInt32LE(out.readUInt32LE(record + 12) + entry.length, record + 12)
+    return new Uint8Array(out)
 }
 
 function refusal(content: Uint8Array, maxSize?: number): string {
@@ -189,7 +221,7 @@ describe('readArchive', () => {
         writeFileSync(join(root, 'preferences.json'), '{ "theme": "dark" }')
         const modules = [{ id: 'finance', name: 'Finance', version: '0.1.0' }, { id: 'gone' }]
         const contents = readArchive(await buildArchive(source(join(root, 'module-data'), { modules, preferencesFile: join(root, 'preferences.json') })))
-        expect(contents.index).toEqual({ format: 1, app: '0.1.0', exportedAt: '2026-11-29T12:00:00.000Z', modules, preferences: true })
+        expect(contents.index).toEqual({ format: 1, app: '0.1.0', exportedAt: '2026-11-29T12:00:00.000Z', scope: 'all', modules, preferences: true })
         expect([...contents.modules.keys()]).toEqual(['finance', 'gone'])
         expect([...contents.modules.get('finance')!].map(([path, data]) => [path, strFromU8(data)])).toEqual([['files/note.txt', 'kept']])
         expect(contents.modules.get('gone')!.size).toBe(0)
@@ -223,9 +255,23 @@ describe('readArchive', () => {
             { ...index, modules: [{ id: 'Finance' }] },
             { ...index, modules: [null] },
             { ...index, modules: [{ id: 'finance' }, { id: 'finance' }] },
+            { ...index, modules: [{ id: 'finance', name: 1 }] },
+            { ...index, modules: [{ id: 'finance', version: 1 }] },
+            { ...index, scope: undefined },
+            { ...index, scope: 'everything' },
+            { ...index, scope: 'everything', modules: [{ id: 'finance' }] },
+            { ...index, scope: 'module' },
+            { ...index, scope: 'module', modules: [] },
+            { ...index, scope: 'module', modules: undefined },
         ]) {
             expect(refusal(archive({}, broken)), JSON.stringify(broken)).toBe(NOT_AN_ARCHIVE)
         }
+    })
+
+    it("takes a file with one module's data", () => {
+        const contents = readArchive(archive({ 'module-data/finance/a.txt': strToU8('a') }, { ...index, scope: 'module', modules: [{ id: 'finance' }], preferences: false }))
+        expect(contents.index.scope).toBe('module')
+        expect([...contents.modules.keys()]).toEqual(['finance'])
     })
 
     it('refuses a file from a newer version of the app', () => {
@@ -248,28 +294,192 @@ describe('readArchive', () => {
         'module-data/finance/a.txt ',
         'module-data/finance/a\nb.txt',
         'x/module-data/finance/a.txt',
+        'module-data/finance/data.sqlite-journal',
+        'module-data/finance/data.sqlite-wal',
+        'module-data/finance/data.sqlite-shm',
+        'module-data/finance/CON',
+        'module-data/finance/nul.txt',
+        'module-data/finance/sub/Aux',
+        'module-data/finance/com1.log',
+        'module-data/finance/LPT9',
     ])('refuses a file that holds %j', (name) => {
         expect(refusal(archive({ [name]: strToU8('') }))).toBe(`This file holds ${name}, which a RabbitDock data file does not have`)
     })
 
-    it('refuses a file that would unpack to more than it may, from the sizes it declares', () => {
-        const content = archive({ 'module-data/finance/a.txt': new Uint8Array(100) })
-        const size = JSON.stringify(index).length + 100
-        expect(refusal(content, size - 1)).toBe('This file is too large to import')
-        expect(readArchive(content, size).modules.get('finance')!.get('a.txt')!.length).toBe(100)
+    it('takes names that only look like the ones it refuses', () => {
+        const names = ['console.txt', 'xcon.txt', 'nullable', 'com10', 'data.sqlite-backup', 'sub/data.sqlite-wal', 'a.b/c', 'x', 'xy', 'x.y/z']
+        const contents = readArchive(archive(Object.fromEntries(names.map((name) => [`module-data/finance/${name}`, strToU8('')]))))
+        expect([...contents.modules.get('finance')!.keys()].toSorted()).toEqual(names.toSorted())
     })
 
-    // Unpacking a file whose data is broken fails, so a refusal for its size shows that the sizes
-    // were read without unpacking anything.
-    it('reads the sizes without unpacking, and refuses data that does not unpack', () => {
-        const content = archive({ 'module-data/finance/a.txt': new Uint8Array(100) })
+    // Windows does not tell apart names that differ only in case.
+    it.each([
+        [['module-data/finance/a', 'module-data/finance/A/b']],
+        [['module-data/finance/A/b', 'module-data/finance/a']],
+        [['module-data/finance/x/a', 'module-data/finance/X/A/b']],
+        [['module-data/finance/note.txt', 'module-data/finance/NOTE.txt']],
+    ])('refuses names that would take the same place in a folder, like %j', (names) => {
+        expect(refusal(archive(Object.fromEntries(names.map((name) => [name, strToU8('')]))))).toBe(`This file holds ${names[1]}, which a RabbitDock data file does not have`)
+        // The same names in two modules' folders do not meet.
+        const apart = { 'module-data/finance/a': strToU8(''), 'module-data/gone/A/b': strToU8('') }
+        expect(readArchive(archive(apart)).modules.get('gone')!.has('A/b')).toBe(true)
+    })
+
+    it('counts the bytes that come out, whatever size the file declares, and stops past the limit', () => {
+        const content = archive({ 'module-data/finance/a.txt': [new Uint8Array(1000), { level: 0 }] })
+        // A stored file's declared size, in its local header and in the central directory, which
+        // say 0 instead of 1000.
+        const view = Buffer.from(content.buffer)
+        for (let at = view.indexOf(Buffer.from('module-data/finance/a.txt')); at !== -1; at = view.indexOf(Buffer.from('module-data/finance/a.txt'), at + 1)) {
+            const local = view.readUInt32LE(at - 30) === 0x04034b50
+            view.writeUInt32LE(0, at - (local ? 30 : 46) + (local ? 22 : 24))
+        }
+        const size = JSON.stringify(index).length + 1000
+        expect(refusal(content, size - 1)).toBe('This file is too large to import')
+        expect(readArchive(content, size).modules.get('finance')!.get('a.txt')!.length).toBe(1000)
+    })
+
+    it('stops unpacking a file that would grow far past the limit long before it is done', () => {
+        // 64 MiB of zeros, which deflate takes down to about 64 KiB.
+        const content = archive({ 'module-data/finance/zeros': new Uint8Array(64 * 2 ** 20) })
+        expect(refusal(content, 2 ** 20)).toBe('This file is too large to import')
+    })
+
+    it('reads a file in pieces that ends right where the last piece does', () => {
+        const sized = (length: number) => archive({ 'module-data/finance/big': [new Uint8Array(length).fill(7), { level: 0 }] })
+        const length = 2 * 65_536 - sized(0).length
+        const content = sized(length)
+        expect(content.length).toBe(2 * 65_536)
+        expect(readArchive(content).modules.get('finance')!.get('big')).toEqual(new Uint8Array(length).fill(7))
+    })
+
+    it('refuses a zip whose central directory lists a file twice, or one the zip does not hold', () => {
+        const content = archive({ 'module-data/finance/a.txt': strToU8('a') })
+        expect(refusal(listedTwice(content, 'module-data/finance/a.txt'))).toBe(NOT_AN_ARCHIVE)
+        // The name's second copy is in the central directory.
+        const renamed = Buffer.from(content)
+        const name = Buffer.from('module-data/finance/a.txt')
+        renamed.write('module-data/finance/b.txt', renamed.indexOf(name, renamed.indexOf(name) + 1))
+        expect(refusal(new Uint8Array(renamed))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it('refuses a file whose data breaks after its first pieces unpacked', () => {
+        // Bytes that do not compress, so the file spans several pieces of the zip.
+        let seed = 1
+        const noise = new Uint8Array(200_000).map(() => (seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) & 0xff)
+        const content = Buffer.from(archive({ 'module-data/finance/noise': [noise, { level: 1 }] }))
+        // Breaks the data near its end, which the central directory follows.
+        const directory = content.readUInt32LE(content.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 16)
+        content.fill(0xff, directory - 2000, directory - 1000)
+        expect(refusal(new Uint8Array(content))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it("finds the central directory's end before a comment, and refuses a zip without one", () => {
+        const content = archive({ 'module-data/finance/a.txt': strToU8('a') })
+        const comment = Buffer.from('a comment at the end of the zip')
+        const commented = Buffer.concat([content, comment])
+        commented.writeUInt16LE(comment.length, content.length - 2)
+        expect(readArchive(new Uint8Array(commented)).modules.get('finance')!.has('a.txt')).toBe(true)
+        // The longest comment a zip can have, and an end record one byte farther than that.
+        const longest = Buffer.concat([content, Buffer.alloc(65_535)])
+        longest.writeUInt16LE(65_535, content.length - 2)
+        expect(readArchive(new Uint8Array(longest)).modules.get('finance')!.has('a.txt')).toBe(true)
+        const far = Buffer.concat([content, Buffer.alloc(65_536)])
+        expect(refusal(new Uint8Array(far))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it('reads a central directory whose entries also hold extra fields and comments', () => {
+        const content = Buffer.from(archive({ 'module-data/finance/a.txt': strToU8('a') }))
+        const record = content.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+        const directory = content.readUInt32LE(record + 16)
+        // The first entry gets a 4-byte extra field and a 3-byte comment after its name.
+        const nameEnd = directory + 46 + content.readUInt16LE(directory + 28)
+        const added = Buffer.from([0x99, 0x99, 0x00, 0x00, 0x61, 0x62, 0x63])
+        const changed = Buffer.concat([content.subarray(0, nameEnd), added, content.subarray(nameEnd)])
+        changed.writeUInt16LE(4, directory + 30)
+        changed.writeUInt16LE(3, directory + 32)
+        changed.writeUInt32LE(changed.readUInt32LE(record + added.length + 12) + added.length, record + added.length + 12)
+        expect(readArchive(new Uint8Array(changed)).modules.get('finance')!.has('a.txt')).toBe(true)
+    })
+
+    it('refuses a zip whose central directory claims more than the file holds', () => {
+        const content = Buffer.from(archive({ 'module-data/finance/a.txt': strToU8('a') }))
+        const record = content.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+        // A third entry, and a comment on the last one that would run past the end of the file.
+        content.writeUInt16LE(3, record + 8)
+        content.writeUInt16LE(3, record + 10)
+        let entry = content.readUInt32LE(record + 16)
+        entry += 46 + content.readUInt16LE(entry + 28)
+        content.writeUInt16LE(65_535, entry + 32)
+        expect(refusal(new Uint8Array(content))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it('refuses a zip that holds a file its central directory does not list', () => {
+        const content = Buffer.from(archive({ 'module-data/finance/a.txt': strToU8('a') }))
+        const record = content.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+        let entry = content.readUInt32LE(record + 16)
+        while (content.toString('utf8', entry + 46, entry + 46 + content.readUInt16LE(entry + 28)) !== 'module-data/finance/a.txt') {
+            entry += 46 + content.readUInt16LE(entry + 28)
+        }
+        const length = 46 + content.readUInt16LE(entry + 28)
+        const unlisted = Buffer.concat([content.subarray(0, entry), content.subarray(entry + length)])
+        const moved = record - length
+        unlisted.writeUInt16LE(unlisted.readUInt16LE(moved + 8) - 1, moved + 8)
+        unlisted.writeUInt16LE(unlisted.readUInt16LE(moved + 10) - 1, moved + 10)
+        unlisted.writeUInt32LE(unlisted.readUInt32LE(moved + 12) - length, moved + 12)
+        expect(refusal(new Uint8Array(unlisted))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it('refuses a zip whose central directory has an entry it cannot read', () => {
+        const content = Buffer.from(archive({ 'module-data/finance/a.txt': strToU8('a') }))
+        const directory = content.readUInt32LE(content.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 16)
+        content.writeUInt32LE(0, directory)
+        expect(refusal(new Uint8Array(content))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it('refuses a file packed in a way it does not know', () => {
+        const content = Buffer.from(archive({ 'module-data/finance/a.txt': strToU8('a'.repeat(100)) }))
+        // The compression method in the file's local header, which starts 30 bytes before its name.
+        content.writeUInt16LE(99, content.indexOf(Buffer.from('module-data/finance/a.txt')) - 30 + 8)
+        expect(refusal(new Uint8Array(content))).toBe(NOT_AN_ARCHIVE)
+    })
+
+    it('refuses a file whose data does not unpack, or that ends before its last file does', () => {
+        const content = archive({ 'module-data/finance/a.txt': strToU8('a'.repeat(1000)) })
+        // Cut in its central directory, at its end or in the middle of its last file's header.
+        for (const cut of [20, 60, 120, 200]) expect(refusal(content.subarray(0, content.length - cut)), String(cut)).toBe(NOT_AN_ARCHIVE)
         // The name's first copy is in the file's local header, which its data follows.
         const name = Buffer.from('module-data/finance/a.txt')
         const data = Buffer.from(content).indexOf(name) + name.length
         content.fill(0xff, data, data + 4)
-        const size = JSON.stringify(index).length + 100
-        expect(refusal(content, size - 1)).toBe('This file is too large to import')
-        expect(refusal(content, size)).toBe(NOT_AN_ARCHIVE)
+        expect(refusal(content)).toBe(NOT_AN_ARCHIVE)
+        expect(refusal(new Uint8Array())).toBe(NOT_AN_ARCHIVE)
+    })
+})
+
+describe('isSoundDatabase', () => {
+    it('leaves nothing behind in the temporary folder', () => {
+        const left = () => readdirSync(tmpdir()).filter((name) => name.startsWith('rabbitdock-import-')).length
+        const before = left()
+        isSoundDatabase(strToU8('not a database'))
+        expect(left()).toBe(before)
+    })
+
+    it('takes a database that opens and passes the quick check, and nothing else', () => {
+        const path = join(folder(), 'data.sqlite')
+        const database = new DatabaseSync(path)
+        database.exec(`CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('${'a'.repeat(5000)}')`)
+        database.close()
+        const sound = readFileSync(path)
+        expect(isSoundDatabase(sound)).toBe(true)
+        expect(isSoundDatabase(strToU8('not a database '.repeat(100)))).toBe(false)
+        // A page past the header with its bytes broken.
+        const damaged = Uint8Array.from(sound)
+        damaged.fill(0xff, 4096 + 8, 4096 + 200)
+        expect(isSoundDatabase(damaged)).toBe(false)
+        expect(databaseOf(new Map([['data.sqlite', sound], ['other', strToU8('')]]))).toBe(sound)
+        expect(databaseOf(new Map([['other', strToU8('')]]))).toBeUndefined()
+        expect(databaseOf(undefined)).toBeUndefined()
     })
 })
 

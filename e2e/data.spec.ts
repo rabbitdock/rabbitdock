@@ -169,13 +169,16 @@ test("the settings import one module's data or all of the app's, after a confirm
         const notAnArchive = test.info().outputPath('not.rabbitdock')
         const otherModule = test.info().outputPath('other.rabbitdock')
         await writeFile(notAnArchive, 'not a zip')
-        const index = { format: 1, app: '0.1.0', exportedAt: new Date().toISOString(), modules: [{ id: 'other' }], preferences: false }
+        const index = { format: 1, app: '0.1.0', exportedAt: new Date().toISOString(), scope: 'module', modules: [{ id: 'other' }], preferences: false }
         await writeFile(otherModule, zipSync({ 'rabbitdock-export.json': strToU8(JSON.stringify(index)) }))
-        await answerDialogs(app, { open: [notAnArchive, otherModule] })
+        await answerDialogs(app, { open: [notAnArchive, otherModule, financeFile] })
         await settings.getByRole('button', { name: 'Import Finance' }).click()
         await expect(status).toHaveText('Could not import Finance: This is not a RabbitDock data file')
         await settings.getByRole('button', { name: 'Import Finance' }).click()
         await expect(status).toHaveText('Could not import Finance: This file has no data of Finance')
+        // A file with one module's data would empty the other modules as all of the data.
+        await settings.getByRole('button', { name: 'Import all data' }).click()
+        await expect(status).toHaveText('Could not import all data: This file holds only the data of Finance, which its own row in the settings imports')
         expect((await dialogsShown(app)).message).toBe(0)
         await settings.getByRole('button', { name: 'Done' }).click()
         await expect(names).toHaveText(['Rent'])
