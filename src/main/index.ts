@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
+import { recoverModuleData } from './data-archive'
 import { handleDataTransfer } from './data-transfer'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
@@ -98,6 +99,8 @@ void app.whenReady().then(async () => {
     // Each module's data goes in module-data/<id>, apart from its code in modules/<id>, so that an
     // update can replace the code folder whole.
     const moduleDataDir = join(app.getPath('userData'), 'module-data')
+    // Before any backend opens its data, in case a crash stopped an import halfway.
+    await recoverModuleData(moduleDataDir)
     const backends = new ModuleBackends(moduleHostPath, moduleDataDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })

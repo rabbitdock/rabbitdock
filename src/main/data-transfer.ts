@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { strFromU8 } from 'fflate'
 import { EXPORT_DATA_CHANNEL, IMPORT_DATA_CHANNEL, type ImportResult } from '../shared/modules'
@@ -7,12 +7,12 @@ import {
     ARCHIVE_EXTENSION,
     ArchiveError,
     archiveFileName,
-    backupFileName,
     buildArchive,
     keepRecentBackups,
     moduleDataFolders,
     readArchive,
     replaceModuleData,
+    writeBackup,
     type ArchivedModule,
 } from './data-archive'
 import type { InstalledModule } from './installed-modules'
@@ -94,10 +94,9 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         const ids = module ? [module.manifest.id] : [...new Set([...(await allModuleIds()), ...contents.modules.keys()])].sort()
         const now = new Date()
         const backupsDir = join(transfer.userData, 'backups')
-        const backup = join(backupsDir, backupFileName(now))
+        let backup = ''
         await transfer.backends.whileStopped(ids, 'because its data was imported', async () => {
-            await mkdir(backupsDir, { recursive: true })
-            await writeFile(backup, await archive(ids, now, !module))
+            backup = await writeBackup(backupsDir, now, await archive(ids, now, !module))
             for (const id of ids) await replaceModuleData(transfer.moduleDataDir, id, contents.modules.get(id) ?? null)
             if (!module) transfer.setPreferences(contents.preferences ? parsePreferences(strFromU8(contents.preferences)) : { theme: 'system' })
             await keepRecentBackups(backupsDir, KEPT_BACKUPS)

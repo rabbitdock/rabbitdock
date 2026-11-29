@@ -1,15 +1,46 @@
-import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
-import { afterEach, describe, expect, it } from 'vitest'
-import { ARCHIVE_INDEX, ArchiveError, archiveFileName, backupFileName, buildArchive, keepRecentBackups, moduleDataFolders, readArchive, replaceModuleData, type ArchiveSource } from './data-archive'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+    ARCHIVE_INDEX,
+    ArchiveError,
+    archiveFileName,
+    backupFileName,
+    buildArchive,
+    keepRecentBackups,
+    moduleDataFolders,
+    readArchive,
+    recoverModuleData,
+    replaceModuleData,
+    retrying,
+    writeBackup,
+    type ArchiveSource,
+} from './data-archive'
+
+// The real functions, which a test can make fail for one path, like Windows does for a file that
+// another program holds.
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+    const fs = await importOriginal()
+    return { ...fs, rename: vi.fn(fs.rename), rm: vi.fn(fs.rm), writeFile: vi.fn(fs.writeFile) }
+})
+const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+
+function failure(code: string): Error {
+    return Object.assign(new Error(code), { code })
+}
 
 const folders: string[] = []
 const databases: DatabaseSync[] = []
 
 afterEach(() => {
+    vi.restoreAllMocks()
+    vi.mocked(rename).mockImplementation(fs.rename)
+    vi.mocked(rm).mockImplementation(fs.rm)
+    vi.mocked(writeFile).mockImplementation(fs.writeFile)
     for (const database of databases.splice(0)) database.close()
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
@@ -82,6 +113,24 @@ describe('buildArchive', () => {
         const withPreferences = unzipSync(await buildArchive(source(join(root, 'module-data'), { modules, preferencesFile })))
         expect(strFromU8(withPreferences['preferences.json']!)).toBe('{ "theme": "dark" }')
         expect(JSON.parse(strFromU8(withPreferences[ARCHIVE_INDEX]!))).toMatchObject({ preferences: true })
+    })
+
+    it('copies a database file that SQLite cannot read as it is, so a module left with one can still be exported', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        writeFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'not a database '.repeat(100))
+        const files = unzipSync(await buildArchive(source(moduleDataDir)))
+        expect(strFromU8(files['module-data/finance/data.sqlite']!)).toBe('not a database '.repeat(100))
+    })
+
+    it('fails on a database that another connection holds, instead of copying it halfway', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        const database = new DatabaseSync(join(moduleDataDir, 'finance', 'data.sqlite'))
+        databases.push(database)
+        database.exec('CREATE TABLE t (x INTEGER); BEGIN EXCLUSIVE; INSERT INTO t VALUES (1)')
+        await expect(buildArchive(source(moduleDataDir))).rejects.toThrow()
+        database.exec('ROLLBACK')
     })
 
     it('fails on a data folder or a preferences file it cannot read, instead of leaving them out', async () => {
@@ -226,12 +275,17 @@ describe('readArchive', () => {
 
 describe('replaceModuleData', () => {
     const tree = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).toSorted() : [])
+    const withOldData = () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        writeFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'old')
+        return moduleDataDir
+    }
 
     it('replaces a folder whole, leaving nothing of the old one or of the work beside it', async () => {
-        const moduleDataDir = join(folder(), 'module-data')
-        mkdirSync(join(moduleDataDir, 'finance', 'old'), { recursive: true })
+        const moduleDataDir = withOldData()
+        mkdirSync(join(moduleDataDir, 'finance', 'old'))
         writeFileSync(join(moduleDataDir, 'finance', 'old', 'gone.txt'), 'old')
-        writeFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'old')
         // What a crash during an earlier import would leave.
         mkdirSync(join(moduleDataDir, '.importing-finance', 'half'), { recursive: true })
         mkdirSync(join(moduleDataDir, '.replaced-finance', 'old'), { recursive: true })
@@ -250,11 +304,42 @@ describe('replaceModuleData', () => {
         expect(tree(moduleDataDir)).toEqual([])
     })
 
+    it('moves the old folder back when the new one cannot move in, after trying again', async () => {
+        const moduleDataDir = withOldData()
+        vi.mocked(rename).mockImplementation(async (from, to) => (String(from).endsWith('.importing-finance') ? Promise.reject(failure('EPERM')) : fs.rename(from, to)))
+        await expect(replaceModuleData(moduleDataDir, 'finance', new Map([['data.sqlite', strToU8('new')]]))).rejects.toMatchObject({ code: 'EPERM' })
+        expect(readFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'utf8')).toBe('old')
+        expect(existsSync(join(moduleDataDir, '.replaced-finance'))).toBe(false)
+        expect(vi.mocked(rename).mock.calls.filter(([from]) => String(from).endsWith('.importing-finance'))).toHaveLength(5)
+    })
+
+    it('passes on the failure when the new folder of a module that had none cannot move in', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        vi.mocked(rename).mockImplementation(async (from, to) => (String(from).endsWith('.importing-finance') ? Promise.reject(failure('EPERM')) : fs.rename(from, to)))
+        await expect(replaceModuleData(moduleDataDir, 'finance', new Map([['data.sqlite', strToU8('new')]]))).rejects.toMatchObject({ code: 'EPERM' })
+        expect(existsSync(join(moduleDataDir, 'finance'))).toBe(false)
+    })
+
+    it('gets past a file that another program holds for a moment', async () => {
+        const moduleDataDir = withOldData()
+        vi.mocked(rename).mockRejectedValueOnce(failure('EBUSY'))
+        await replaceModuleData(moduleDataDir, 'finance', new Map([['data.sqlite', strToU8('new')]]))
+        expect(readFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'utf8')).toBe('new')
+    })
+
+    it('keeps the new data when the old folder will not go away, with a warning', async () => {
+        const moduleDataDir = withOldData()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.mocked(rm).mockImplementation(async (path, options) => (String(path).endsWith('.replaced-finance') && existsSync(path) ? Promise.reject(failure('EBUSY')) : fs.rm(path, options)))
+        await replaceModuleData(moduleDataDir, 'finance', new Map([['data.sqlite', strToU8('new')]]))
+        expect(readFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'utf8')).toBe('new')
+        expect(warn).toHaveBeenCalledOnce()
+        expect(warn.mock.calls[0]![0]).toBe(`Could not remove ${join(moduleDataDir, '.replaced-finance')}, which the next import or start removes:`)
+    })
+
     // A folder with a file open in it, which Windows does not let move, like one the antivirus reads.
     it.runIf(process.platform === 'win32')('keeps the old folder when it cannot be moved aside', async () => {
-        const moduleDataDir = join(folder(), 'module-data')
-        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
-        writeFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'old')
+        const moduleDataDir = withOldData()
         const handle = openSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'r')
         try {
             await expect(replaceModuleData(moduleDataDir, 'finance', new Map([['data.sqlite', strToU8('new')]]))).rejects.toMatchObject({ code: 'EPERM' })
@@ -265,17 +350,82 @@ describe('replaceModuleData', () => {
     })
 })
 
-describe('backups', () => {
-    it('names a backup after when it was made, in an order that sorts', () => {
-        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9))).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
+describe('recoverModuleData', () => {
+    it('moves back the old folder of a module left without one, and removes the rest an import left', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const names = ['.replaced-finance', '.replaced-hello', 'hello', '.importing-hello', '.importing-gone', '.replaced-Bad', 'other', 'old.replaced-other']
+        for (const name of names) mkdirSync(join(moduleDataDir, name), { recursive: true })
+        writeFileSync(join(moduleDataDir, '.replaced-finance', 'data.sqlite'), 'old')
+        await recoverModuleData(moduleDataDir)
+        expect(readdirSync(moduleDataDir).toSorted()).toEqual(['finance', 'hello', 'old.replaced-other', 'other'])
+        expect(readFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'utf8')).toBe('old')
+        expect(warn.mock.calls.map(([message]) => message)).toEqual(['Putting back the data of finance, which an import left in .replaced-finance'])
     })
 
-    it('keeps the most recent backups and touches nothing else', async () => {
+    it('does nothing before the first module stores anything, and fails on a folder it cannot read', async () => {
+        const root = folder()
+        await recoverModuleData(join(root, 'module-data'))
+        writeFileSync(join(root, 'module-data'), '')
+        await expect(recoverModuleData(join(root, 'module-data'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+    })
+})
+
+describe('retrying', () => {
+    it('tries an action again on the errors of a file that is busy, a few times, a little later each time', async () => {
+        let calls = 0
+        const busyTwice = async () => (++calls <= 2 ? Promise.reject(failure(['EPERM', 'EACCES'][calls - 1]!)) : 'done')
+        expect(await retrying(busyTwice, 3, 1)).toBe('done')
+        expect(calls).toBe(3)
+        calls = 0
+        const busy = async () => {
+            calls++
+            throw failure('EBUSY')
+        }
+        await expect(retrying(busy, 3, 1)).rejects.toMatchObject({ code: 'EBUSY' })
+        expect(calls).toBe(3)
+    })
+
+    it('gives up at once on any other error, and waits longer after each try', async () => {
+        let calls = 0
+        const missing = async () => {
+            calls++
+            throw failure('ENOENT')
+        }
+        await expect(retrying(missing, 5, 1)).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(calls).toBe(1)
+        const started = Date.now()
+        await expect(retrying(async () => Promise.reject(failure('EBUSY')), 3, 50)).rejects.toThrow()
+        // 50 and then 100 ms.
+        expect(Date.now() - started).toBeGreaterThanOrEqual(140)
+    })
+})
+
+describe('backups', () => {
+    it('names a backup after when it was made', () => {
+        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9))).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
+        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9), 1)).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
+        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9), 2)).toBe('Before import 2026-01-05 07-03-09 (2).rabbitdock')
+    })
+
+    it('numbers a backup made in the same second as another, instead of writing over it', async () => {
+        const dir = join(folder(), 'backups')
+        const now = new Date(2026, 0, 5, 7, 3, 9)
+        const paths = [await writeBackup(dir, now, strToU8('1')), await writeBackup(dir, now, strToU8('2')), await writeBackup(dir, now, strToU8('3'))]
+        expect(paths).toEqual(['', ' (2)', ' (3)'].map((number) => join(dir, `Before import 2026-01-05 07-03-09${number}.rabbitdock`)))
+        expect(paths.map((path) => readFileSync(path, 'utf8'))).toEqual(['1', '2', '3'])
+        vi.mocked(writeFile).mockRejectedValueOnce(failure('EACCES'))
+        await expect(writeBackup(dir, now, strToU8('4'))).rejects.toMatchObject({ code: 'EACCES' })
+    })
+
+    it('keeps the backups written last and touches nothing else', async () => {
         const dir = folder()
         const others = ['notes.txt', 'Before import 2026-01-01 09-00-00.txt', 'Old Before import 2026-01-01 09-00-00.rabbitdock', 'Before import 2026-01-01 09-00-00.rabbitdock.bak']
-        const names = ['Before import 2026-01-01 10-00-00.rabbitdock', 'Before import 2026-01-02 10-00-00.rabbitdock', 'Before import 2026-01-03 10-00-00.rabbitdock', ...others]
-        for (const name of names) writeFileSync(join(dir, name), '')
+        // Written in another order than their names sort in.
+        const backups = ['Before import 2026-01-03 10-00-00.rabbitdock', 'Before import 2026-01-01 10-00-00 (2).rabbitdock', 'Before import 2026-01-01 10-00-00.rabbitdock']
+        for (const name of [...backups, ...others]) writeFileSync(join(dir, name), '')
+        backups.forEach((name, order) => utimesSync(join(dir, name), 1_000 + order, 1_000 + order))
         await keepRecentBackups(dir, 2)
-        expect(readdirSync(dir).toSorted()).toEqual(['Before import 2026-01-02 10-00-00.rabbitdock', 'Before import 2026-01-03 10-00-00.rabbitdock', ...others].toSorted())
+        expect(readdirSync(dir).toSorted()).toEqual([...backups.slice(1), ...others].toSorted())
     })
 })

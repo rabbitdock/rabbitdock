@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
@@ -117,8 +117,14 @@ async function listFiles(dir: string, folder: string): Promise<string[]> {
     return paths
 }
 
+// SQLite's code for a file that is not a database. A damaged one still copies, since the backup
+// copies its pages without reading them.
+const SQLITE_NOTADB = 26
+
 // Opened for writing, so that SQLite can finish a transaction that a crash left halfway, as the
-// backend would, before it copies.
+// backend would, before it copies. A file SQLite cannot read as a database, like one a bad import
+// left, is copied as it is, so that exporting it, and the backup that comes before an import that
+// replaces it, still work. Any other failure, like a database another program holds, stops.
 async function copyDatabase(file: string): Promise<Uint8Array> {
     // The prefix only names the temporary folder, which works the same with any prefix.
     // Stryker disable next-line StringLiteral
@@ -127,6 +133,9 @@ async function copyDatabase(file: string): Promise<Uint8Array> {
     try {
         await backup(database, join(folder, DATABASE))
         return await readFile(join(folder, DATABASE))
+    } catch (error) {
+        if ((error as { errcode?: number }).errcode !== SQLITE_NOTADB) throw error
+        return await readFile(file)
     } finally {
         database.close()
         await rm(folder, { recursive: true })
@@ -184,16 +193,17 @@ export function readArchive(content: Uint8Array, maxSize = MAX_UNPACKED_SIZE): A
 }
 
 // Replaces a module's data folder with these files, or removes it for null. The new folder is
-// written beside the old one first and swapped in with renames, which leaves either folder whole.
-// A crash between the renames leaves the old data in .replaced-<id>, until the next import there,
-// and the backup that comes before every import also holds it. A folder that cannot move, like one
-// with a file open in it on Windows, stops the import with the old folder in place.
+// written beside the old one first and swapped in with renames, so the module always has one whole
+// folder. When the new folder cannot move in, the old one moves back. Only a crash between the
+// renames leaves the old data in .replaced-<id>, which recoverModuleData moves back at the next
+// start, and the backup that comes before every import also holds it. Once the swap is done, an
+// old folder that will not go away is left for the next import or start to remove.
 export async function replaceModuleData(moduleDataDir: string, id: string, files: Map<string, Uint8Array> | null): Promise<void> {
     const target = join(moduleDataDir, id)
     const incoming = join(moduleDataDir, `.importing-${id}`)
     const outgoing = join(moduleDataDir, `.replaced-${id}`)
-    await rm(incoming, { recursive: true, force: true })
-    await rm(outgoing, { recursive: true, force: true })
+    await removeFolder(incoming)
+    await removeFolder(outgoing)
     if (files) {
         // A module without files still gets its folder, as an empty one.
         await mkdir(incoming, { recursive: true })
@@ -202,28 +212,98 @@ export async function replaceModuleData(moduleDataDir: string, id: string, files
             await writeFile(join(incoming, path), data)
         }
     }
-    if (existsSync(target)) await rename(target, outgoing)
-    if (files) await rename(incoming, target)
-    await rm(outgoing, { recursive: true, force: true })
+    const hadFolder = existsSync(target)
+    if (hadFolder) await retrying(() => rename(target, outgoing))
+    if (files) {
+        try {
+            await retrying(() => rename(incoming, target))
+        } catch (error) {
+            if (hadFolder) await retrying(() => rename(outgoing, target))
+            throw error
+        }
+    }
+    await removeFolder(outgoing).catch((error: unknown) => console.warn(`Could not remove ${outgoing}, which the next import or start removes:`, error))
 }
 
-// The name of the backup an import makes, like "Before import 2026-11-29 07-31-05.rabbitdock",
-// which sorts by when it was made.
-export function backupFileName(now: Date): string {
+// Finishes what an import that a crash stopped left in module-data. An old folder whose module has
+// no folder moves back, the rest of the old folders and every half-written new one go away.
+export async function recoverModuleData(moduleDataDir: string): Promise<void> {
+    let names
+    try {
+        names = await readdir(moduleDataDir)
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
+    }
+    for (const name of names) {
+        const kind = ['.replaced-', '.importing-'].find((prefix) => name.startsWith(prefix))
+        if (!kind) continue
+        const id = name.slice(kind.length)
+        const target = join(moduleDataDir, id)
+        if (kind === '.replaced-' && isModuleId(id) && !existsSync(target)) {
+            console.warn(`Putting back the data of ${id}, which an import left in ${name}`)
+            await retrying(() => rename(join(moduleDataDir, name), target))
+        } else {
+            await removeFolder(join(moduleDataDir, name))
+        }
+    }
+}
+
+// Windows refuses for a moment to move or delete a file that another program has open, like an
+// antivirus or the search indexer reading a file just written, so those tries are made again, a
+// little later each time.
+const BUSY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+
+export async function retrying<T>(action: () => Promise<T>, tries = 5, delayMs = 100): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await action()
+        } catch (error) {
+            if (attempt >= tries || !BUSY_CODES.has((error as NodeJS.ErrnoException).code!)) throw error
+            await new Promise((resolve) => setTimeout(resolve, delayMs * attempt))
+        }
+    }
+}
+
+// rm tries again by itself on the same errors.
+function removeFolder(path: string): Promise<void> {
+    return rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+}
+
+// The name of the backup an import makes, like "Before import 2026-11-29 07-31-05.rabbitdock", with
+// a number after the time for another backup made in the same second.
+export function backupFileName(now: Date, number = 1): string {
     const [date, time] = [
         [now.getFullYear(), now.getMonth() + 1, now.getDate()],
         [now.getHours(), now.getMinutes(), now.getSeconds()],
     ].map((parts) => parts.map((part) => String(part).padStart(2, '0')).join('-'))
-    return `Before import ${date} ${time}.${ARCHIVE_EXTENSION}`
+    return `Before import ${date} ${time}${number > 1 ? ` (${number})` : ''}.${ARCHIVE_EXTENSION}`
 }
 
-// Deletes all but the most recent backups an import made in dir, and nothing else there.
+// Writes a backup in dir under backupFileName, or with a number after it when an earlier import in
+// the same second already took that name, and returns its path.
+export async function writeBackup(dir: string, now: Date, data: Uint8Array): Promise<string> {
+    await mkdir(dir, { recursive: true })
+    for (let number = 1; ; number++) {
+        const path = join(dir, backupFileName(now, number))
+        try {
+            await writeFile(path, data, { flag: 'wx' })
+            return path
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
+    }
+}
+
+// Deletes all but the most recent backups an import made in dir, by when they were written, and
+// nothing else there.
 export async function keepRecentBackups(dir: string, count: number): Promise<void> {
-    const backups = (await readdir(dir)).filter((name) => /^Before import .*\.rabbitdock$/.test(name))
-    // NTFS, where Stryker runs, already lists names in order, unlike ext4 on Linux.
-    // Stryker disable next-line CallExpression,MethodExpression
-    backups.sort()
-    for (const name of backups.slice(0, -count)) await rm(join(dir, name))
+    const backups = []
+    for (const name of await readdir(dir)) {
+        if (/^Before import .*\.rabbitdock$/.test(name)) backups.push({ name, written: (await stat(join(dir, name))).mtimeMs })
+    }
+    backups.sort((a, b) => a.written - b.written)
+    for (const { name } of backups.slice(0, -count)) await rm(join(dir, name))
 }
 
 // The files in a zip, by their full path. The sizes the zip declares are read first, without
