@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { INSTALL_MODULE_CHANNEL, LIST_CATALOG_CHANNEL, UNINSTALL_MODULE_CHANNEL, type CatalogEntry } from '../shared/modules'
 import { CATALOG_KEY, CATALOG_URL, catalogKey, fetchCatalog, fetchPackage, modulesFor, type CatalogModule, type Fetch } from './catalog.mts'
 import { catalogIconUrl } from './app-protocol'
-import { buildArchive, KEPT_BACKUPS, keepRecentBackups, writeBackup } from './data-archive'
+import { buildArchive, KEPT_BACKUPS, writeBackup } from './data-archive'
 import { showMessageBox } from './dialogs'
 import { replaceFolder } from './folders'
-import { holdsModule, type PendingImport } from './import-journal'
+import { holdsModule, rotateBackups, type PendingImport } from './import-journal'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
@@ -24,8 +24,9 @@ export interface ModuleStore {
     reloadModules(): Promise<void>
     backends: ModuleBackends
     oneAtATime: TaskQueue
-    // What an import that did not finish holds back, see import-journal.ts.
+    // What an import that did not finish holds back, and its journal, see import-journal.ts.
     pendingImport(): PendingImport | undefined
+    journalFile: string
 }
 
 // The page gets the modules of the list that it can install, and asks for one of them by its id.
@@ -112,7 +113,7 @@ export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string)
             } catch (error) {
                 dataStayed = `${error instanceof Error ? error.message : String(error)}. The data stays in its folder, with a backup of it in ${backup}, and installing ${name} again brings it back.`
             }
-            await keepRecentBackups(backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
+            await rotateBackups(store.journalFile, backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
         })
         // After the pause, so that the module's calls do not wait on the message.
         if (dataStayed) await showMessageBox({ type: 'warning', title: 'Uninstall module', message: `${name} is uninstalled, but its data could not be deleted`, detail: dataStayed, noLink: true })

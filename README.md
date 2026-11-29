@@ -94,7 +94,7 @@ the last ten. An import notes what it replaces in the profile's `import-journal.
 done, so that a start after a crash in the middle puts the data back from the backup, as it was
 before the import, and says so. When the data cannot come back, the journal stays, and the modules
 it touched stay closed, with no other import, until a later start puts it back or the data is left
-as it is.
+as it is. Meanwhile no backup is removed, so the one it needs stays.
 
 ## Stack
 

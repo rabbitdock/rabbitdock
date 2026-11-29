@@ -13,7 +13,6 @@ import {
     archiveFileName,
     buildArchive,
     KEPT_BACKUPS,
-    keepRecentBackups,
     moduleDataFolders,
     installedDatabaseMigrations,
     isSoundDatabase,
@@ -24,7 +23,7 @@ import {
 } from './data-archive'
 import { showMessageBox, showOpenDialog, showSaveDialog } from './dialogs'
 import { replaceFolder } from './folders'
-import { beginImport, endImport, type PendingImport } from './import-journal'
+import { beginImport, finishImport, rotateBackups, type PendingImport } from './import-journal'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
@@ -143,12 +142,17 @@ export function handleDataTransfer(transfer: DataTransfer): void {
                     transfer.holdImport({ modules: ids })
                     throw new Error(`${reason}. Putting the data back failed too, so the next start puts it back from the backup in ${backup}, and the modules it touched stay closed until then`)
                 }
-                await endImport(transfer.journalFile)
-                throw new Error(`${reason}. The data is as it was, and a backup of it is in ${backup}`)
+                const back = `${reason}. The data is as it was, and a backup of it is in ${backup}`
+                await finishImport(transfer.journalFile, ids, transfer.holdImport).catch((failure: unknown) => {
+                    throw new Error(`${back}. ${(failure as Error).message}`)
+                })
+                throw new Error(back)
             }
-            await endImport(transfer.journalFile)
+            await finishImport(transfer.journalFile, ids, transfer.holdImport).catch((failure: unknown) => {
+                throw new Error(`The import is done. ${(failure as Error).message}`)
+            })
             // The import is done by now, and the oldest backups go at the next one.
-            await keepRecentBackups(backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
+            await rotateBackups(transfer.journalFile, backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
         })
         return { file, backup, theme: transfer.preferences().theme }
     }))

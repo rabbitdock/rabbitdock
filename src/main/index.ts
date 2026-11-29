@@ -184,6 +184,7 @@ void app.whenReady().then(async () => {
         backends,
         oneAtATime,
         pendingImport: () => pendingImport,
+        journalFile,
     })
     handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, catalogIcon, devServerOrigin)
     handleDataTransfer({
@@ -227,7 +228,14 @@ void app.whenReady().then(async () => {
         window.webContents.once('did-finish-load', () => {
             void dialog.showMessageBox(window, { type: 'warning', title: 'Import data', noLink: true, ...notice }).then(async ({ response }) => {
                 if (response !== 1) return
-                await endImport(journalFile)
+                try {
+                    await endImport(journalFile)
+                } catch (error) {
+                    // The modules stay held back, since the next start would still put the data back.
+                    const detail = `${error instanceof Error ? error.message : String(error)}. The modules stay closed, and the next start tries to put the data back again.`
+                    await dialog.showMessageBox(window, { type: 'error', title: 'Import data', message: 'Could not leave the data as it is', detail, noLink: true })
+                    return
+                }
                 pendingImport = undefined
                 window.webContents.reload()
             })

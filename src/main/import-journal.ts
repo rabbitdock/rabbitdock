@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { strFromU8 } from 'fflate'
-import { readArchive } from './data-archive'
+import { keepRecentBackups, readArchive } from './data-archive'
 import { replaceFolder } from './folders'
 import { isModuleId } from './module-manifest.mts'
 import { parsePreferences, writePreferences } from './preferences'
@@ -51,8 +51,29 @@ export async function beginImport(file: string, journal: ImportJournal): Promise
     await rename(`${file}.tmp`, file)
 }
 
+// rm tries again by itself on a file that another program holds for a moment.
 export async function endImport(file: string): Promise<void> {
-    await rm(file, { force: true })
+    await rm(file, { force: true, maxRetries: 5, retryDelay: 100 })
+}
+
+// Removes the journal of an import that is done, or whose data came back after it failed. A journal
+// that will not go has the next start put back the data from before the import, over whatever
+// changes it meanwhile, so the modules stay held back, through hold, and it fails with the reason.
+export async function finishImport(file: string, modules: string[], hold: (pending: PendingImport) => void): Promise<void> {
+    try {
+        await endImport(file)
+    } catch (error) {
+        hold({ modules })
+        throw new Error(
+            `Its journal could not be removed, ${error instanceof Error ? error.message : String(error)}, so the next start puts back the data from before it, and the modules it touched stay closed until then`,
+        )
+    }
+}
+
+// Removes the oldest backups, see keepRecentBackups, unless an import waits for its data to be put
+// back, since its journal points to one of them, which has to stay until the data is back.
+export async function rotateBackups(file: string, backupsDir: string, count: number): Promise<void> {
+    if (!existsSync(file)) await keepRecentBackups(backupsDir, count)
 }
 
 // Puts back, from its backup, what an import left halfway when the app stopped in the middle of
@@ -79,7 +100,13 @@ export async function recoverImport(file: string, moduleDataDir: string, prefere
     } catch (error) {
         throw new RecoveryError(`${error instanceof Error ? error.message : String(error)}. The data from before the import is in the backup ${journal.backup}`, { modules: journal.modules })
     }
-    await endImport(file)
+    // The data is back, but a journal that stays has the next start put it back again, over
+    // whatever changes it meanwhile, so the modules stay held back all the same.
+    try {
+        await endImport(file)
+    } catch (error) {
+        throw new RecoveryError(`The data is as it was before the import, but its journal could not be removed, ${error instanceof Error ? error.message : String(error)}`, { modules: journal.modules })
+    }
     return journal.backup
 }
 

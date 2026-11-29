@@ -1,15 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { rename } from 'node:fs/promises'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildArchive } from './data-archive'
-import { beginImport, endImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport } from './import-journal'
+import { beginImport, endImport, finishImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport, rotateBackups } from './import-journal'
 
-// The real rename, which a test can make fail for one folder, like a crash during the recovery.
+// The real rename and rm, which a test can make fail for one path, like a crash during the recovery
+// or a journal that another program holds.
 vi.mock(import('node:fs/promises'), async (importOriginal) => {
     const fs = await importOriginal()
-    return { ...fs, rename: vi.fn(fs.rename) }
+    return { ...fs, rename: vi.fn(fs.rename), rm: vi.fn(fs.rm) }
 })
 const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
 
@@ -17,6 +18,7 @@ const folders: string[] = []
 
 afterEach(() => {
     vi.mocked(rename).mockImplementation(fs.rename)
+    vi.mocked(rm).mockImplementation(fs.rm)
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
@@ -63,6 +65,53 @@ describe('beginImport and endImport', () => {
         await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
         await expect(beginImport(journalFile, { backup: 'other', modules: ['notes'], preferences: true })).rejects.toThrow('An import that did not finish waits for its data to be put back')
         expect(JSON.parse(readFileSync(journalFile, 'utf8'))).toEqual({ backup, modules: ['finance'], preferences: false })
+    })
+})
+
+// Makes the journal stay, like one that another program holds open.
+function holdJournal(journalFile: string) {
+    vi.mocked(rm).mockImplementation(async (path, options) => (String(path) === journalFile ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })) : fs.rm(path, options)))
+}
+
+describe('finishImport', () => {
+    it('removes the journal of an import that is done, and holds nothing back', async () => {
+        const { journalFile, backup } = await profileWithBackup()
+        await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
+        const hold = vi.fn()
+        await finishImport(journalFile, ['finance'], hold)
+        expect(existsSync(journalFile)).toBe(false)
+        expect(hold).not.toHaveBeenCalled()
+    })
+
+    it('holds back the modules when the journal will not go, since the next start would put the data back', async () => {
+        const { journalFile, backup } = await profileWithBackup()
+        await beginImport(journalFile, { backup, modules: ['finance', 'notes'], preferences: true })
+        holdJournal(journalFile)
+        const hold = vi.fn()
+        await expect(finishImport(journalFile, ['finance', 'notes'], hold)).rejects.toThrow(
+            'Its journal could not be removed, EBUSY, so the next start puts back the data from before it, and the modules it touched stay closed until then',
+        )
+        expect(hold).toHaveBeenCalledExactlyOnceWith({ modules: ['finance', 'notes'] })
+        expect(existsSync(journalFile)).toBe(true)
+    })
+})
+
+describe('rotateBackups', () => {
+    it('keeps every backup while an import waits for its data, and the newest ones otherwise', async () => {
+        const { root, journalFile } = await profileWithBackup()
+        const backups = join(root, 'backups')
+        mkdirSync(backups)
+        const names = ['Before import 2026-01-01 10-00-00.rabbitdock', 'Before uninstall 2026-01-02 10-00-00.rabbitdock', 'Before import 2026-01-03 10-00-00.rabbitdock']
+        names.forEach((name, order) => {
+            writeFileSync(join(backups, name), '')
+            utimesSync(join(backups, name), 1_000 + order, 1_000 + order)
+        })
+        await beginImport(journalFile, { backup: join(backups, names[0]!), modules: ['finance'], preferences: false })
+        await rotateBackups(journalFile, backups, 2)
+        expect(readdirSync(backups).toSorted()).toEqual(names.toSorted())
+        await endImport(journalFile)
+        await rotateBackups(journalFile, backups, 2)
+        expect(readdirSync(backups).toSorted()).toEqual(names.slice(1).toSorted())
     })
 })
 
@@ -123,6 +172,18 @@ describe('recoverImport', () => {
         expect(error.message).toMatch(new RegExp(`^ENOENT.*\\. The data from before the import is in the backup ${missing.replaceAll('\\', '\\\\')}$`))
         expect(error.pending).toEqual({ modules: ['finance'] })
         expect(JSON.parse(readFileSync(journalFile, 'utf8'))).toEqual({ backup: missing, modules: ['finance'], preferences: false })
+    })
+
+    it('holds back the modules when the data came back but the journal will not go', async () => {
+        const { moduleDataDir, preferencesFile, backup, journalFile } = await profileWithBackup()
+        writeFileSync(join(moduleDataDir, 'finance', 'note.txt'), 'finance imported')
+        await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
+        holdJournal(journalFile)
+        const error = await failure(recoverImport(journalFile, moduleDataDir, preferencesFile))
+        expect(error.message).toBe('The data is as it was before the import, but its journal could not be removed, EBUSY')
+        expect(error.pending).toEqual({ modules: ['finance'] })
+        expect(note(moduleDataDir, 'finance')).toBe('finance before')
+        expect(existsSync(journalFile)).toBe(true)
     })
 
     it('starts over at the next start after a crash in the middle of the recovery itself', async () => {

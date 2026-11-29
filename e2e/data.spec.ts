@@ -1,6 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, open, readdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, open, readdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
@@ -261,6 +261,40 @@ test('a start that cannot put the data back keeps the journal and holds the modu
             await expect(window.getByRole('button', { name: 'Edit Rent' })).toBeVisible({ timeout: 1000 })
         }).toPass()
         expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('the backup of an import that did not finish stays while other modules are uninstalled', async () => {
+    const opened = await openFinanceWithRent()
+    await opened.app.close()
+    await cp(join('out', 'modules', 'hello'), join(userDataDir(), 'modules', 'hello'), { recursive: true })
+    // As many backups as the folder keeps, the oldest that of an import whose data cannot come back
+    // from it, since it is damaged, so that its journal stays.
+    const backups = join(userDataDir(), 'backups')
+    await mkdir(backups, { recursive: true })
+    const names = Array.from({ length: 10 }, (_, day) => `Before import 2026-01-${String(day + 1).padStart(2, '0')} 10-00-00.rabbitdock`)
+    for (const [order, name] of names.entries()) {
+        await writeFile(join(backups, name), 'damaged')
+        await utimes(join(backups, name), 1_000 + order, 1_000 + order)
+    }
+    const journal = join(userDataDir(), 'import-journal.json')
+    await writeFile(journal, JSON.stringify({ backup: join(backups, names[0]!), modules: ['finance'], preferences: false }))
+
+    const app = await launchApp()
+    try {
+        // The message at the start, then the confirmation that deletes Hello's data, after a backup.
+        await answerDialogs(app, { message: [0, 1] })
+        const window = await app.firstWindow()
+        await expect.poll(async () => (await dialogsShown(app)).messages).toEqual(['An import did not finish'])
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await window.getByRole('button', { name: 'Uninstall Hello' }).click()
+        await expect(window.getByRole('navigation', { name: 'Modules' }).getByRole('button')).toHaveText(['Finance'])
+        const left = await readdir(backups)
+        expect(left).toHaveLength(11)
+        expect(left).toContain(names[0])
+        expect(existsSync(journal)).toBe(true)
     } finally {
         await app.close()
     }
