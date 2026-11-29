@@ -63,7 +63,7 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
         await expect(window.getByRole('heading', { name: 'Install a module' })).toBeVisible()
         expect(existsSync(join(userDataDir(), 'module-data', 'finance'))).toBe(false)
         const backups = await readdir(join(userDataDir(), 'backups'))
-        expect(backups).toHaveLength(1)
+        expect(backups).toEqual([expect.stringMatching(/^Before uninstall \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.rabbitdock$/)])
         const backup = unzipSync(await readFile(join(userDataDir(), 'backups', backups[0]!)))
         const copy = test.info().outputPath('backup.sqlite')
         await writeFile(copy, backup['module-data/finance/data.sqlite']!)

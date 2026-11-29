@@ -203,22 +203,25 @@ export function readArchive(content: Uint8Array, maxSize = MAX_UNPACKED_SIZE): A
     return { index, modules, preferences }
 }
 
-// The name of the backup an import makes, like "Before import 2026-11-29 07-31-05.rabbitdock", with
-// a number after the time for another backup made in the same second.
-export function backupFileName(now: Date, number = 1): string {
+// What a backup comes before, an import or an uninstall that deletes a module's data.
+export type BackupReason = 'import' | 'uninstall'
+
+// The name of a backup, like "Before import 2026-11-29 07-31-05.rabbitdock", with a number after the
+// time for another backup made in the same second.
+export function backupFileName(reason: BackupReason, now: Date, number = 1): string {
     const [date, time] = [
         [now.getFullYear(), now.getMonth() + 1, now.getDate()],
         [now.getHours(), now.getMinutes(), now.getSeconds()],
     ].map((parts) => parts.map((part) => String(part).padStart(2, '0')).join('-'))
-    return `Before import ${date} ${time}${number > 1 ? ` (${number})` : ''}.${ARCHIVE_EXTENSION}`
+    return `Before ${reason} ${date} ${time}${number > 1 ? ` (${number})` : ''}.${ARCHIVE_EXTENSION}`
 }
 
-// Writes a backup in dir under backupFileName, or with a number after it when an earlier import in
+// Writes a backup in dir under backupFileName, or with a number after it when an earlier backup in
 // the same second already took that name, and returns its path.
-export async function writeBackup(dir: string, now: Date, data: Uint8Array): Promise<string> {
+export async function writeBackup(dir: string, reason: BackupReason, now: Date, data: Uint8Array): Promise<string> {
     await mkdir(dir, { recursive: true })
     for (let number = 1; ; number++) {
-        const path = join(dir, backupFileName(now, number))
+        const path = join(dir, backupFileName(reason, now, number))
         try {
             await writeFile(path, data, { flag: 'wx' })
             return path
@@ -231,12 +234,12 @@ export async function writeBackup(dir: string, now: Date, data: Uint8Array): Pro
 // How many backups an import or an uninstall leaves, see keepRecentBackups.
 export const KEPT_BACKUPS = 10
 
-// Deletes all but the most recent backups an import made in dir, by when they were written, and
-// nothing else there.
+// Deletes all but the most recent backups in dir, of either reason together, by when they were
+// written, and nothing else there.
 export async function keepRecentBackups(dir: string, count: number): Promise<void> {
     const backups = []
     for (const name of await readdir(dir)) {
-        if (/^Before import .*\.rabbitdock$/.test(name)) backups.push({ name, written: (await stat(join(dir, name))).mtimeMs })
+        if (/^Before (import|uninstall) .*\.rabbitdock$/.test(name)) backups.push({ name, written: (await stat(join(dir, name))).mtimeMs })
     }
     backups.sort((a, b) => a.written - b.written)
     for (const { name } of backups.slice(0, -count)) await rm(join(dir, name))

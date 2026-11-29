@@ -480,26 +480,27 @@ describe('isSoundDatabase', () => {
 
 describe('backups', () => {
     it('names a backup after when it was made', () => {
-        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9))).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
-        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9), 1)).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
-        expect(backupFileName(new Date(2026, 0, 5, 7, 3, 9), 2)).toBe('Before import 2026-01-05 07-03-09 (2).rabbitdock')
+        expect(backupFileName('import', new Date(2026, 0, 5, 7, 3, 9))).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
+        expect(backupFileName('import', new Date(2026, 0, 5, 7, 3, 9), 1)).toBe('Before import 2026-01-05 07-03-09.rabbitdock')
+        expect(backupFileName('uninstall', new Date(2026, 0, 5, 7, 3, 9), 2)).toBe('Before uninstall 2026-01-05 07-03-09 (2).rabbitdock')
     })
 
     it('numbers a backup made in the same second as another, instead of writing over it', async () => {
         const dir = join(folder(), 'backups')
         const now = new Date(2026, 0, 5, 7, 3, 9)
-        const paths = [await writeBackup(dir, now, strToU8('1')), await writeBackup(dir, now, strToU8('2')), await writeBackup(dir, now, strToU8('3'))]
+        const paths = [await writeBackup(dir, 'import', now, strToU8('1')), await writeBackup(dir, 'import', now, strToU8('2')), await writeBackup(dir, 'import', now, strToU8('3'))]
         expect(paths).toEqual(['', ' (2)', ' (3)'].map((number) => join(dir, `Before import 2026-01-05 07-03-09${number}.rabbitdock`)))
         expect(paths.map((path) => readFileSync(path, 'utf8'))).toEqual(['1', '2', '3'])
+        expect(await writeBackup(dir, 'uninstall', now, strToU8('4'))).toBe(join(dir, 'Before uninstall 2026-01-05 07-03-09.rabbitdock'))
         vi.mocked(writeFile).mockRejectedValueOnce(failure('EACCES'))
-        await expect(writeBackup(dir, now, strToU8('4'))).rejects.toMatchObject({ code: 'EACCES' })
+        await expect(writeBackup(dir, 'import', now, strToU8('5'))).rejects.toMatchObject({ code: 'EACCES' })
     })
 
     it('keeps the backups written last and touches nothing else', async () => {
         const dir = folder()
-        const others = ['notes.txt', 'Before import 2026-01-01 09-00-00.txt', 'Old Before import 2026-01-01 09-00-00.rabbitdock', 'Before import 2026-01-01 09-00-00.rabbitdock.bak']
+        const others = ['notes.txt', 'Before import 2026-01-01 09-00-00.txt', 'Old Before import 2026-01-01 09-00-00.rabbitdock', 'Before import 2026-01-01 09-00-00.rabbitdock.bak', 'Before update 2026-01-01 09-00-00.rabbitdock']
         // Written in another order than their names sort in.
-        const backups = ['Before import 2026-01-03 10-00-00.rabbitdock', 'Before import 2026-01-01 10-00-00 (2).rabbitdock', 'Before import 2026-01-01 10-00-00.rabbitdock']
+        const backups = ['Before import 2026-01-03 10-00-00.rabbitdock', 'Before uninstall 2026-01-01 10-00-00 (2).rabbitdock', 'Before import 2026-01-01 10-00-00.rabbitdock']
         for (const name of [...backups, ...others]) writeFileSync(join(dir, name), '')
         backups.forEach((name, order) => utimesSync(join(dir, name), 1_000 + order, 1_000 + order))
         await keepRecentBackups(dir, 2)

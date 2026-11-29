@@ -108,7 +108,7 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         let backup = ''
         await transfer.backends.whileStopped(ids, 'because its data was imported', async () => {
             const before = await archive(ids, now, !module)
-            backup = await writeBackup(backupsDir, now, before)
+            backup = await writeBackup(backupsDir, 'import', now, before)
             const replaced: string[] = []
             try {
                 for (const id of ids) {

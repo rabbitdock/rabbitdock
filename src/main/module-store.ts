@@ -98,7 +98,7 @@ export function handleModuleStore(store: ModuleStore): void {
             const now = new Date()
             const backupsDir = join(store.userData, 'backups')
             const backup = deleteData
-                ? await writeBackup(backupsDir, now, await buildArchive({ appVersion: app.getVersion(), now, moduleDataDir: store.moduleDataDir, modules: [{ id, name, version }] }))
+                ? await writeBackup(backupsDir, 'uninstall', now, await buildArchive({ appVersion: app.getVersion(), now, moduleDataDir: store.moduleDataDir, modules: [{ id, name, version }] }))
                 : ''
             await replaceFolder(store.modulesDir, id, null)
             await store.reloadModules()
