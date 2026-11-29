@@ -1,4 +1,6 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -8,6 +10,7 @@ import {
     CatalogError,
     catalogKey,
     carryOver,
+    checkCatalogText,
     fetchCatalog,
     fetchPackage,
     fetchPublishedCatalog,
@@ -134,6 +137,21 @@ describe('signCatalog and readCatalog', () => {
         const [withIcon, withoutIcon] = readCatalog(signed(JSON.stringify({ format: 1, modules: [entry({ icon }), entry()] })), key).modules
         expect(withIcon!.icon).toBe(icon)
         expect(withoutIcon).toStrictEqual(entry())
+    })
+})
+
+describe('checkCatalogText', () => {
+    it('checks a list before it is signed, the way the app reads it', () => {
+        expect(checkCatalogText(JSON.stringify(catalog))).toEqual(catalog)
+        expect(() => checkCatalogText(JSON.stringify({ format: 1, modules: [entry({ size: 0 })] }))).toThrow(new CatalogError(`The list of modules is damaged: in module 1, the size must be a whole number of bytes from 1 to ${MAX_PACKAGE_SIZE}`))
+        expect(() => checkCatalogText('{')).toThrow(CatalogError)
+    })
+
+    it('signs with code that imports nothing but Node, so the job that signs installs no package', () => {
+        // Stryker's copy of the code writes the imports with double quotes and a semicolon.
+        const imports = (file: string) => [...readFileSync(join(import.meta.dirname, '..', '..', file), 'utf8').matchAll(/^import .* from ['"]([^'"]+)['"];?$/gm)].map(([, source]) => source)
+        expect(imports('src/main/catalog-signature.mts')).toEqual(['node:crypto'])
+        expect(imports('scripts/sign-catalog.mts')).toEqual(['node:crypto', 'node:fs', '../src/main/catalog-signature.mts'])
     })
 })
 

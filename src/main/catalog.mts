@@ -1,6 +1,7 @@
 // This file is .mts so that the scripts and the end-to-end tests can import it with Node, like
 // module-manifest.mts.
-import { createHash, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
+import { createHash, type KeyObject } from 'node:crypto'
+import { signCatalogText, signedText } from './catalog-signature.mts'
 import { isNewerVersion, MODULE_CONTRACT, parseModuleFields, type ModuleManifest } from './module-manifest.mts'
 import { unpackModule, type UnpackedModule } from './module-package.mts'
 
@@ -10,11 +11,10 @@ import { unpackModule, type UnpackedModule } from './module-package.mts'
 // list gives, so a package changed anywhere between the release and the app never installs.
 export const CATALOG_FORMAT = 1
 
-// The list in the latest published release, and the public key that must have signed it, as the x
-// of its JWK. scripts/make-catalog-key.mts makes a pair, and scripts/make-catalog.mts refuses to
-// sign with a private key that is not this one's.
+// The list in the latest published release, which the key in catalog-signature.mts must have
+// signed.
 export const CATALOG_URL = 'https://github.com/rabbitdock/rabbitdock/releases/latest/download/catalog.json'
-export const CATALOG_KEY = 'RIE_frjnhTlKQDPDDklin7CMQXaWpFKUt_tO5SLV9dc'
+export { CATALOG_KEY, catalogKey, publicKeyOf } from './catalog-signature.mts'
 
 // Far more than the list and a package need, against a server that sends without end.
 const MAX_CATALOG_SIZE = 2 ** 20
@@ -58,22 +58,9 @@ export class CatalogError extends Error {
 const NOT_SIGNED = 'The list of modules is not signed by RabbitDock'
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
-// The published file holds the list as text, beside the signature of its UTF-8 bytes, so that the
-// app checks the very bytes that were signed, and not JSON that could be written in more than one
-// way.
+// Signs the list as the release does, see catalog-signature.mts.
 export function signCatalog(catalog: Catalog, privateKey: KeyObject | string): string {
-    const text = JSON.stringify(catalog)
-    return `${JSON.stringify({ catalog: text, signature: sign(null, Buffer.from(text), privateKey).toString('base64') }, null, 4)}\n`
-}
-
-// A public key from the x of its JWK, its 32 bytes in base64url, which is how the app keeps it.
-export function catalogKey(x: string): KeyObject {
-    return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' })
-}
-
-// The x of the public key that pairs with a private one.
-export function publicKeyOf(privateKey: KeyObject): string {
-    return createPublicKey(privateKey).export({ format: 'jwk' }).x!
+    return signCatalogText(JSON.stringify(catalog), privateKey)
 }
 
 // What the list says of a package, which will be at the address in file, with the package's own
@@ -96,20 +83,17 @@ export function catalogEntry({ id, name, description, version, contract }: Modul
 // Checks the signature of the published file, then the list in it, and throws a CatalogError with
 // the reason when either fails.
 export function readCatalog(text: string, key: KeyObject): Catalog {
-    let envelope: unknown
+    const list = signedText(text, key)
+    if (list === undefined) throw new CatalogError(NOT_SIGNED)
+    return checkCatalogText(list)
+}
+
+// Checks the text of a list, signed or about to be, and throws a CatalogError with the reason when it
+// is not valid. Only the project's release writes it, so a problem in it is a mistake of the release,
+// which the reason helps to find.
+export function checkCatalogText(text: string): Catalog {
     try {
-        envelope = JSON.parse(text)
-    } catch {
-        // Text that is not JSON leaves no envelope, so no signature either.
-    }
-    const { catalog, signature } = (envelope ?? {}) as Record<string, unknown>
-    if (typeof catalog !== 'string' || typeof signature !== 'string' || !verify(null, Buffer.from(catalog), key, Buffer.from(signature, 'base64'))) {
-        throw new CatalogError(NOT_SIGNED)
-    }
-    // Only the project's release could have written what follows, so a problem in it is a mistake
-    // of the release, which the reason helps to find.
-    try {
-        return parseCatalog(JSON.parse(catalog))
+        return parseCatalog(JSON.parse(text))
     } catch (error) {
         if (error instanceof CatalogError) throw error
         throw new CatalogError(`The list of modules is damaged: ${(error as Error).message}`)

@@ -1,9 +1,9 @@
 name: release
 
 # A tag like v0.2.0, which has to be the version in package.json, runs the checks of ci.yml, which
-# package the app for each system on the way, then packs the modules and signs their list, and makes
-# a draft release with all of it. A person publishes the draft, and only then does the list reach
-# the apps, which read it from the latest published release.
+# package the app for each system on the way, then packs the modules, signs their list in a job of
+# its own and makes a draft release with all of it. A person publishes the draft, and only then
+# does the list reach the apps, which read it from the latest published release.
 on:
     push:
         tags: ['v*']
@@ -26,29 +26,68 @@ jobs:
               run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
             - run: npm ci
             # The list points to the packages in this release by its tag, so that a later release
-            # never leaves it pointing to packages that are gone. The script refuses a key that the
-            # app would not accept.
+            # never leaves it pointing to packages that are gone. This job builds with the code of
+            # many packages, so it never sees the private key, and its list leaves it unsigned.
             - run: node scripts/make-catalog.mts "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: packages
+                  path: out/release/packages/*
+                  if-no-files-found: error
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: unsigned-catalog
+                  path: out/release/catalog.unsigned.json
+                  if-no-files-found: error
+
+    # The only job with the private key installs no package, and its script imports nothing but
+    # Node's own modules, so no code from outside the project runs next to the key. A build that a
+    # package tampered with could still put its packages in one release, but the key cannot leak,
+    # and the next release can be clean. The script refuses a key that the app would not accept.
+    sign:
+        needs: modules
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 26
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: unsigned-catalog
+                  path: unsigned
+            - run: node scripts/sign-catalog.mts unsigned/catalog.unsigned.json catalog.json
               env:
                   CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: modules
-                  path: out/release/*
+                  name: catalog
+                  path: catalog.json
                   if-no-files-found: error
 
     # Only once everything above passed, so a release never has some of its files.
     release:
-        needs: [ci, modules]
+        needs: [ci, sign]
         runs-on: ubuntu-latest
         permissions:
             contents: write
         steps:
-            # Every artifact of the run, the installers from ci.yml and the modules from above.
+            # The installers from ci.yml, the packages and the signed list, but not the unsigned one.
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
+                  pattern: rabbitdock-*
                   path: release
                   merge-multiple: true
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: packages
+                  path: release
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: catalog
+                  path: release
             - run: gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
               env:
                   GH_TOKEN: ${{ github.token }}
