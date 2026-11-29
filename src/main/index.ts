@@ -30,6 +30,23 @@ if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
     app.setPath('userData', devProfile)
 }
 
+// One instance per profile. A second one would open the same databases and move the same folders
+// as the first, while the queue in task-queue.ts only orders the work of one instance. So a second
+// start quits, and the first window comes to the front. Electron keeps the lock per userData
+// folder, so it comes after the folder is set above, and the development profile and the smoke
+// tests' profiles each have their own.
+const isFirstInstance = app.requestSingleInstanceLock()
+if (isFirstInstance) {
+    app.on('second-instance', () => {
+        const window = BrowserWindow.getAllWindows()[0]
+        if (!window) return
+        if (window.isMinimized()) window.restore()
+        window.focus()
+    })
+} else {
+    app.quit()
+}
+
 // In dev, electron-vite serves the renderer with HMR and passes its URL in this variable. An empty
 // value counts as unset.
 const devServerUrl = (app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']) || undefined
@@ -66,6 +83,7 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(async () => {
+    if (!isFirstInstance) return
     // The theme applies before the window shows, so it never opens in the wrong one. A theme that
     // cannot be saved still applies until the app closes, and the page hears of the failure.
     const preferencesFile = join(app.getPath('userData'), 'preferences.json')

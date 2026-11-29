@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { SYSTEM_LOCALE_ARGUMENT, systemLocaleFrom } from '../src/shared/system-locale'
-import { launchApp, userDataDir } from './app'
+import { appCommand, launchApp, packagedApp, userDataDir } from './app'
 
 const APP_URL = 'rabbitdock://app/index.html'
 
@@ -59,6 +61,34 @@ test('the app opens its window and renders the shell', async () => {
         const errors = (await window.consoleMessages()).filter((message) => message.type() === 'error')
         expect(errors.map((message) => message.text())).toEqual([])
         expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('a second start with the same profile brings the first window forward and quits', async () => {
+    const app = await launchApp()
+    try {
+        await app.firstWindow()
+        // Counts the calls to focus the window, which the first instance makes when a second one
+        // starts, since a minimized window cannot be checked on a Linux runner without a window
+        // manager.
+        await app.evaluate(({ BrowserWindow }) => {
+            const window = BrowserWindow.getAllWindows()[0]!
+            const focus = window.focus.bind(window)
+            Object.assign(globalThis, { focusCalls: 0 })
+            window.focus = () => {
+                Object.assign(globalThis, { focusCalls: (globalThis as unknown as { focusCalls: number }).focusCalls + 1 })
+                focus()
+            }
+        })
+        // The electron package's main module is the path to its binary.
+        const executable = packagedApp ?? (createRequire(join(process.cwd(), 'package.json'))('electron') as string)
+        const { args, env } = appCommand()
+        const second = spawn(executable, args, { env, stdio: 'ignore' })
+        expect(await new Promise((resolve) => second.on('exit', resolve))).toBe(0)
+        await expect.poll(() => app.evaluate(() => (globalThis as unknown as { focusCalls: number }).focusCalls)).toBe(1)
+        expect(app.windows()).toHaveLength(1)
     } finally {
         await app.close()
     }
