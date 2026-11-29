@@ -418,10 +418,14 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)/i
 // may be empty, hold a character Windows does not allow or take a device's name, and none may end
 // with a dot, which also rules out . and .., or a space, which Windows drops. The files SQLite keeps
 // beside a database are left out too, since an export never writes them and SQLite would apply a
-// journal to the database it imports.
+// journal to the database it imports. Windows does not tell names apart by case, so those count in
+// any case, and so does the database, which would otherwise come in as Data.sqlite past the check
+// that it is not damaged.
 function isSafePath(path: string): boolean {
+    const folded = path.toLowerCase()
     return (
-        !DATABASE_SIDE_FILES.has(path) &&
+        !DATABASE_SIDE_FILES.has(folded) &&
+        (folded !== DATABASE || path === DATABASE) &&
         path.split('/').every((part) => part !== '' && !/[\\:*?"<>|\p{Cc}]/u.test(part) && !/[. ]$/.test(part) && !WINDOWS_DEVICE.test(part))
     )
 }

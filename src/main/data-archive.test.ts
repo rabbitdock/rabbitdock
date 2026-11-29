@@ -326,6 +326,10 @@ describe('readArchive', () => {
         'module-data/finance/data.sqlite-journal',
         'module-data/finance/data.sqlite-wal',
         'module-data/finance/data.sqlite-shm',
+        'module-data/finance/DATA.SQLITE-JOURNAL',
+        'module-data/finance/Data.sqlite-wal',
+        'module-data/finance/Data.sqlite',
+        'module-data/finance/DATA.SQLITE',
         'module-data/finance/CON',
         'module-data/finance/nul.txt',
         'module-data/finance/sub/Aux',
@@ -336,7 +340,7 @@ describe('readArchive', () => {
     })
 
     it('takes names that only look like the ones it refuses', () => {
-        const names = ['console.txt', 'xcon.txt', 'nullable', 'com10', 'data.sqlite-backup', 'sub/data.sqlite-wal', 'a.b/c', 'x', 'xy', 'x.y/z']
+        const names = ['console.txt', 'xcon.txt', 'nullable', 'com10', 'data.sqlite-backup', 'sub/data.sqlite-wal', 'sub/Data.sqlite', 'a.b/c', 'x', 'xy', 'x.y/z']
         const contents = readArchive(archive(Object.fromEntries(names.map((name) => [`module-data/finance/${name}`, strToU8('')]))))
         expect([...contents.modules.get('finance')!.keys()].toSorted()).toEqual(names.toSorted())
     })
@@ -488,10 +492,21 @@ describe('readArchive', () => {
 
 describe('isSoundDatabase', () => {
     it('leaves nothing behind in the temporary folder', () => {
-        const left = () => readdirSync(tmpdir()).filter((name) => name.startsWith('rabbitdock-import-')).length
-        const before = left()
-        isSoundDatabase(strToU8('not a database'))
-        expect(left()).toBe(before)
+        // A temporary folder of its own, since tests that run at the same time, like Stryker's, make
+        // and remove folders with the same prefix in the system's.
+        const own = folder()
+        const saved = { TMPDIR: process.env['TMPDIR'], TEMP: process.env['TEMP'], TMP: process.env['TMP'] }
+        Object.assign(process.env, { TMPDIR: own, TEMP: own, TMP: own })
+        try {
+            expect(tmpdir()).toBe(own)
+            isSoundDatabase(strToU8('not a database'))
+            expect(readdirSync(own)).toEqual([])
+        } finally {
+            for (const [name, value] of Object.entries(saved)) {
+                if (value === undefined) delete process.env[name]
+                else process.env[name] = value
+            }
+        }
     })
 
     it('takes a database that opens and passes the quick check, and nothing else', () => {
