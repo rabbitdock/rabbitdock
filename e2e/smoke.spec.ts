@@ -94,6 +94,24 @@ test('a second start with the same profile brings the first window forward and q
     }
 })
 
+test('a start that fails says why instead of hiding without a window', async () => {
+    // A file where the folder of modules goes, which the start cannot read.
+    await mkdir(userDataDir(), { recursive: true })
+    await writeFile(join(userDataDir(), 'modules'), '')
+    const executable = packagedApp ?? (createRequire(join(process.cwd(), 'package.json'))('electron') as string)
+    const { args, env } = appCommand()
+    const start = spawn(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let output = ''
+    for (const stream of [start.stdout, start.stderr]) stream.on('data', (chunk: Buffer) => (output += chunk.toString()))
+    try {
+        // The error box that follows waits for a person, so the test ends the process instead.
+        await expect.poll(() => output, { timeout: 20_000 }).toContain('RabbitDock could not start')
+        expect(output).not.toContain('UnhandledPromiseRejection')
+    } finally {
+        start.kill()
+    }
+})
+
 test('the theme follows the choice in the settings and outlasts a restart', async () => {
     const dark = 'rgb(27, 31, 36)'
     let app = await launchApp()

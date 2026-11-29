@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
@@ -176,4 +176,11 @@ void app.whenReady().then(async () => {
         })
     }
     createWindow()
+}).catch((error: unknown) => {
+    // A start that fails before the window, like on a folder of the profile that cannot be read,
+    // would leave a process without a window that keeps the lock above, so every later start would
+    // only bring that missing window forward. It says why and quits instead.
+    console.error('RabbitDock could not start:', error)
+    dialog.showErrorBox('RabbitDock could not start', error instanceof Error ? error.message : String(error))
+    app.exit(1)
 })
