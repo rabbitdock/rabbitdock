@@ -29,6 +29,28 @@ describe('money', () => {
         expect(money('KWD', 'de-DE').text(units(44.9))).toBe('44,900')
     })
 
+    it('writes the field with the decimal separator that the page shows, where plain numbers use another', () => {
+        expect(money('EUR', 'en-DE').format(units(1234.5))).toBe('€1,234.50')
+        expect(money('EUR', 'en-DE').text(units(1234.5))).toBe('1234.50')
+        expect(money('KWD', 'en-DE').text(units(1.234))).toBe('1.234')
+    })
+
+    it.each([
+        ['de-AT', 'EUR', '€ 1.234,56', 1234.56],
+        ['de-AT', 'EUR', '1.234,56', 1234.56],
+        ['de-AT', 'EUR', '1.234', 1234],
+        ['de-AT', 'EUR', '1 234,56', 1234.56],
+        ['en-DE', 'EUR', '€1,234.56', 1234.56],
+        ['en-DE', 'EUR', '1,234', 1234],
+        ['en-DE', 'EUR', '1.234,56', 1234.56],
+        ['en-DE', 'EUR', '1.234', 1234],
+        ['en-DE', 'EUR', '1,5', 1.5],
+        ['en-DE', 'KWD', '1.234', 1.234],
+        ['en-DE', 'KWD', 'KWD 1,234.567', 1234.567],
+    ])('reads %s %s %j as shown or as plain numbers there, as %d', (locale, currency, text, value) => {
+        expect(money(currency, locale).parse(text)).toBe(units(value))
+    })
+
     it.each([
         ['pt-BR', 'BRL', '44,90', 44.9],
         ['pt-BR', 'BRL', '44.90', 44.9],
@@ -89,14 +111,17 @@ describe('money', () => {
 
     it('reads back what format writes, so an amount the page shows can be typed as it is', () => {
         const amounts = [0.5, 44.9, 1234.56, 1_234_567.89]
-        for (const [currency, locale] of [['BRL', 'pt-BR'], ['USD', 'en-US'], ['INR', 'en-IN'], ['DKK', 'da-DK'], ['PEN', 'es-PE'], ['EUR', 'fr-FR'], ['CHF', 'de-CH'], ['EGP', 'ar-EG'], ['BRL', 'es-ES']] as const) {
+        const locales = [['BRL', 'pt-BR'], ['USD', 'en-US'], ['INR', 'en-IN'], ['DKK', 'da-DK'], ['PEN', 'es-PE'], ['EUR', 'fr-FR'], ['CHF', 'de-CH'], ['EGP', 'ar-EG'], ['BRL', 'es-ES']] as const
+        // Where the currency format and plain numbers have other separators or groups.
+        const mixed = [['EUR', 'de-AT'], ['CHF', 'fr-CH'], ['EUR', 'en-DE'], ['KWD', 'en-DE'], ['INR', 'ml'], ['USD', 'pt-CV']] as const
+        for (const [currency, locale] of [...locales, ...mixed]) {
             const format = money(currency, locale)
             expect(amounts.map((value) => format.parse(format.format(units(value)))), `${currency} ${locale}`).toEqual(amounts.map(units))
         }
     })
 
     it('reads back what text writes, down to the decimals of the currency', () => {
-        for (const [currency, locale] of [['BRL', 'pt-BR'], ['USD', 'en-US'], ['JPY', 'ja-JP'], ['KWD', 'fr-FR'], ['CHF', 'de-CH'], ['EGP', 'ar-EG']] as const) {
+        for (const [currency, locale] of [['BRL', 'pt-BR'], ['USD', 'en-US'], ['JPY', 'ja-JP'], ['KWD', 'fr-FR'], ['CHF', 'de-CH'], ['EGP', 'ar-EG'], ['KWD', 'en-DE'], ['CHF', 'fr-CH']] as const) {
             const format = money(currency, locale)
             const values = format.digits > 0 ? [44, 1234567, 0.5] : [44, 1234567]
             expect(values.map((value) => format.parse(format.text(units(value))))).toEqual(values.map(units))

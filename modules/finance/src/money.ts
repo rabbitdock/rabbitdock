@@ -17,23 +17,66 @@ export interface Money {
     digits: number
     // With the currency, like R$ 44,90, for showing.
     format(amount: number): string
-    // Without the currency or a thousands separator, like 44,90, for a field that parse reads.
+    // Without the currency or a thousands separator, like 44,90, for a field that parse reads. Its
+    // decimals start with the separator that format shows.
     text(amount: number): string
     // Reads an amount typed with or without the currency and thousands separators, like 44,90,
-    // 1.234,56 or R$ 44 in Brazil. A thousands separator must be followed by three digits, and with
-    // none, a dot and a comma both start the decimals, up to the currency's. Returns null for
-    // anything else, like 44 90.
+    // 1.234,56 or R$ 44 in Brazil, either as format shows it or as the locale writes plain numbers,
+    // which a few locales write with other separators, like € 1.234,56 next to 1 234,56 in Austria.
+    // A thousands separator must be followed by three digits, and with none, a dot and a comma both
+    // start the decimals, up to the currency's. Returns null for anything else, like 44 90.
     parse(text: string): number | null
 }
+
+// The parts of a number that a field for an amount holds, without the currency or groups.
+const NUMBER_PARTS = new Set(['integer', 'decimal', 'fraction'])
 
 export function money(currency: string, locale: string): Money {
     const latin = { numberingSystem: 'latn' }
     const withCurrency = new Intl.NumberFormat(locale, { ...latin, style: 'currency', currency })
     const digits = withCurrency.resolvedOptions().maximumFractionDigits!
-    const plain = new Intl.NumberFormat(locale, { ...latin, useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits })
-    const parts = new Intl.NumberFormat(locale, latin).formatToParts(123_456_789.12)
+    // A currency without decimals has no decimal separator, and needs none.
+    const decimals = (separators: string | undefined) => (digits > 0 ? `(?:[${separators}](\\d{1,${digits}}))?` : '')
+    const shown = numberPattern(withCurrency, decimals)
+    const plain = numberPattern(new Intl.NumberFormat(locale, latin), decimals)
+    // Without groups, the separator that the page shows comes first, before the plain format's
+    // groups, so that KWD 1.234 typed as shown with English in Germany is one dinar and not a
+    // thousand. Then a dot and a comma both start the decimals.
+    const shownUngrouped = new RegExp(`^(\\d+)${decimals(shown.decimal)}$`)
+    const ungrouped = new RegExp(`^(\\d+)${decimals(`${shown.decimal}.,`)}$`)
+    // The currency's own symbol, which may hold punctuation, like kr. or S/. The marks that set the
+    // direction of the text come apart from it.
+    const symbol = withCurrency.formatToParts(1).find((part) => part.type === 'currency')!.value
+    return {
+        digits,
+        format: (amount) => withCurrency.format(amount / AMOUNT_SCALE),
+        text: (amount) =>
+            withCurrency
+                .formatToParts(amount / AMOUNT_SCALE)
+                .filter((part) => NUMBER_PARTS.has(part.type))
+                .map((part) => part.value)
+                .join(''),
+        parse(text) {
+            // The currency's symbol at either end, then any letters, currency signs, spaces and marks
+            // that set the direction of the text around the number.
+            let number = text.replace(/^[\p{Cf}\s]+|[\p{Cf}\s]+$/gu, '')
+            if (number.startsWith(symbol)) number = number.slice(symbol.length)
+            if (number.endsWith(symbol)) number = number.slice(0, -symbol.length)
+            number = number.replace(/^[\p{L}\p{Sc}\p{Cf}\s]+|[\p{L}\p{Sc}\p{Cf}\s]+$/gu, '')
+            const match = shown.grouped.exec(number) ?? shownUngrouped.exec(number) ?? plain.grouped.exec(number) ?? ungrouped.exec(number)
+            if (!match) return null
+            const [, whole, decimalDigits = ''] = match
+            return Number(whole!.replace(/\D/g, '')) * AMOUNT_SCALE + Number(decimalDigits.padEnd(SCALE_DIGITS, '0'))
+        },
+    }
+}
+
+// How a format writes a large number, as its decimal separator and the pattern of a number with
+// groups in it, like 1.234.567,89.
+function numberPattern(format: Intl.NumberFormat, decimals: (separators: string | undefined) => string): { decimal: string | undefined; grouped: RegExp } {
+    const parts = format.formatToParts(123_456_789.12)
     // Punctuation or a space, none of which means anything else inside the brackets of a pattern.
-    const decimal = parts.find((part) => part.type === 'decimal')!.value
+    const decimal = parts.find((part) => part.type === 'decimal')?.value
     const group = parts.find((part) => part.type === 'group')!.value
     // A space-like separator, like the narrow one in French, can be typed as a space, and the Swiss
     // apostrophe as either apostrophe.
@@ -42,29 +85,7 @@ export function money(currency: string, locale: string): Money {
     // two in Indian formats, like 12,34,56,789.
     const sizes = parts.filter((part) => part.type === 'integer').map((part) => part.value.length)
     const [before, last] = sizes.slice(-2)
-    const decimals = (separators: string) => (digits > 0 ? `(?:[${separators}](\\d{1,${digits}}))?` : '')
-    const grouped = new RegExp(`^(\\d{1,${before}}(?:[${groups}]\\d{${before}})*[${groups}]\\d{${last}})${decimals(decimal)}$`)
-    const ungrouped = new RegExp(`^(\\d+)${decimals(`${decimal}.,`)}$`)
-    // The currency's own symbol, which may hold punctuation, like kr. or S/. The marks that set the
-    // direction of the text come apart from it.
-    const symbol = withCurrency.formatToParts(1).find((part) => part.type === 'currency')!.value
-    return {
-        digits,
-        format: (amount) => withCurrency.format(amount / AMOUNT_SCALE),
-        text: (amount) => plain.format(amount / AMOUNT_SCALE),
-        parse(text) {
-            // The currency's symbol at either end, then any letters, currency signs, spaces and marks
-            // that set the direction of the text around the number.
-            let number = text.replace(/^[\p{Cf}\s]+|[\p{Cf}\s]+$/gu, '')
-            if (number.startsWith(symbol)) number = number.slice(symbol.length)
-            if (number.endsWith(symbol)) number = number.slice(0, -symbol.length)
-            number = number.replace(/^[\p{L}\p{Sc}\p{Cf}\s]+|[\p{L}\p{Sc}\p{Cf}\s]+$/gu, '')
-            const match = grouped.exec(number) ?? ungrouped.exec(number)
-            if (!match) return null
-            const [, whole, decimalDigits = ''] = match
-            return Number(whole!.replace(/\D/g, '')) * AMOUNT_SCALE + Number(decimalDigits.padEnd(SCALE_DIGITS, '0'))
-        },
-    }
+    return { decimal, grouped: new RegExp(`^(\\d{1,${before}}(?:[${groups}]\\d{${before}})*[${groups}]\\d{${last}})${decimals(decimal)}$`) }
 }
 
 // The choices of format for a currency, the system's first, which may look like one of the others.
