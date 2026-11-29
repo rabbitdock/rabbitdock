@@ -1,9 +1,11 @@
-import { app, BrowserWindow, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme } from 'electron'
 import { mkdirSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
+import { CALL_MODULE_CHANNEL, EXPORT_DATA_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
+import { ARCHIVE_EXTENSION, archiveFileName, buildArchive, moduleDataFolders, type ArchivedModule } from './data-archive'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
@@ -96,7 +98,8 @@ void app.whenReady().then(async () => {
 
     // Each module's data goes in module-data/<id>, apart from its code in modules/<id>, so that an
     // update can replace the code folder whole.
-    const backends = new ModuleBackends(moduleHostPath, join(app.getPath('userData'), 'module-data'), (moduleId, event, data) => {
+    const moduleDataDir = join(app.getPath('userData'), 'module-data')
+    const backends = new ModuleBackends(moduleHostPath, moduleDataDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
     handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {
@@ -104,6 +107,29 @@ void app.whenReady().then(async () => {
         if (!module?.backend) throw new Error(`There is no backend for the module ${String(moduleId)}`)
         if (typeof method !== 'string' || !METHOD_NAME.test(method)) throw new Error(`${String(method)} is not a method name`)
         return backends.call(module.manifest.id, module.backend, method, params)
+    })
+
+    // All of the app's data holds every module that has a data folder or is installed, and the
+    // preferences. The page only says which module, and the save dialog picks the file.
+    handleFromApp(EXPORT_DATA_CHANNEL, isAppUrl, async (moduleId) => {
+        const module = typeof moduleId === 'string' ? modules.get(moduleId) : undefined
+        if (moduleId !== null && !module) throw new Error(`${String(moduleId)} is not an installed module`)
+        const describe = (id: string): ArchivedModule => {
+            const manifest = modules.get(id)?.manifest
+            return manifest ? { id, name: manifest.name, version: manifest.version } : { id }
+        }
+        const ids = module ? [module.manifest.id] : [...new Set([...modules.keys(), ...(await moduleDataFolders(moduleDataDir))])].sort()
+        const now = new Date()
+        const options = {
+            defaultPath: join(app.getPath('documents'), archiveFileName(module?.manifest.name ?? 'RabbitDock', now)),
+            filters: [{ name: 'RabbitDock data', extensions: [ARCHIVE_EXTENSION] }],
+        }
+        const window = BrowserWindow.getFocusedWindow()
+        const { canceled, filePath } = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options))
+        if (canceled || !filePath) return null
+        const archive = await buildArchive({ appVersion: app.getVersion(), now, moduleDataDir, modules: ids.map(describe), ...(!module && { preferencesFile }) })
+        await writeFile(filePath, archive)
+        return filePath
     })
 
     // With `npm run dev`, a module installed again, which `npm run install:module -- --watch` does

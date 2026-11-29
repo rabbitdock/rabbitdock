@@ -55,11 +55,16 @@ function onModuleEvent(listener: EventListener): () => void {
 // process. Without it, a page can show the backend's message as it is.
 const INVOKE_PREFIX = /^Error invoking remote method '[^']*': (?:Error: )?/
 
+// The message of an error thrown in the main process, as it was thrown.
+export function invokeErrorMessage(error: unknown): string {
+    return error instanceof Error ? error.message.replace(INVOKE_PREFIX, '') : String(error)
+}
+
 function backendClient(moduleId: string): BackendClient {
     return {
         call: (method, params) =>
             window.rabbitdock.callModule(moduleId, method, params).catch((error: unknown) => {
-                throw new Error(error instanceof Error ? error.message.replace(INVOKE_PREFIX, '') : String(error))
+                throw new Error(invokeErrorMessage(error))
             }),
         on: (event, listener) =>
             onModuleEvent((source, name, data) => {

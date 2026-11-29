@@ -62,12 +62,14 @@ test('the app opens its window and renders the shell', async () => {
     }
 })
 
-test('the theme follows the choice in the sidebar and outlasts a restart', async () => {
+test('the theme follows the choice in the settings and outlasts a restart', async () => {
     const dark = 'rgb(27, 31, 36)'
     let app = await launchApp()
     try {
         const window = await app.firstWindow()
-        const theme = window.getByRole('radiogroup', { name: 'Theme' })
+        // The theme is in the app's settings, at the foot of the sidebar.
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        const theme = window.getByRole('dialog', { name: 'Settings' }).getByRole('radiogroup', { name: 'Theme' })
         await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
         await theme.getByRole('radio', { name: 'Dark' }).click()
         await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked()
@@ -88,7 +90,8 @@ test('the theme follows the choice in the sidebar and outlasts a restart', async
     app = await launchApp()
     try {
         const window = await app.firstWindow()
-        const theme = window.getByRole('radiogroup', { name: 'Theme' })
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        const theme = window.getByRole('dialog', { name: 'Settings' }).getByRole('radiogroup', { name: 'Theme' })
         await expect(theme.getByRole('radio', { name: 'Dark' })).toBeChecked()
         await expect(window.locator('body')).toHaveCSS('background-color', dark)
         await theme.getByRole('radio', { name: 'System' }).click()

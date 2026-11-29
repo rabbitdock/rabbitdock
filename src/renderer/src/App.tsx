@@ -1,12 +1,14 @@
 import { cn } from 'cn'
-import { BoxIcon } from 'lucide-react'
 import { use, useState } from 'react'
 import symbolOnDark from '../../../brand/svg/rabbitdock-symbol-dark-small.svg'
 import symbol from '../../../brand/svg/rabbitdock-symbol-small.svg'
+import type { Theme } from '../../shared/theme'
+import { AppSettings } from './AppSettings'
 import { Button } from '@/components/ui/button'
+import { ModuleIcon } from './ModuleIcon'
 import { installedModules } from './modules'
 import { ModuleView } from './ModuleView'
-import { ThemeChoice } from './ThemeChoice'
+import { storedTheme } from './ThemeChoice'
 
 // The chosen module survives a reload of the window, which `npm run dev` does when a module is
 // installed again, see src/main/index.ts. The storage lasts as long as the window.
@@ -14,12 +16,22 @@ const SELECTED_MODULE = 'rabbitdock.selected-module'
 
 export function App() {
     const modules = use(installedModules)
+    // Read here, at the start, so that opening the settings never waits for it.
+    const initialTheme = use(storedTheme)
+    const [theme, setTheme] = useState(initialTheme)
     const [selectedId, setSelectedId] = useState(() => sessionStorage.getItem(SELECTED_MODULE) ?? undefined)
     const selected = modules.find((module) => module.id === selectedId)
 
     function select(id: string) {
         sessionStorage.setItem(SELECTED_MODULE, id)
         setSelectedId(id)
+    }
+
+    // The main process applies the theme at once, to the shell and every module, and keeps it for
+    // the next start.
+    function chooseTheme(value: Theme) {
+        setTheme(value)
+        window.rabbitdock.setTheme(value).catch((error: unknown) => console.error('Could not keep the theme:', error))
     }
 
     return (
@@ -57,7 +69,7 @@ export function App() {
                     </nav>
                 )}
                 <div className="mt-auto pt-4">
-                    <ThemeChoice />
+                    <AppSettings modules={modules} theme={theme} onThemeChange={chooseTheme} />
                 </div>
             </aside>
             <main className="overflow-auto">
@@ -71,19 +83,5 @@ export function App() {
                 )}
             </main>
         </div>
-    )
-}
-
-// A module's icon in the sidebar's muted text color. Its icon.svg only gives the shape, as a mask,
-// so every module's icon matches the app's in both themes. A module without one gets a box.
-function ModuleIcon({ url }: { url: string | undefined }) {
-    if (!url) return <BoxIcon data-icon="generic" className="text-muted-foreground" />
-    return (
-        <span
-            aria-hidden
-            data-icon="module"
-            className="size-4 shrink-0 bg-muted-foreground"
-            style={{ maskImage: `url("${url}")`, maskSize: 'contain', maskRepeat: 'no-repeat', maskPosition: 'center' }}
-        />
     )
 }

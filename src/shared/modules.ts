@@ -25,6 +25,10 @@ export interface RabbitdockApi {
     // The theme chosen in the sidebar, which the main process keeps and applies.
     getTheme(): Promise<Theme>
     setTheme(theme: Theme): Promise<void>
+    // Asks where to save the data of one installed module, or of all of the app with null, and
+    // saves it there as a .rabbitdock file. Resolves with the file's path, or null when the save
+    // was canceled.
+    exportData(moduleId: string | null): Promise<string | null>
 }
 
 export const LIST_MODULES_CHANNEL = 'modules:list'
@@ -32,3 +36,4 @@ export const CALL_MODULE_CHANNEL = 'modules:call'
 export const MODULE_EVENT_CHANNEL = 'modules:event'
 export const GET_THEME_CHANNEL = 'theme:get'
 export const SET_THEME_CHANNEL = 'theme:set'
+export const EXPORT_DATA_CHANNEL = 'data:export'
