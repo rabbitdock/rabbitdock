@@ -53,7 +53,7 @@ function WelcomeCatalog({ request, onRetry }: { request: Promise<CatalogResult>;
 
     // A module that installs reloads the page, so the buttons stay off until then.
     async function installEntry(entry: CatalogEntry) {
-        setStatus('')
+        setStatus(`Installing ${entry.name}…`)
         setInstalling(entry.id)
         try {
             await install(entry)
@@ -89,7 +89,14 @@ export function CatalogRows({ entries, disabled, installing, onInstall }: { entr
                     </span>
                     <span className="col-start-2 row-start-1 font-medium">{entry.name}</span>
                     <span className="col-start-2 row-start-2 text-muted-foreground">{entry.description}</span>
-                    <Button variant="outline" className="col-start-3 row-span-2 row-start-1" aria-label={`Install ${entry.name}`} disabled={disabled} onClick={() => onInstall(entry)}>
+                    {/* The name starts with what the button shows, and says what it does while it works. */}
+                    <Button
+                        variant="outline"
+                        className="col-start-3 row-span-2 row-start-1"
+                        aria-label={`${installing === entry.id ? 'Installing' : 'Install'} ${entry.name}`}
+                        disabled={disabled}
+                        onClick={() => onInstall(entry)}
+                    >
                         {installing === entry.id ? 'Installing…' : 'Install'}
                     </Button>
                 </li>

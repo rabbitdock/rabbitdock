@@ -29,12 +29,16 @@ async function pack(id: string, version?: string) {
     return { entry: catalogEntry(manifest, content, file), file, content }
 }
 
-// Serves the files to the app from a port of its own. A test can change them while the app runs.
-async function serve(files: Map<string, string | Uint8Array>) {
+// Serves the files to the app from a port of its own, each after its delay in milliseconds, if it
+// has one. A test can change both while the app runs.
+async function serve(files: Map<string, string | Uint8Array>, delays = new Map<string, number>()) {
     const server = createServer((request, response) => {
-        const file = files.get(new URL(request.url ?? '/', 'http://localhost').pathname.slice(1))
-        if (file === undefined) response.writeHead(404).end()
-        else response.writeHead(200).end(file)
+        const name = new URL(request.url ?? '/', 'http://localhost').pathname.slice(1)
+        setTimeout(() => {
+            const file = files.get(name)
+            if (file === undefined) response.writeHead(404).end()
+            else response.writeHead(200).end(file)
+        }, delays.get(name) ?? 0)
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     return {
@@ -114,7 +118,8 @@ test('the settings update a module to the newer version in the list, which keeps
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         const settings = window.getByRole('dialog', { name: 'Settings' })
         await expect(settings.getByRole('region', { name: 'Available' })).toHaveCount(0)
-        await settings.getByRole('button', { name: 'Update Finance to 0.2.0' }).click()
+        await settings.getByRole('button', { name: 'Update to 0.2.0 (Finance)' }).click()
+        await expect(settings.getByRole('status')).toHaveText('Updating Finance…')
 
         // The page reloads on the same module, with the same data.
         await expect(settings).toBeHidden()
@@ -138,7 +143,8 @@ test('the app refuses a list that its key did not sign, and a package that is no
         ['catalog.json', signCatalog({ format: 1, modules: [finance.entry] }, generateKeyPairSync('ed25519').privateKey)],
         [finance.file, changed],
     ])
-    const server = await serve(files)
+    const delays = new Map<string, number>()
+    const server = await serve(files, delays)
     const app = await launchApp({ catalog: { url: server.url, key } })
     try {
         const window = await app.firstWindow()
@@ -147,8 +153,13 @@ test('the app refuses a list that its key did not sign, and a package that is no
 
         files.set('catalog.json', signCatalog({ format: 1, modules: [finance.entry] }, privateKey))
         await welcome.getByRole('button', { name: 'Try again' }).click()
+        // While the package comes, the button and the status say that it installs.
+        delays.set(finance.file, 1500)
         await welcome.getByRole('button', { name: 'Install Finance' }).click()
+        await expect(welcome.getByRole('status')).toHaveText('Installing Finance…')
+        await expect(welcome.getByRole('button', { name: 'Installing Finance' })).toBeDisabled()
         await expect(welcome.getByRole('status')).toHaveText('Could not install Finance: The package of Finance is not the one the list of modules gives')
+        delays.clear()
         expect(existsSync(join(userDataDir(), 'modules', 'finance'))).toBe(false)
 
         // A failed install leaves nothing behind, so the right package installs at the next try.

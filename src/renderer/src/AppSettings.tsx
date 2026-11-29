@@ -123,7 +123,7 @@ function ModulesSection({ modules, busy, setBusy, setStatus }: ModulesSectionPro
     }
 
     async function installEntry(entry: CatalogEntry) {
-        setStatus('')
+        setStatus(`${entry.isUpdate ? 'Updating' : 'Installing'} ${entry.name}…`)
         setBusy(true)
         setInstalling(entry.id)
         try {
@@ -184,7 +184,8 @@ function UpdateButton({ module, request, disabled, installing, onInstall }: Cata
     const update = 'entries' in result ? result.entries.find((entry) => entry.id === module.id && entry.isUpdate) : undefined
     if (!update) return null
     return (
-        <Button aria-label={`Update ${module.name} to ${update.version}`} disabled={disabled} onClick={() => onInstall(update)}>
+        // The name starts with what the button shows, and says what it does while it works.
+        <Button aria-label={installing === update.id ? `Updating ${module.name}` : `Update to ${update.version} (${module.name})`} disabled={disabled} onClick={() => onInstall(update)}>
             {installing === update.id ? 'Updating…' : `Update to ${update.version}`}
         </Button>
     )
