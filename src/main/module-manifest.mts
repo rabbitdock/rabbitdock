@@ -12,6 +12,8 @@ export const MODULE_CONTRACT = 1
 export interface ModuleManifest {
     id: string
     name: string
+    // One short sentence on what the module does, which the list of modules to install shows.
+    description: string
     version: string
     contract: number
     // Every class in the module's stylesheet starts with it, and the module's build refuses rules
@@ -26,6 +28,8 @@ const ID_PATTERN = /^[a-z][a-z0-9-]*$/
 // the forms with an extension or a superscript digit.
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
+// Long enough for a sentence, short enough to fit a line of the list of modules.
+const MAX_DESCRIPTION_LENGTH = 120
 // Tailwind only takes lowercase letters as a prefix.
 const CSS_PREFIX_PATTERN = /^[a-z]+$/
 
@@ -49,16 +53,19 @@ export function isModuleId(value: unknown): value is string {
 // Checks the parsed manifest.json of a module and throws with the reason when it is not valid.
 export function parseManifest(value: unknown): ModuleManifest {
     if (typeof value !== 'object' || value === null) throw new Error('the manifest is not an object')
-    const { id, name, version, contract, cssPrefix } = value as Record<string, unknown>
+    const { id, name, description, version, contract, cssPrefix } = value as Record<string, unknown>
     if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
         throw new Error('the id must be lowercase letters, digits and hyphens, starting with a letter')
     }
     if (WINDOWS_RESERVED_NAME.test(id)) throw new Error(`the id ${id} is a device name that Windows reserves`)
     if (typeof name !== 'string' || name.trim() === '') throw new Error('the name must be a non-empty string')
+    if (typeof description !== 'string' || description.trim() === '' || description.length > MAX_DESCRIPTION_LENGTH) {
+        throw new Error(`the description must be a non-empty string of up to ${MAX_DESCRIPTION_LENGTH} characters`)
+    }
     if (typeof version !== 'string' || !VERSION_PATTERN.test(version)) throw new Error('the version must look like 1.2.3')
     if (contract !== MODULE_CONTRACT) throw new Error(`the contract must be ${MODULE_CONTRACT}`)
     if (typeof cssPrefix !== 'string' || !CSS_PREFIX_PATTERN.test(cssPrefix)) {
         throw new Error('the cssPrefix must be lowercase letters only')
     }
-    return { id, name, version, contract, cssPrefix }
+    return { id, name, description, version, contract, cssPrefix }
 }

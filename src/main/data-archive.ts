@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { crc32 } from 'node:zlib'
 import { strFromU8, strToU8, Unzip, UnzipInflate, zipSync, type Zippable } from 'fflate'
@@ -201,84 +201,6 @@ export function readArchive(content: Uint8Array, maxSize = MAX_UNPACKED_SIZE): A
         folder.set(match![2]!, data)
     }
     return { index, modules, preferences }
-}
-
-// Replaces a module's data folder with these files, or removes it for null. The new folder is
-// written beside the old one first and swapped in with renames, so the module always has one whole
-// folder. When the new folder cannot move in, the old one moves back. Only a crash between the
-// renames leaves the old data in .replaced-<id>, which recoverModuleData moves back at the next
-// start, and the backup that comes before every import also holds it. Once the swap is done, an
-// old folder that will not go away is left for the next import or start to remove.
-export async function replaceModuleData(moduleDataDir: string, id: string, files: Map<string, Uint8Array> | null): Promise<void> {
-    const target = join(moduleDataDir, id)
-    const incoming = join(moduleDataDir, `.importing-${id}`)
-    const outgoing = join(moduleDataDir, `.replaced-${id}`)
-    await removeFolder(incoming)
-    await removeFolder(outgoing)
-    if (files) {
-        // A module without files still gets its folder, as an empty one.
-        await mkdir(incoming, { recursive: true })
-        for (const [path, data] of files) {
-            await mkdir(dirname(join(incoming, path)), { recursive: true })
-            await writeFile(join(incoming, path), data)
-        }
-    }
-    const hadFolder = existsSync(target)
-    if (hadFolder) await retrying(() => rename(target, outgoing))
-    if (files) {
-        try {
-            await retrying(() => rename(incoming, target))
-        } catch (error) {
-            if (hadFolder) await retrying(() => rename(outgoing, target))
-            throw error
-        }
-    }
-    await removeFolder(outgoing).catch((error: unknown) => console.warn(`Could not remove ${outgoing}, which the next import or start removes:`, error))
-}
-
-// Finishes what an import that a crash stopped left in module-data. An old folder whose module has
-// no folder moves back, the rest of the old folders and every half-written new one go away.
-export async function recoverModuleData(moduleDataDir: string): Promise<void> {
-    let names
-    try {
-        names = await readdir(moduleDataDir)
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-        throw error
-    }
-    for (const name of names) {
-        const kind = ['.replaced-', '.importing-'].find((prefix) => name.startsWith(prefix))
-        if (!kind) continue
-        const id = name.slice(kind.length)
-        const target = join(moduleDataDir, id)
-        if (kind === '.replaced-' && isModuleId(id) && !existsSync(target)) {
-            console.warn(`Putting back the data of ${id}, which an import left in ${name}`)
-            await retrying(() => rename(join(moduleDataDir, name), target))
-        } else {
-            await removeFolder(join(moduleDataDir, name))
-        }
-    }
-}
-
-// Windows refuses for a moment to move or delete a file that another program has open, like an
-// antivirus or the search indexer reading a file just written, so those tries are made again, a
-// little later each time.
-const BUSY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
-
-export async function retrying<T>(action: () => Promise<T>, tries = 5, delayMs = 100): Promise<T> {
-    for (let attempt = 1; ; attempt++) {
-        try {
-            return await action()
-        } catch (error) {
-            if (attempt >= tries || !BUSY_CODES.has((error as NodeJS.ErrnoException).code!)) throw error
-            await new Promise((resolve) => setTimeout(resolve, delayMs * attempt))
-        }
-    }
-}
-
-// rm tries again by itself on the same errors.
-function removeFolder(path: string): Promise<void> {
-    return rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
 // The name of the backup an import makes, like "Before import 2026-11-29 07-31-05.rabbitdock", with

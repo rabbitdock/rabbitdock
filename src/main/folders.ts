@@ -1,0 +1,82 @@
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { isModuleId } from './module-manifest.mts'
+
+// Replaces the folder name in dir, like a module's code in modules or its data in module-data, with
+// these files, or removes it for null. The new folder is written beside the old one first and
+// swapped in with renames, so there is always one whole folder. When the new folder cannot move
+// in, the old one moves back. Only a crash between the renames leaves the old folder in
+// .replaced-<name>, which recoverFolders moves back at the next start. Once the swap is done, an old
+// folder that will not go away is left for the next swap or start to remove.
+export async function replaceFolder(dir: string, name: string, files: Map<string, Uint8Array> | null): Promise<void> {
+    const target = join(dir, name)
+    const incoming = join(dir, `.importing-${name}`)
+    const outgoing = join(dir, `.replaced-${name}`)
+    await removeFolder(incoming)
+    await removeFolder(outgoing)
+    if (files) {
+        // No files still make a folder, an empty one.
+        await mkdir(incoming, { recursive: true })
+        for (const [path, data] of files) {
+            await mkdir(dirname(join(incoming, path)), { recursive: true })
+            await writeFile(join(incoming, path), data)
+        }
+    }
+    const hadFolder = existsSync(target)
+    if (hadFolder) await retrying(() => rename(target, outgoing))
+    if (files) {
+        try {
+            await retrying(() => rename(incoming, target))
+        } catch (error) {
+            if (hadFolder) await retrying(() => rename(outgoing, target))
+            throw error
+        }
+    }
+    await removeFolder(outgoing).catch((error: unknown) => console.warn(`Could not remove ${outgoing}, which the next swap or start removes:`, error))
+}
+
+// Finishes in dir what a swap that a crash stopped left there. An old folder of a module that has
+// no folder moves back, the rest of the old folders and every half-written new one go away.
+export async function recoverFolders(dir: string): Promise<void> {
+    let names
+    try {
+        names = await readdir(dir)
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
+    }
+    for (const name of names) {
+        const kind = ['.replaced-', '.importing-'].find((prefix) => name.startsWith(prefix))
+        if (!kind) continue
+        const id = name.slice(kind.length)
+        const target = join(dir, id)
+        if (kind === '.replaced-' && isModuleId(id) && !existsSync(target)) {
+            console.warn(`Putting back ${id}, which a swap left in ${join(dir, name)}`)
+            await retrying(() => rename(join(dir, name), target))
+        } else {
+            await removeFolder(join(dir, name))
+        }
+    }
+}
+
+// Windows refuses for a moment to move or delete a file that another program has open, like an
+// antivirus or the search indexer reading a file just written, so those tries are made again, a
+// little later each time.
+const BUSY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+
+export async function retrying<T>(action: () => Promise<T>, tries = 5, delayMs = 100): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await action()
+        } catch (error) {
+            if (attempt >= tries || !BUSY_CODES.has((error as NodeJS.ErrnoException).code!)) throw error
+            await new Promise((resolve) => setTimeout(resolve, delayMs * attempt))
+        }
+    }
+}
+
+// rm tries again by itself on the same errors.
+function removeFolder(path: string): Promise<void> {
+    return rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+}

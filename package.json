@@ -16,6 +16,7 @@
         "build": "npm run typecheck && electron-vite build",
         "build:module": "node scripts/build-module.mts",
         "install:module": "node scripts/install-module.mts",
+        "pack:module": "node scripts/pack-module.mts",
         "preview": "install-electron && electron-vite preview",
         "typecheck": "tsc -b",
         "lint": "oxlint",

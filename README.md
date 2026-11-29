@@ -25,6 +25,7 @@ npm run dev
 | `npm run build` | Type-checks and builds into `out/` |
 | `npm run build:module -- <folder>` | Builds the module in that folder into `out/modules/<id>/`, apart from the app |
 | `npm run install:module -- <folder>` | Builds the module in that folder and installs it in the development profile, where `npm run dev` loads it without a restart. With `--watch` before the folder, it does that again on every save |
+| `npm run pack:module -- <folder>` | Builds the module in that folder and packs it into `out/packages/<id>-<version>.rabbitdock-module`, the file the app installs, and prints its size and SHA-256. The same build always packs into the same bytes |
 | `npm run preview` | Builds the app and starts the built version |
 | `npm run typecheck` | Type-checks without building |
 | `npm run lint` | Checks the code with Oxlint |
@@ -47,7 +48,9 @@ expenses, like a salary, subscriptions or a checkup every six months, and of wha
 currency. To try it, run `npm run install:module -- modules/finance` and start the app with
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
-manifest, whose shape the sidebar shows in its own text color.
+manifest, whose shape the sidebar shows in its own text color, and its manifest has a one-sentence
+`description`. The app's settings list the installed modules and uninstall them, keeping their data
+for a later install or deleting it after a backup.
 
 ## Data
 

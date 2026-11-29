@@ -1,6 +1,7 @@
 {
     "id": "hello",
     "name": "Hello",
+    "description": "An example module that the smoke tests load.",
     "version": "0.1.0",
     "contract": 1,
     "cssPrefix": "hello"

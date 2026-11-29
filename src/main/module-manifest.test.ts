@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isModuleId, isNewerVersion, MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
 
-const valid = { id: 'hello', name: 'Hello', version: '0.1.0', contract: MODULE_CONTRACT, cssPrefix: 'hello' }
+const valid = { id: 'hello', name: 'Hello', description: 'Says hello.', version: '0.1.0', contract: MODULE_CONTRACT, cssPrefix: 'hello' }
 
 describe('parseManifest', () => {
     it('returns a valid manifest', () => {
@@ -35,6 +35,14 @@ describe('parseManifest', () => {
 
     it.each(['', '   ', undefined, 42])('refuses the name %j', (name) => {
         expect(() => parseManifest({ ...valid, name })).toThrow('name')
+    })
+
+    it.each(['', '   ', 'a'.repeat(121), undefined, 42])('refuses the description %j', (description) => {
+        expect(() => parseManifest({ ...valid, description })).toThrow('the description must be a non-empty string of up to 120 characters')
+    })
+
+    it('accepts a description of up to 120 characters', () => {
+        expect(parseManifest({ ...valid, description: 'a'.repeat(120) }).description).toBe('a'.repeat(120))
     })
 
     it('accepts a version with several digits in each part', () => {

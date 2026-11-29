@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
-import { recoverModuleData } from './data-archive'
 import { handleDataTransfer } from './data-transfer'
+import { recoverFolders } from './folders'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
@@ -80,14 +80,17 @@ void app.whenReady().then(async () => {
     // Installing a module will put it in this folder. Until the app can install modules, the list
     // is read once at startup, and again with `npm run dev` when a module changes, see below.
     const modulesDir = join(app.getPath('userData'), 'modules')
+    // Before the list is read, in case a crash stopped an uninstall halfway.
+    await recoverFolders(modulesDir)
     let modules = await readInstalledModules(modulesDir)
     handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, devServerOrigin)
     lockDown(isAppUrl)
     handleFromApp(LIST_MODULES_CHANNEL, isAppUrl, (): ModuleInfo[] =>
         [...modules.values()]
-            .map(({ manifest: { id, name, version }, hasIcon }) => ({
+            .map(({ manifest: { id, name, description, version }, hasIcon }) => ({
                 id,
                 name,
+                description,
                 version,
                 entry: moduleEntryUrl(id),
                 styles: moduleStylesUrl(id),
@@ -100,7 +103,7 @@ void app.whenReady().then(async () => {
     // update can replace the code folder whole.
     const moduleDataDir = join(app.getPath('userData'), 'module-data')
     // Before any backend opens its data, in case a crash stopped an import halfway.
-    await recoverModuleData(moduleDataDir)
+    await recoverFolders(moduleDataDir)
     const backends = new ModuleBackends(moduleHostPath, moduleDataDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
@@ -114,9 +117,13 @@ void app.whenReady().then(async () => {
     handleDataTransfer({
         isAppUrl,
         userData: app.getPath('userData'),
+        modulesDir,
         moduleDataDir,
         preferencesFile,
         modules: () => modules,
+        reloadModules: async () => {
+            modules = await readInstalledModules(modulesDir)
+        },
         backends,
         preferences: () => preferences,
         // Kept first, so preferences that cannot be saved change nothing.

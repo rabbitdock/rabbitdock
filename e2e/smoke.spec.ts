@@ -17,7 +17,7 @@ async function installTestModules() {
         await writeFile(join(modulesDir, folder, 'manifest.json'), JSON.stringify(manifest))
         await writeFile(join(modulesDir, folder, 'index.js'), code)
     }
-    const manifest = (id: string, name: string, contract = 1, cssPrefix = id) => ({ id, name, version: '0.1.0', contract, cssPrefix })
+    const manifest = (id: string, name: string, contract = 1, cssPrefix = id) => ({ id, name, description: `The ${name} module.`, version: '0.1.0', contract, cssPrefix })
     await fake('broken', manifest('broken', 'Broken'), 'throw new Error("broken on purpose")')
     await fake('future', manifest('future', 'Future', 2), 'export default () => null')
     await fake('misnamed', manifest('other', 'Misnamed'), 'export default () => null')

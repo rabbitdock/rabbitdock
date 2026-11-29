@@ -1,6 +1,7 @@
 {
     "id": "finance",
     "name": "Finance",
+    "description": "Income and recurring expenses, with what they come to in a month and a year.",
     "version": "0.1.0",
     "contract": 1,
     "cssPrefix": "fin"

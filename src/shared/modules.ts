@@ -4,6 +4,7 @@ import type { Theme } from './theme'
 export interface ModuleInfo {
     id: string
     name: string
+    description: string
     version: string
     // The URL of the module's code, which the page loads with import().
     entry: string
@@ -33,6 +34,10 @@ export interface RabbitdockApi {
     // module, or of all of the app with null, with what the file holds, keeping a backup of what
     // it replaces. Resolves with null when the file or the confirmation was canceled.
     importData(moduleId: string | null): Promise<ImportResult | null>
+    // Asks for a confirmation, then uninstalls the module, keeping its data or deleting it after a
+    // backup, as the confirmation says. Resolves with whether it uninstalled, after which the page
+    // reloads, since it keeps the code of the modules it loaded.
+    uninstallModule(moduleId: string): Promise<boolean>
 }
 
 export interface ImportResult {
@@ -50,3 +55,4 @@ export const GET_THEME_CHANNEL = 'theme:get'
 export const SET_THEME_CHANNEL = 'theme:set'
 export const EXPORT_DATA_CHANNEL = 'data:export'
 export const IMPORT_DATA_CHANNEL = 'data:import'
+export const UNINSTALL_MODULE_CHANNEL = 'modules:uninstall'

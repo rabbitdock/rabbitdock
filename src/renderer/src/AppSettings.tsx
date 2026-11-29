@@ -17,14 +17,29 @@ interface AppSettingsProps {
     onImported(result?: ImportResult): void
 }
 
-// The app's settings, behind the button at the foot of the sidebar. They hold the theme, and the
-// export and import of all of the app's data, or of one module's, as .rabbitdock files. The main
-// process asks where with the system's dialogs, and confirms an import before it replaces anything.
+// The app's settings, behind the button at the foot of the sidebar. They hold the theme, the
+// installed modules, which can be uninstalled, and the export and import of all of the app's data,
+// or of one module's, as .rabbitdock files. The main process asks where with the system's dialogs,
+// and confirms an import or an uninstall before it changes anything.
 export function AppSettings({ modules, theme, onThemeChange, onImported }: AppSettingsProps) {
     const [status, setStatus] = useState('')
-    // While an export or an import runs, the buttons that start another one are off.
+    // While an export, an import or an uninstall runs, the buttons that start another one are off.
     const [busy, setBusy] = useState(false)
+    const modulesId = useId()
     const dataId = useId()
+
+    // The page keeps the code of the modules it loaded, so it reloads once one is gone.
+    async function uninstall(module: ModuleInfo) {
+        setStatus('')
+        setBusy(true)
+        try {
+            if (await window.rabbitdock.uninstallModule(module.id)) window.location.reload()
+        } catch (error) {
+            setStatus(`Could not uninstall ${module.name}: ${invokeErrorMessage(error)}`)
+        } finally {
+            setBusy(false)
+        }
+    }
 
     async function exportData(moduleId: string | null, what: string) {
         setStatus('')
@@ -70,6 +85,29 @@ export function AppSettings({ modules, theme, onThemeChange, onImported }: AppSe
                     <DialogTitle>Settings</DialogTitle>
                 </DialogHeader>
                 <ThemeChoice theme={theme} onChange={onThemeChange} />
+                <section aria-labelledby={modulesId} className="grid gap-2">
+                    <h3 id={modulesId} className="text-sm font-medium">
+                        Modules
+                    </h3>
+                    {modules.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">No modules installed yet.</p>
+                    ) : (
+                        <ul className="grid divide-y divide-border rounded-md border border-border">
+                            {modules.map((module) => (
+                                <li key={module.id} className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
+                                    <span className="flex items-center gap-2 text-sm">
+                                        <ModuleIcon url={module.icon} />
+                                        {module.name}
+                                        <span className="text-muted-foreground tabular-nums">{module.version}</span>
+                                    </span>
+                                    <Button aria-label={`Uninstall ${module.name}`} disabled={busy} onClick={() => void uninstall(module)}>
+                                        Uninstall…
+                                    </Button>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </section>
                 <section aria-labelledby={dataId} className="grid gap-2">
                     <h3 id={dataId} className="text-sm font-medium">
                         Data
