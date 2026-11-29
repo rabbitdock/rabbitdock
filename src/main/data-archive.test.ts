@@ -1,8 +1,9 @@
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { readdir, writeFile } from 'node:fs/promises'
+import { readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { backup, DatabaseSync } from 'node:sqlite'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -28,9 +29,19 @@ import {
 vi.mock(import('node:fs/promises'), async (importOriginal) => {
     const fs = await importOriginal()
     // readdir has overloads, which vi.fn cannot pick from.
-    return { ...fs, readdir: vi.fn(fs.readdir as (path: string) => Promise<string[]>) as unknown as typeof fs.readdir, writeFile: vi.fn(fs.writeFile) }
+    return { ...fs, readdir: vi.fn(fs.readdir as (path: string) => Promise<string[]>) as unknown as typeof fs.readdir, rm: vi.fn(fs.rm), writeFile: vi.fn(fs.writeFile) }
+})
+vi.mock(import('node:fs'), async (importOriginal) => {
+    const fs = await importOriginal()
+    return { ...fs, rmSync: vi.fn(fs.rmSync) }
+})
+vi.mock(import('node:sqlite'), async (importOriginal) => {
+    const sqlite = await importOriginal()
+    return { ...sqlite, backup: vi.fn(sqlite.backup) }
 })
 const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+const syncFs = await vi.importActual<typeof import('node:fs')>('node:fs')
+const sqlite = await vi.importActual<typeof import('node:sqlite')>('node:sqlite')
 
 function failure(code: string): Error {
     return Object.assign(new Error(code), { code })
@@ -42,10 +53,54 @@ const databases: DatabaseSync[] = []
 afterEach(() => {
     vi.restoreAllMocks()
     vi.mocked(readdir).mockImplementation(fs.readdir as never)
+    vi.mocked(rm).mockImplementation(fs.rm)
     vi.mocked(writeFile).mockImplementation(fs.writeFile)
+    vi.mocked(rmSync).mockImplementation(syncFs.rmSync)
+    vi.mocked(backup).mockImplementation(sqlite.backup)
     for (const database of databases.splice(0)) database.close()
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
+
+// Makes the system's temporary folder this one, for one test, so that what it leaves there shows
+// apart from what tests that run at the same time leave in the system's, like Stryker's do.
+function withTemporaryFolder<T>(own: string, run: () => T): T {
+    const saved = { TMPDIR: process.env['TMPDIR'], TEMP: process.env['TEMP'], TMP: process.env['TMP'] }
+    Object.assign(process.env, { TMPDIR: own, TEMP: own, TMP: own })
+    const restore = () => {
+        for (const [name, value] of Object.entries(saved)) {
+            if (value === undefined) delete process.env[name]
+            else process.env[name] = value
+        }
+    }
+    try {
+        const result = run()
+        if (result instanceof Promise) return result.finally(restore) as T
+        restore()
+        return result
+    } catch (error) {
+        restore()
+        throw error
+    }
+}
+
+// A module's database at path with a table t, which a test fills.
+function databaseAt(path: string): void {
+    const database = new DatabaseSync(path)
+    database.exec('CREATE TABLE t (x INTEGER)')
+    database.close()
+}
+
+// The values of t in a copy of a database.
+function valuesIn(copy: Uint8Array): unknown[] {
+    const path = join(folder(), 'copy.sqlite')
+    writeFileSync(path, copy)
+    const database = new DatabaseSync(path)
+    try {
+        return database.prepare('SELECT x FROM t').all().map((row) => row['x'])
+    } finally {
+        database.close()
+    }
+}
 
 function folder(): string {
     const path = mkdtempSync(join(tmpdir(), 'rabbitdock-archive-'))
@@ -157,14 +212,49 @@ describe('buildArchive', () => {
         expect(strFromU8(files['module-data/finance/data.sqlite']!)).toBe('not a database '.repeat(100))
     })
 
-    it('fails on a database that another connection holds, instead of copying it halfway', async () => {
+    it('waits for a commit that holds the database for a moment, and copies what it committed', async () => {
         const moduleDataDir = join(folder(), 'module-data')
         mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
-        const database = new DatabaseSync(join(moduleDataDir, 'finance', 'data.sqlite'))
-        databases.push(database)
-        database.exec('CREATE TABLE t (x INTEGER); BEGIN EXCLUSIVE; INSERT INTO t VALUES (1)')
-        await expect(buildArchive(source(moduleDataDir))).rejects.toThrow()
-        database.exec('ROLLBACK')
+        const path = join(moduleDataDir, 'finance', 'data.sqlite')
+        databaseAt(path)
+        // In a process of its own, like the module's backend, which commits while the copy starts.
+        const script = `const { DatabaseSync } = require('node:sqlite'); const database = new DatabaseSync(${JSON.stringify(path)}); database.exec('BEGIN EXCLUSIVE; INSERT INTO t VALUES (1)'); console.log('locked'); setTimeout(() => { database.exec('COMMIT'); database.close() }, 300)`
+        const holder = spawn(process.execPath, ['-e', script])
+        // Listened to from the start, since the process may exit while the copy waits.
+        const exited = new Promise((resolve) => holder.once('exit', resolve))
+        await new Promise((resolve) => holder.stdout.once('data', resolve))
+        const files = unzipSync(await buildArchive(source(moduleDataDir)))
+        expect(valuesIn(files['module-data/finance/data.sqlite']!)).toEqual([1])
+        await exited
+    })
+
+    it('leaves nothing behind in the temporary folder', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        databaseAt(join(moduleDataDir, 'finance', 'data.sqlite'))
+        const own = folder()
+        await withTemporaryFolder(own, () => buildArchive(source(moduleDataDir)))
+        expect(readdirSync(own)).toEqual([])
+    })
+
+    it('keeps the copy, or what made it fail, when its temporary folder will not go', async () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        const path = join(moduleDataDir, 'finance', 'data.sqlite')
+        databaseAt(path)
+        const database = new DatabaseSync(path)
+        database.exec('INSERT INTO t VALUES (7)')
+        database.close()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.mocked(rm).mockImplementation(async (target, options) => (String(target).includes('rabbitdock-export-') ? Promise.reject(failure('EBUSY')) : fs.rm(target, options)))
+        const files = unzipSync(await buildArchive(source(moduleDataDir)))
+        expect(valuesIn(files['module-data/finance/data.sqlite']!)).toEqual([7])
+        expect(warn.mock.calls[0]![0]).toMatch(/^Could not remove .*rabbitdock-export-.*:$/)
+        // A disk error during the copy, which the folder that will not go must not hide.
+        const diskError = Object.assign(new Error('disk I/O error'), { errcode: 10 })
+        vi.mocked(backup).mockRejectedValueOnce(diskError)
+        await expect(buildArchive(source(moduleDataDir))).rejects.toBe(diskError)
+        expect(warn).toHaveBeenCalledTimes(2)
     })
 
     it('fails on a data folder or a preferences file it cannot read, instead of leaving them out', async () => {
@@ -493,6 +583,18 @@ describe('readArchive', () => {
 })
 
 describe('isSoundDatabase', () => {
+    it('keeps its answer when its temporary folder will not go', () => {
+        const path = join(folder(), 'data.sqlite')
+        databaseAt(path)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.mocked(rmSync).mockImplementation((target, options) => {
+            if (String(target).includes('rabbitdock-import-')) throw failure('EBUSY')
+            syncFs.rmSync(target, options)
+        })
+        expect(isSoundDatabase(readFileSync(path))).toBe(true)
+        expect(warn.mock.calls[0]![0]).toMatch(/^Could not remove .*rabbitdock-import-.*:$/)
+    })
+
     it('leaves nothing behind in the temporary folder', () => {
         // A temporary folder of its own, since tests that run at the same time, like Stryker's, make
         // and remove folders with the same prefix in the system's.

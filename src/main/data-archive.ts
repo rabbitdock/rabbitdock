@@ -144,16 +144,23 @@ async function copyDatabase(file: string): Promise<Uint8Array> {
     // The prefix only names the temporary folder, which works the same with any prefix.
     // Stryker disable next-line StringLiteral
     const folder = await mkdtemp(join(tmpdir(), 'rabbitdock-export-'))
-    const database = new DatabaseSync(file)
     try {
-        await backup(database, join(folder, DATABASE))
-        return await readFile(join(folder, DATABASE))
+        // A commit of the backend locks the database for a moment, which the copy waits for, like
+        // the backend's own connection does, see module-database.ts, instead of failing at once.
+        const database = new DatabaseSync(file, { timeout: 5000 })
+        try {
+            await backup(database, join(folder, DATABASE))
+            return await readFile(join(folder, DATABASE))
+        } finally {
+            database.close()
+        }
     } catch (error) {
         if ((error as { errcode?: number }).errcode !== SQLITE_NOTADB) throw error
         return await readFile(file)
     } finally {
-        database.close()
-        await rm(folder, { recursive: true })
+        // A temporary folder that another program holds a little too long is left behind, and
+        // takes nothing away from the copy or from what made it fail.
+        await rm(folder, { recursive: true, maxRetries: 5, retryDelay: 100 }).catch((error: unknown) => console.warn(`Could not remove ${folder}:`, error))
     }
 }
 
@@ -401,7 +408,12 @@ function readDatabaseCopy<T>(data: Uint8Array, read: (database: DatabaseSync) =>
     } catch {
         // The bytes are not a database, or reading them failed.
     } finally {
-        rmSync(folder, { recursive: true })
+        // Like in copyDatabase, a folder that will not go takes nothing away from the answer.
+        try {
+            rmSync(folder, { recursive: true, maxRetries: 5, retryDelay: 100 })
+        } catch (error) {
+            console.warn(`Could not remove ${folder}:`, error)
+        }
     }
     return undefined
 }
