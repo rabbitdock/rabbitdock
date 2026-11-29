@@ -353,6 +353,40 @@ function joined(parts: Uint8Array[]): Uint8Array {
 // Whether these bytes hold a SQLite database that opens and passes SQLite's quick check, which
 // reads all of it, so an import never puts a damaged database in place of a module's own.
 export function isSoundDatabase(data: Uint8Array): boolean {
+    // Its first row says ok, or the first problem it found.
+    return readDatabaseCopy(data, (database) => database.prepare('PRAGMA quick_check').get()!['quick_check'] === 'ok') ?? false
+}
+
+// How many migrations a module's database ran, which module-database.ts keeps as its user_version,
+// from its bytes in a .rabbitdock file, or undefined for bytes that are not a database.
+export function databaseMigrations(data: Uint8Array): number | undefined {
+    return readDatabaseCopy(data, migrationsOf)
+}
+
+// The same for a module's database in moduleDataDir, read where it is, or undefined when the module
+// has none or it does not open.
+export function installedDatabaseMigrations(moduleDataDir: string, id: string): number | undefined {
+    try {
+        // Read only, so that a module without a database does not get an empty one.
+        const database = new DatabaseSync(join(moduleDataDir, id, DATABASE), { readOnly: true })
+        try {
+            return migrationsOf(database)
+        } finally {
+            database.close()
+        }
+    } catch {
+        // There is none, or it does not open.
+    }
+    return undefined
+}
+
+function migrationsOf(database: DatabaseSync): number {
+    return database.prepare('PRAGMA user_version').get()!['user_version'] as number
+}
+
+// Opens a copy of these bytes as a database in a temporary folder, and returns what read gives, or
+// undefined when they do not open or read fails.
+function readDatabaseCopy<T>(data: Uint8Array, read: (database: DatabaseSync) => T): T | undefined {
     // The prefix only names the temporary folder, which works the same with any prefix.
     // Stryker disable next-line StringLiteral
     const folder = mkdtempSync(join(tmpdir(), 'rabbitdock-import-'))
@@ -360,16 +394,16 @@ export function isSoundDatabase(data: Uint8Array): boolean {
         writeFileSync(join(folder, DATABASE), data)
         const database = new DatabaseSync(join(folder, DATABASE))
         try {
-            // Its first row says ok, or the first problem it found.
-            return database.prepare('PRAGMA quick_check').get()!['quick_check'] === 'ok'
+            return read(database)
         } finally {
             database.close()
         }
     } catch {
-        return false
+        // The bytes are not a database, or reading them failed.
     } finally {
         rmSync(folder, { recursive: true })
     }
+    return undefined
 }
 
 // The database of a module in a .rabbitdock file, which isSoundDatabase checks.

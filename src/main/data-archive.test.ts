@@ -9,10 +9,12 @@ import {
     ARCHIVE_INDEX,
     ArchiveError,
     archiveFileName,
+    databaseMigrations,
     databaseOf,
     backupFileName,
     buildArchive,
     checkArchivablePaths,
+    installedDatabaseMigrations,
     isSoundDatabase,
     keepRecentBackups,
     moduleDataFolders,
@@ -524,6 +526,27 @@ describe('isSoundDatabase', () => {
         expect(databaseOf(new Map([['data.sqlite', sound], ['other', strToU8('')]]))).toBe(sound)
         expect(databaseOf(new Map([['other', strToU8('')]]))).toBeUndefined()
         expect(databaseOf(undefined)).toBeUndefined()
+    })
+})
+
+describe('databaseMigrations and installedDatabaseMigrations', () => {
+    it('reads how many migrations a database ran, from its bytes or where it is', () => {
+        const moduleDataDir = join(folder(), 'module-data')
+        mkdirSync(join(moduleDataDir, 'finance'), { recursive: true })
+        const path = join(moduleDataDir, 'finance', 'data.sqlite')
+        const database = new DatabaseSync(path)
+        database.exec('PRAGMA user_version = 3')
+        database.close()
+        expect(databaseMigrations(readFileSync(path))).toBe(3)
+        expect(installedDatabaseMigrations(moduleDataDir, 'finance')).toBe(3)
+        expect(databaseMigrations(strToU8('not a database '.repeat(100)))).toBeUndefined()
+        expect(installedDatabaseMigrations(moduleDataDir, 'other')).toBeUndefined()
+        // A module with a folder and no database yet does not get one by being read.
+        mkdirSync(join(moduleDataDir, 'empty'))
+        expect(installedDatabaseMigrations(moduleDataDir, 'empty')).toBeUndefined()
+        expect(readdirSync(join(moduleDataDir, 'empty'))).toEqual([])
+        writeFileSync(path, 'not a database '.repeat(100))
+        expect(installedDatabaseMigrations(moduleDataDir, 'finance')).toBeUndefined()
     })
 })
 

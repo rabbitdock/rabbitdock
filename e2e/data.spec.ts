@@ -158,6 +158,32 @@ test("the settings import one module's data or all of the app's, after a confirm
     }
 })
 
+test('an import refuses data without a version that a newer version of the module wrote', async () => {
+    const financeVersion = JSON.parse(await readFile(join('modules', 'finance', 'manifest.json'), 'utf8')).version
+    const { app, window } = await openFinanceWithRent()
+    try {
+        // Data that Finance left behind once uninstalled, after a newer version ran more migrations.
+        const path = test.info().outputPath('newer.sqlite')
+        const database = new DatabaseSync(path)
+        database.exec('PRAGMA user_version = 99')
+        database.close()
+        const index = { format: 1, app: '0.1.0', exportedAt: new Date().toISOString(), scope: 'module', modules: [{ id: 'finance' }], preferences: false }
+        const file = test.info().outputPath('newer.rabbitdock')
+        await writeFile(file, zipSync({ 'rabbitdock-export.json': strToU8(JSON.stringify(index)), 'module-data/finance/data.sqlite': await readFile(path) }))
+
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await answerDialogs(app, { open: [file] })
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect(settings.getByRole('status')).toHaveText(`Could not import Finance: This file holds the data of Finance from a version newer than the installed ${financeVersion}, which cannot open it`)
+        expect((await dialogsShown(app)).message).toBe(0)
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await expect(window.getByRole('button', { name: 'Edit Rent' })).toBeVisible()
+    } finally {
+        await app.close()
+    }
+})
+
 test('quitting during an import lets it end first', async () => {
     const { app, window } = await openFinanceWithRent()
     const settings = window.getByRole('dialog', { name: 'Settings' })

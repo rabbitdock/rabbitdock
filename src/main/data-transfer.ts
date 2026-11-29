@@ -8,12 +8,14 @@ import { canonicalLocale } from '../shared/system-locale'
 import {
     ARCHIVE_EXTENSION,
     ArchiveError,
+    databaseMigrations,
     databaseOf,
     archiveFileName,
     buildArchive,
     KEPT_BACKUPS,
     keepRecentBackups,
     moduleDataFolders,
+    installedDatabaseMigrations,
     isSoundDatabase,
     readArchive,
     writeBackup,
@@ -88,7 +90,7 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         if (opened.canceled || !file) return null
         const contents = readArchive(await readFile(file))
         if (module && !contents.modules.has(module.manifest.id)) throw new ArchiveError(`This file has no data of ${module.manifest.name}`)
-        checkImport(contents, module?.manifest.id, transfer.modules())
+        checkImport(contents, module?.manifest.id, transfer.modules(), transfer.moduleDataDir)
 
         const exportedOn = new Date(contents.index.exportedAt).toLocaleString(canonicalLocale(app.getSystemLocale(), 'en-US'))
         const { response } = await showMessageBox({
@@ -150,7 +152,7 @@ async function putBack(moduleDataDir: string, before: Uint8Array, replaced: stri
 // All of the data cannot come from a file with one module's, whose import would empty the others,
 // and a module's data cannot come from a newer version of it, which the installed one cannot open,
 // or hold a damaged database.
-function checkImport(contents: ArchiveContents, moduleId: string | undefined, modules: Map<string, InstalledModule>): void {
+function checkImport(contents: ArchiveContents, moduleId: string | undefined, modules: Map<string, InstalledModule>, moduleDataDir: string): void {
     const { index } = contents
     const title = (id: string) => modules.get(id)?.manifest.name ?? index.modules.find((module) => module.id === id)?.name ?? id
     if (moduleId === undefined && index.scope === 'module') {
@@ -164,5 +166,15 @@ function checkImport(contents: ArchiveContents, moduleId: string | undefined, mo
         }
         const database = databaseOf(contents.modules.get(id))
         if (database && !isSoundDatabase(database)) throw new ArchiveError(`The data of ${title(id)} in this file is damaged`)
+        // Data that a module left behind once it was uninstalled comes without a version. Its
+        // database still says how many migrations it ran, and so does the installed version's own
+        // data, when there is some, so data from a newer version shows anyway.
+        if (installed && !version && database) {
+            const current = installedDatabaseMigrations(moduleDataDir, id)
+            const archived = databaseMigrations(database)
+            if (current !== undefined && archived !== undefined && archived > current) {
+                throw new ArchiveError(`This file holds the data of ${title(id)} from a version newer than the installed ${installed}, which cannot open it`)
+            }
+        }
     }
 }
