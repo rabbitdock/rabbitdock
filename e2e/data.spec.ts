@@ -1,5 +1,5 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { cp, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, open, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
@@ -183,6 +183,44 @@ test("the settings import one module's data or all of the app's, after a confirm
         await settings.getByRole('button', { name: 'Done' }).click()
         await expect(names).toHaveText(['Rent'])
 
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('an import that fails partway puts back the data it already replaced', async () => {
+    test.skip(process.platform !== 'win32', 'Only Windows keeps a folder with a file open in it from moving')
+    const { app, window } = await openFinanceWithRent()
+    try {
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        const status = settings.getByRole('status')
+        const names = window.getByRole('region', { name: 'Recurring expenses' }).getByRole('button', { name: /^Edit / })
+        const allFile = test.info().outputPath('all.rabbitdock')
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await answerDialogs(app, { save: [allFile] })
+        await settings.getByRole('button', { name: 'Export all data' }).click()
+        await expect(status).toHaveText(/^Exported all data/)
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await addExpense(window, 'Gym')
+
+        // The folder of a module that is no longer installed, which the file does not hold, so the
+        // import removes it after it replaced Finance's, with a file in it that another program
+        // holds open, like an antivirus would.
+        const gone = join(userDataDir(), 'module-data', 'gone')
+        await mkdir(gone, { recursive: true })
+        await writeFile(join(gone, 'note.txt'), 'held')
+        const held = await open(join(gone, 'note.txt'), 'r')
+        try {
+            await window.getByRole('button', { name: 'Settings', exact: true }).click()
+            await answerDialogs(app, { open: [allFile], message: [0] })
+            await settings.getByRole('button', { name: 'Import all data' }).click()
+            await expect(status).toHaveText(/^Could not import all data: EPERM.*\. The data is as it was, and a backup of it is in .+Before import [-\d ]+\.rabbitdock$/)
+        } finally {
+            await held.close()
+        }
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await expect(names).toHaveText(['Gym', 'Rent'])
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()

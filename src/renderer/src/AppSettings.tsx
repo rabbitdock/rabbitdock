@@ -12,8 +12,9 @@ interface AppSettingsProps {
     modules: ModuleInfo[]
     theme: Theme
     onThemeChange(theme: Theme): void
-    // Called after an import replaced data, which the open module's page has to load again.
-    onImported(result: ImportResult): void
+    // Called after an import, with its result, or without one when it failed, which may still have
+    // touched the data, so the open module's page loads it again either way.
+    onImported(result?: ImportResult): void
 }
 
 // The app's settings, behind the button at the foot of the sidebar. They hold the theme, and the
@@ -21,20 +22,26 @@ interface AppSettingsProps {
 // process asks where with the system's dialogs, and confirms an import before it replaces anything.
 export function AppSettings({ modules, theme, onThemeChange, onImported }: AppSettingsProps) {
     const [status, setStatus] = useState('')
+    // While an export or an import runs, the buttons that start another one are off.
+    const [busy, setBusy] = useState(false)
     const dataId = useId()
 
     async function exportData(moduleId: string | null, what: string) {
         setStatus('')
+        setBusy(true)
         try {
             const path = await window.rabbitdock.exportData(moduleId)
             if (path) setStatus(`Exported ${what} to ${path}`)
         } catch (error) {
             setStatus(`Could not export ${what}: ${invokeErrorMessage(error)}`)
+        } finally {
+            setBusy(false)
         }
     }
 
     async function importData(moduleId: string | null, what: string) {
         setStatus('')
+        setBusy(true)
         try {
             const result = await window.rabbitdock.importData(moduleId)
             if (!result) return
@@ -42,11 +49,14 @@ export function AppSettings({ modules, theme, onThemeChange, onImported }: AppSe
             onImported(result)
         } catch (error) {
             setStatus(`Could not import ${what}: ${invokeErrorMessage(error)}`)
+            onImported()
+        } finally {
+            setBusy(false)
         }
     }
 
     const row = (moduleId: string | null, label: string, what: string, icon: ReactNode) => (
-        <DataRow key={moduleId ?? ''} icon={icon} label={label} onExport={() => exportData(moduleId, what)} onImport={() => importData(moduleId, what)} />
+        <DataRow key={moduleId ?? ''} icon={icon} label={label} busy={busy} onExport={() => exportData(moduleId, what)} onImport={() => importData(moduleId, what)} />
     )
 
     return (
@@ -81,7 +91,7 @@ export function AppSettings({ modules, theme, onThemeChange, onImported }: AppSe
     )
 }
 
-function DataRow({ icon, label, onExport, onImport }: { icon: ReactNode; label: string; onExport(): void; onImport(): void }) {
+function DataRow({ icon, label, busy, onExport, onImport }: { icon: ReactNode; label: string; busy: boolean; onExport(): void; onImport(): void }) {
     return (
         <li className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
             <span className="flex items-center gap-2 text-sm">
@@ -89,10 +99,10 @@ function DataRow({ icon, label, onExport, onImport }: { icon: ReactNode; label: 
                 {label}
             </span>
             <span className="flex">
-                <Button aria-label={`Export ${label}`} onClick={onExport}>
+                <Button aria-label={`Export ${label}`} disabled={busy} onClick={onExport}>
                     Export…
                 </Button>
-                <Button aria-label={`Import ${label}`} onClick={onImport}>
+                <Button aria-label={`Import ${label}`} disabled={busy} onClick={onImport}>
                     Import…
                 </Button>
             </span>

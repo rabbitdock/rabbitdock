@@ -119,10 +119,11 @@ void app.whenReady().then(async () => {
         modules: () => modules,
         backends,
         preferences: () => preferences,
+        // Kept first, so preferences that cannot be saved change nothing.
         setPreferences: (next) => {
+            writePreferences(preferencesFile, next)
             preferences = next
             nativeTheme.themeSource = next.theme
-            writePreferences(preferencesFile, next)
         },
     })
 

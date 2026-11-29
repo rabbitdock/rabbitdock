@@ -37,8 +37,8 @@ export function App() {
         window.rabbitdock.setTheme(value).catch((error: unknown) => console.error('Could not keep the theme:', error))
     }
 
-    function imported(result: ImportResult) {
-        setTheme(result.theme)
+    function imported(result?: ImportResult) {
+        if (result) setTheme(result.theme)
         setImports((count) => count + 1)
     }
 

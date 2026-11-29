@@ -159,7 +159,12 @@ test('installed modules show up in the sidebar and load their pages', async () =
         await expect(nav.getByRole('button', { name: 'Broken' }).locator('[data-icon="generic"]')).toBeVisible()
         const loadIcon = 'new Promise((resolve) => { const image = new Image(); image.onload = () => resolve("loaded"); image.onerror = () => resolve("blocked"); image.src = "rabbitdock://app/modules/hello/icon.svg" })'
         expect(await window.evaluate(loadIcon)).toBe('loaded')
-
+        // In high contrast mode the shape takes the text's color, instead of the page's that the
+        // system gives backgrounds there.
+        await window.emulateMedia({ forcedColors: 'active' })
+        const iconColor = await window.evaluate('getComputedStyle(document.querySelector("nav [data-icon=module]")).backgroundColor')
+        expect(iconColor).not.toBe(await window.evaluate('getComputedStyle(document.body).backgroundColor'))
+        await window.emulateMedia({ forcedColors: 'none' })
         // The counter uses a hook, which only works when the module and the app share one React.
         await nav.getByRole('button', { name: 'Hello' }).click()
         await expect(window.getByRole('heading', { name: 'Hello from a module' })).toBeVisible()

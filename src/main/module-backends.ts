@@ -20,6 +20,8 @@ interface RunningBackend {
 // How long a call may take, start of the backend included. A method that takes longer, like a
 // download, has to answer right away and report its progress through events.
 const CALL_TIMEOUT_SECONDS = 30
+// How long stopping a backend waits for its process to exit, see whileStopped.
+const STOP_TIMEOUT_SECONDS = 10
 
 // Runs each module's backend in a utility process of its own, started on the module's first call.
 // A crash rejects the calls in flight, and the next call starts the backend again, so a broken
@@ -75,6 +77,12 @@ export class ModuleBackends {
         if (!backend) return
         this.running.delete(moduleId)
         backend.stopReason = reason
+        // A process that has not spawned yet may not be there to kill, and would start the module's
+        // code once it is, so it gets nothing to start and is killed again when it spawns.
+        if (backend.queue) {
+            backend.queue = []
+            backend.child.once('spawn', () => backend.child.kill())
+        }
         backend.child.kill()
     }
 
@@ -96,10 +104,21 @@ export class ModuleBackends {
         }
     }
 
+    // Should a process never report its exit, the task goes on after a while anyway, and a file the
+    // process still holds then makes the task fail instead of waiting forever.
     private stopAndWait(moduleId: string, reason: string): Promise<void> {
         const backend = this.running.get(moduleId)
         if (!backend) return Promise.resolve()
-        const exited = new Promise<void>((resolve) => backend.child.once('exit', () => resolve()))
+        const exited = new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+                console.warn(`The backend of ${moduleId} did not exit within ${STOP_TIMEOUT_SECONDS} seconds`)
+                resolve()
+            }, STOP_TIMEOUT_SECONDS * 1000)
+            backend.child.once('exit', () => {
+                clearTimeout(timer)
+                resolve()
+            })
+        })
         this.stop(moduleId, reason)
         return exited
     }

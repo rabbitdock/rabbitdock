@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { strFromU8 } from 'fflate'
 import { EXPORT_DATA_CHANNEL, IMPORT_DATA_CHANNEL, type ImportResult } from '../shared/modules'
+import { canonicalLocale } from '../shared/system-locale'
 import {
     ARCHIVE_EXTENSION,
     ArchiveError,
@@ -45,6 +46,13 @@ const KEPT_BACKUPS = 10
 // installed module's. The page only says which module, and the system's dialogs pick the files. All
 // of the app's data holds every module that is installed or has a data folder, and the preferences.
 export function handleDataTransfer(transfer: DataTransfer): void {
+    // One export or import at a time, so an export never reads a folder that an import moves.
+    let working: Promise<unknown> = Promise.resolve()
+    const oneAtATime = <T>(task: () => Promise<T>): Promise<T> => {
+        const run = working.then(task, task)
+        working = run.catch(() => {})
+        return run
+    }
     const installed = (moduleId: unknown): InstalledModule | undefined => {
         if (moduleId === null) return undefined
         const module = typeof moduleId === 'string' ? transfer.modules().get(moduleId) : undefined
@@ -59,7 +67,7 @@ export function handleDataTransfer(transfer: DataTransfer): void {
     const archive = (ids: string[], now: Date, withPreferences: boolean) =>
         buildArchive({ appVersion: app.getVersion(), now, moduleDataDir: transfer.moduleDataDir, modules: ids.map(describe), ...(withPreferences && { preferencesFile: transfer.preferencesFile }) })
 
-    handleFromApp(EXPORT_DATA_CHANNEL, transfer.isAppUrl, async (moduleId) => {
+    handleFromApp(EXPORT_DATA_CHANNEL, transfer.isAppUrl, (moduleId) => oneAtATime(async () => {
         const module = installed(moduleId)
         const now = new Date()
         const { canceled, filePath } = await showSaveDialog({
@@ -69,12 +77,14 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         if (canceled || !filePath) return null
         await writeFile(filePath, await archive(module ? [module.manifest.id] : (await allModuleIds()).sort(), now, !module))
         return filePath
-    })
+    }))
 
     // Everything in the file is checked before the confirmation, and the backup is written before
     // anything is replaced. The modules stay stopped meanwhile, so no backend writes to a folder
-    // while it moves, and their next call starts them on the new data.
-    handleFromApp(IMPORT_DATA_CHANNEL, transfer.isAppUrl, async (moduleId): Promise<ImportResult | null> => {
+    // while it moves, and their next call starts them on the new data. Should any module fail to
+    // move in, those already replaced get their data back from the backup, so an import changes
+    // everything or nothing, and the error says where the backup is.
+    handleFromApp(IMPORT_DATA_CHANNEL, transfer.isAppUrl, (moduleId) => oneAtATime(async (): Promise<ImportResult | null> => {
         const module = installed(moduleId)
         const opened = await showOpenDialog({ defaultPath: app.getPath('documents'), filters: FILTERS, properties: ['openFile'] })
         const file = opened.filePaths[0]
@@ -83,7 +93,7 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         if (module && !contents.modules.has(module.manifest.id)) throw new ArchiveError(`This file has no data of ${module.manifest.name}`)
         checkImport(contents, module?.manifest.id, transfer.modules())
 
-        const exportedOn = new Date(contents.index.exportedAt).toLocaleString(app.getSystemLocale())
+        const exportedOn = new Date(contents.index.exportedAt).toLocaleString(canonicalLocale(app.getSystemLocale(), 'en-US'))
         const { response } = await showMessageBox({
             type: 'warning',
             title: 'Import data',
@@ -101,13 +111,37 @@ export function handleDataTransfer(transfer: DataTransfer): void {
         const backupsDir = join(transfer.userData, 'backups')
         let backup = ''
         await transfer.backends.whileStopped(ids, 'because its data was imported', async () => {
-            backup = await writeBackup(backupsDir, now, await archive(ids, now, !module))
-            for (const id of ids) await replaceModuleData(transfer.moduleDataDir, id, contents.modules.get(id) ?? null)
-            if (!module) transfer.setPreferences(contents.preferences ? parsePreferences(strFromU8(contents.preferences)) : { theme: 'system' })
-            await keepRecentBackups(backupsDir, KEPT_BACKUPS)
+            const before = await archive(ids, now, !module)
+            backup = await writeBackup(backupsDir, now, before)
+            const replaced: string[] = []
+            try {
+                for (const id of ids) {
+                    await replaceModuleData(transfer.moduleDataDir, id, contents.modules.get(id) ?? null)
+                    replaced.push(id)
+                }
+                if (!module) transfer.setPreferences(contents.preferences ? parsePreferences(strFromU8(contents.preferences)) : { theme: 'system' })
+            } catch (error) {
+                throw await putBack(transfer.moduleDataDir, before, replaced, error, backup)
+            }
+            // The import is done by now, and the oldest backups go at the next one.
+            await keepRecentBackups(backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))
         })
         return { file, backup, theme: transfer.preferences().theme }
-    })
+    }))
+}
+
+// Gives the modules an import already replaced their data from before it, which the backup also
+// holds, and returns the error to report, which says what became of the data.
+async function putBack(moduleDataDir: string, before: Uint8Array, replaced: string[], error: unknown, backup: string): Promise<Error> {
+    const reason = error instanceof Error ? error.message : String(error)
+    try {
+        const earlier = readArchive(before)
+        for (const id of replaced) await replaceModuleData(moduleDataDir, id, earlier.modules.get(id) ?? null)
+    } catch (failure) {
+        console.error('Could not put the data back after a failed import:', failure)
+        return new Error(`${reason}. Putting the data back failed too, so import the backup in ${backup} to have it back`)
+    }
+    return new Error(`${reason}. The data is as it was, and a backup of it is in ${backup}`)
 }
 
 // The system's dialogs belong to the window that asked, when it has the focus.

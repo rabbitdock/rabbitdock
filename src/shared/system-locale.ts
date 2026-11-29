@@ -2,10 +2,14 @@
 // window, see additionalArguments in src/main/index.ts.
 export const SYSTEM_LOCALE_ARGUMENT = '--rabbitdock-system-locale='
 
-// The locale in the window's arguments, in its canonical form, or the fallback when the argument is
-// missing or holds something that is not a locale.
+// The locale in the window's arguments, see canonicalLocale.
 export function systemLocaleFrom(argv: readonly string[], fallback: string): string {
-    const value = argv.find((argument) => argument.startsWith(SYSTEM_LOCALE_ARGUMENT))?.slice(SYSTEM_LOCALE_ARGUMENT.length)
+    return canonicalLocale(argv.find((argument) => argument.startsWith(SYSTEM_LOCALE_ARGUMENT))?.slice(SYSTEM_LOCALE_ARGUMENT.length), fallback)
+}
+
+// A locale in its canonical form, or the fallback for one that is missing or is not a locale, like
+// the C locale that Linux can report, which Intl refuses.
+export function canonicalLocale(value: string | undefined, fallback: string): string {
     try {
         return Intl.getCanonicalLocales(value)[0] ?? fallback
     } catch {
