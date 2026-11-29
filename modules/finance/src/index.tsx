@@ -60,6 +60,13 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
         setEditing({ kind, entry })
     }
 
+    function toggle(entry: Entry) {
+        backend.call('setExcluded', { id: entry.id, excluded: !entry.excluded }).then(
+            () => load(),
+            (reason: Error) => setError(`Could not change ${entry.name}: ${reason.message}`),
+        )
+    }
+
     // The lists reload before the dialog closes, so that a deleted entry is gone by the time focus
     // goes back.
     async function done() {
@@ -83,7 +90,7 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
             {entries && amounts && (
                 <>
                     {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} />}
-                    <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} />
+                    <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} onToggle={toggle} />
                     <EntrySection
                         title="Recurring expenses"
                         addLabel="Add expense"
@@ -91,6 +98,7 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
                         entries={expenses}
                         money={amounts}
                         onOpen={openFor('expense')}
+                        onToggle={toggle}
                     />
                 </>
             )}

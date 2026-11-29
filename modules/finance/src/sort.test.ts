@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { Entry } from './entries'
 import { DEFAULT_SORT, nextSort, sortEntries, type Sort } from './sort'
 
-const bike: Entry = { id: 1, kind: 'expense', name: 'Bike checkup', amount: 1_500_000, months: 6 }
-const domain: Entry = { id: 2, kind: 'expense', name: 'Domain', amount: 400_000, months: 12 }
-const netflix: Entry = { id: 3, kind: 'expense', name: 'Netflix', amount: 449_000, months: 1 }
-const dentist: Entry = { id: 4, kind: 'expense', name: 'Dentist', amount: 449_000, months: 6 }
-const otherNetflix: Entry = { id: 5, kind: 'expense', name: 'Netflix', amount: 449_000, months: 1 }
+const bike: Entry = { id: 1, kind: 'expense', name: 'Bike checkup', amount: 1_500_000, months: 6, excluded: false }
+const domain: Entry = { id: 2, kind: 'expense', name: 'Domain', amount: 400_000, months: 12, excluded: false }
+const netflix: Entry = { id: 3, kind: 'expense', name: 'Netflix', amount: 449_000, months: 1, excluded: false }
+const dentist: Entry = { id: 4, kind: 'expense', name: 'Dentist', amount: 449_000, months: 6, excluded: false }
+const otherNetflix: Entry = { id: 5, kind: 'expense', name: 'Netflix', amount: 449_000, months: 1, excluded: false }
 
 // Sorts the list and the list backwards, which must give the same order, and returns the names
 // with the ids.
@@ -59,8 +59,8 @@ describe('sortEntries', () => {
         expect(sorted(all, { column: 'yearly', direction: 'descending' })).toEqual(byMonth)
         expect(sorted(all, { column: 'yearly', direction: 'ascending' })).toEqual(byMonth.toReversed())
         // 30.00 every 3 months and 10.00 a month tie, so the names decide.
-        const quarterly: Entry = { id: 6, kind: 'expense', name: 'Alarm', amount: 300_000, months: 3 }
-        const monthly: Entry = { id: 7, kind: 'expense', name: 'Cloud', amount: 100_000, months: 1 }
+        const quarterly: Entry = { id: 6, kind: 'expense', name: 'Alarm', amount: 300_000, months: 3, excluded: false }
+        const monthly: Entry = { id: 7, kind: 'expense', name: 'Cloud', amount: 100_000, months: 1, excluded: false }
         expect(sorted([monthly, quarterly], { column: 'monthly', direction: 'descending' })).toEqual(['Alarm 6', 'Cloud 7'])
     })
 

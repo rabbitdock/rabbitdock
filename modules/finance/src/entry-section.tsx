@@ -1,4 +1,5 @@
 import { Button } from '@rabbitdock/ui'
+import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { totals, type Entry } from './entries'
 import { formatPeriod } from './format'
@@ -11,6 +12,9 @@ import { SortableHeader } from './sortable-header'
 const CELL = 'fin:py-2 fin:pr-6'
 const SHORT_CELL = `${CELL} fin:whitespace-nowrap`
 const LAST_CELL = 'fin:py-2 fin:whitespace-nowrap'
+// The eye, a little shorter than the text so the rows keep their height, in a column as narrow as
+// it, which takes none of the spare width.
+const EYE_CELL = 'fin:w-0 fin:py-1 fin:pr-2'
 
 interface EntrySectionProps {
     title: string
@@ -21,11 +25,14 @@ interface EntrySectionProps {
     // Called with the entry to edit, or null for a new one, the button that asked for it and the
     // add button, which gets the focus back if that button is gone when the dialog closes.
     onOpen(entry: Entry | null, opener: HTMLElement, fallback: HTMLElement | null): void
+    // Called to leave the entry out of the totals, or to count it again.
+    onToggle(entry: Entry): void
 }
 
 // The income or the recurring expenses, by name until the header of another column sorts them by
-// that column. The name of each opens it for editing.
-export function EntrySection({ title, addLabel, emptyText, entries, money, onOpen }: EntrySectionProps) {
+// that column. The name of each opens it for editing, and the eye before it leaves it out of the
+// totals, greyed out, until it is clicked again.
+export function EntrySection({ title, addLabel, emptyText, entries, money, onOpen, onToggle }: EntrySectionProps) {
     const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
     const titleId = useId()
     const addButton = useRef<HTMLButtonElement>(null)
@@ -51,6 +58,9 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                     <table aria-labelledby={titleId} className="fin:w-full fin:text-sm">
                         <thead className="fin:text-left fin:text-muted-foreground">
                             <tr className="fin:border-b fin:border-border">
+                                <th className={EYE_CELL}>
+                                    <span className="fin:sr-only">In the totals</span>
+                                </th>
                                 <SortableHeader column="name" sort={sort} onSort={sortBy} className={CELL}>
                                     Name
                                 </SortableHeader>
@@ -74,7 +84,18 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                 // sum of the rows can differ from it by the smallest unit.
                                 const { monthly, yearly } = totals([row], money.digits)
                                 return (
-                                    <tr key={row.id} className="fin:border-b fin:border-border">
+                                    <tr key={row.id} className={`fin:border-b fin:border-border${row.excluded ? ' fin:text-muted-foreground' : ''}`}>
+                                        <td className={EYE_CELL}>
+                                            <button
+                                                type="button"
+                                                aria-label={`Leave ${row.name} out of the totals`}
+                                                aria-pressed={row.excluded}
+                                                className="fin:grid fin:size-7 fin:place-items-center fin:rounded-sm fin:text-muted-foreground fin:hover:text-foreground fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                onClick={() => onToggle(row)}
+                                            >
+                                                {row.excluded ? <EyeOffIcon className="fin:size-4" /> : <EyeIcon className="fin:size-4" />}
+                                            </button>
+                                        </td>
                                         <td className={CELL}>
                                             <button
                                                 type="button"

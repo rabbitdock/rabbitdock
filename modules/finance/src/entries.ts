@@ -35,6 +35,8 @@ export interface EntryFields {
 export interface Entry extends EntryFields {
     id: number
     kind: Kind
+    // Left out of the totals, while it stays in its list, to see what they come to without it.
+    excluded: boolean
 }
 
 // What the entries come to in a month and in a year, with each amount spread over the months it

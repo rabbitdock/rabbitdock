@@ -4,12 +4,13 @@ import type { Money } from './money'
 
 type Sums = ReturnType<typeof totals>
 
-// What comes in, what goes out and what is left over, in a month and in a year. What is left over
-// subtracts the sums as they show, so the three always add up on screen.
+// What comes in, what goes out and what is left over, in a month and in a year, without the entries
+// left out of the totals. What is left over subtracts the sums as they show, so the three always add
+// up on screen.
 export function Summary({ income, expenses, money }: { income: Entry[]; expenses: Entry[]; money: Money }) {
     const titleId = useId()
-    const earned = totals(income, money.digits)
-    const spent = totals(expenses, money.digits)
+    const earned = totals(income.filter((entry) => !entry.excluded), money.digits)
+    const spent = totals(expenses.filter((entry) => !entry.excluded), money.digits)
     const left = { monthly: earned.monthly - spent.monthly, yearly: earned.yearly - spent.yearly }
     return (
         // Each sum takes a column while there is room, and they stack in a narrow window.

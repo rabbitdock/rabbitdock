@@ -6,14 +6,16 @@ import { FORMAT_LOCALES } from '../money'
 // numbers out instead of using constants that may change. The checks repeat parseFields, parseKind
 // and parseSettings for whatever else may write rows one day. AUTOINCREMENT keeps the id of a
 // deleted entry from going to a new one while a page may still hold it. The settings are one row,
-// which does not exist until the currency is chosen, and a locale of NULL follows the system's.
+// which does not exist until the currency is chosen, and a locale of NULL follows the system's. An
+// excluded entry stays in its list, out of the totals.
 const MIGRATIONS = [
     `CREATE TABLE entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL CHECK (kind IN ('income', 'expense')),
         name TEXT NOT NULL CHECK (trim(name) <> ''),
         amount INTEGER NOT NULL CHECK (amount > 0 AND amount <= 100000000000000),
-        months INTEGER NOT NULL CHECK (months BETWEEN 1 AND 120)
+        months INTEGER NOT NULL CHECK (months BETWEEN 1 AND 120),
+        excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1))
     ) STRICT;
     CREATE TABLE settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -22,7 +24,7 @@ const MIGRATIONS = [
     ) STRICT`,
 ]
 
-const COLUMNS = 'id, kind, name, amount, months'
+const COLUMNS = 'id, kind, name, amount, months, excluded'
 const KINDS: readonly Kind[] = ['income', 'expense']
 
 // Keeps the income, the recurring expenses and the settings. Everything the page sends gets checked
@@ -32,6 +34,7 @@ const backend: Backend = ({ database }) => {
     const all = db.prepare(`SELECT ${COLUMNS} FROM entries ORDER BY id`)
     const insert = db.prepare(`INSERT INTO entries (kind, name, amount, months) VALUES (?, ?, ?, ?) RETURNING ${COLUMNS}`)
     const update = db.prepare(`UPDATE entries SET name = ?, amount = ?, months = ? WHERE id = ? RETURNING ${COLUMNS}`)
+    const exclude = db.prepare(`UPDATE entries SET excluded = ? WHERE id = ? RETURNING ${COLUMNS}`)
     const remove = db.prepare('DELETE FROM entries WHERE id = ?')
     const readSettings = db.prepare('SELECT currency, locale FROM settings')
     const writeSettings = db.prepare(
@@ -59,6 +62,15 @@ const backend: Backend = ({ database }) => {
         update(params) {
             const id = parseId((params as { id?: unknown } | null)?.id)
             const row = update.get(...values(parseFields(params)), id)
+            if (!row) throw new Error(`There is no entry ${id}`)
+            return toEntry(row)
+        },
+        // Takes the id and whether the entry stays out of the totals.
+        setExcluded(params) {
+            const id = parseId((params as { id?: unknown } | null)?.id)
+            const { excluded } = params as { excluded?: unknown }
+            if (typeof excluded !== 'boolean') throw new Error('Excluded must be true or false')
+            const row = exclude.get(Number(excluded), id)
             if (!row) throw new Error(`There is no entry ${id}`)
             return toEntry(row)
         },
@@ -111,5 +123,5 @@ function values(fields: EntryFields): SqlValue[] {
 }
 
 function toEntry(row: Record<string, SqlValue>): Entry {
-    return { id: Number(row['id']), kind: row['kind'] as Kind, name: String(row['name']), amount: Number(row['amount']), months: Number(row['months']) }
+    return { id: Number(row['id']), kind: row['kind'] as Kind, name: String(row['name']), amount: Number(row['amount']), months: Number(row['months']), excluded: row['excluded'] === 1 }
 }

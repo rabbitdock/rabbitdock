@@ -41,12 +41,12 @@ describe('the finance backend', () => {
     it('creates income and expenses, lists them and still has them after a restart', async () => {
         const { folder, call } = await start()
         const created = (await call('create', { ...netflix, name: '  Netflix ' })) as Entry
-        expect(created).toEqual({ id: 1, ...netflix })
+        expect(created).toEqual({ id: 1, ...netflix, excluded: false })
         await call('create', salary)
         const again = await start(folder)
         expect(await again.call('list')).toEqual([
-            { id: 1, ...netflix },
-            { id: 2, ...salary },
+            { id: 1, ...netflix, excluded: false },
+            { id: 2, ...salary, excluded: false },
         ])
     })
 
@@ -54,8 +54,29 @@ describe('the finance backend', () => {
         const { call } = await start()
         const { id } = (await call('create', netflix)) as Entry
         const changed = { name: 'Netflix Premium', amount: 599_000, months: 3 }
-        expect(await call('update', { id, ...changed, kind: 'income' })).toEqual({ id, kind: 'expense', ...changed })
-        expect(await call('list')).toEqual([{ id, kind: 'expense', ...changed }])
+        expect(await call('update', { id, ...changed, kind: 'income' })).toEqual({ id, kind: 'expense', ...changed, excluded: false })
+        expect(await call('list')).toEqual([{ id, kind: 'expense', ...changed, excluded: false }])
+    })
+
+    it('leaves an entry out of the totals and counts it again, which an update keeps', async () => {
+        const { folder, call } = await start()
+        const { id } = (await call('create', netflix)) as Entry
+        expect(await call('setExcluded', { id, excluded: true })).toEqual({ id, ...netflix, excluded: true })
+        expect(await call('update', { id, ...netflix, amount: 599_000 })).toEqual({ id, ...netflix, amount: 599_000, excluded: true })
+        const again = await start(folder)
+        expect(await again.call('list')).toEqual([{ id, ...netflix, amount: 599_000, excluded: true }])
+        expect(await again.call('setExcluded', { id, excluded: false })).toEqual({ id, ...netflix, amount: 599_000, excluded: false })
+    })
+
+    it('refuses to leave out an entry that does not exist, or without true or false', async () => {
+        const { call } = await start()
+        const { id } = (await call('create', netflix)) as Entry
+        await expect(call('setExcluded', { id: 7, excluded: true })).rejects.toThrow('There is no entry 7')
+        await expect(call('setExcluded', null)).rejects.toThrow('whole number above zero')
+        for (const excluded of [undefined, 1, 'true', null]) {
+            await expect(call('setExcluded', { id, excluded })).rejects.toThrow('Excluded must be true or false')
+        }
+        expect(await call('list')).toEqual([{ id, ...netflix, excluded: false }])
     })
 
     it('removes an entry', async () => {
@@ -111,7 +132,7 @@ describe('the finance backend', () => {
         await expect(call('create', fields)).rejects.toThrow(message)
         const { id } = (await call('create', netflix)) as Entry
         await expect(call('update', { ...fields, id })).rejects.toThrow(message)
-        expect(await call('list')).toEqual([{ id, ...netflix }])
+        expect(await call('list')).toEqual([{ id, ...netflix, excluded: false }])
     })
 
     it('has a database that refuses the same rows, in case something else writes to it', async () => {
@@ -133,6 +154,9 @@ describe('the finance backend', () => {
         }
         expect(insert.run(...valid).changes).toBe(1)
         expect(insert.run(...valid.with(0, 'income')).changes).toBe(1)
+        const withExcluded = opened[0]!.prepare("INSERT INTO entries (kind, name, amount, months, excluded) VALUES ('expense', 'Netflix', 449000, 1, ?)")
+        expect(() => withExcluded.run(2)).toThrow('CHECK constraint failed')
+        expect(withExcluded.run(1).changes).toBe(1)
     })
 
     it('never gives the id of a deleted entry to a new one', async () => {

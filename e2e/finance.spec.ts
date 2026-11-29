@@ -84,6 +84,20 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expectSum(window, 'Income', 'R$ 5.000,00', 'R$ 60.000,00')
         await expectSum(window, 'Left over', 'R$ 4.955,10', 'R$ 59.461,20')
 
+        // The eye leaves an entry out of the sums, greyed out in its list, until it is clicked again.
+        const leaveOut = window.getByRole('button', { name: 'Leave Netflix out of the totals' })
+        await expect(leaveOut).toHaveAttribute('aria-pressed', 'false')
+        await leaveOut.click()
+        await expect(leaveOut).toHaveAttribute('aria-pressed', 'true')
+        await expect(leaveOut).toBeFocused()
+        await expect(netflix).toHaveClass(/fin:text-muted-foreground/)
+        await expectSum(window, 'Expenses', 'R$ 0,00', 'R$ 0,00')
+        await expectSum(window, 'Left over', 'R$ 5.000,00', 'R$ 60.000,00')
+        await leaveOut.click()
+        await expect(leaveOut).toHaveAttribute('aria-pressed', 'false')
+        await expect(netflix).not.toHaveClass(/fin:text-muted-foreground/)
+        await expectSum(window, 'Left over', 'R$ 4.955,10', 'R$ 59.461,20')
+
         // Editing starts from what was saved. The period can be any whole number of months, and the
         // sums spread the amount over them.
         const edit = window.getByRole('button', { name: 'Edit Netflix' })
