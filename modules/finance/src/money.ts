@@ -88,6 +88,12 @@ function numberPattern(format: Intl.NumberFormat, decimals: (separators: string 
     return { decimal, grouped: new RegExp(`^(\\d{1,${before}}(?:[${groups}]\\d{${before}})*[${groups}]\\d{${last}})${decimals(decimal)}$`) }
 }
 
+// A share, like 34,2% in Brazil, with one decimal, the way the locale writes percents, always with
+// the digits 0 to 9.
+export function percent(fraction: number, locale: string): string {
+    return new Intl.NumberFormat(locale, { numberingSystem: 'latn', style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(fraction)
+}
+
 // The choices of format for a currency, the system's first, which may look like one of the others.
 export function formatChoices(currency: string, systemLocale: string): { value: string; label: string }[] {
     return [

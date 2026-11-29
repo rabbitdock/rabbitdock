@@ -87,6 +87,9 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expectSum(window, 'Income', 'R$ 0,00', 'R$ 0,00')
         await expectSum(window, 'Expenses', 'R$ 44,90', 'R$ 538,80')
         await expectSum(window, 'Remaining', '-R$ 44,90', '-R$ 538,80')
+        // Without income, there is nothing for the expenses to take a share of.
+        const allocation = window.getByRole('group', { name: 'Income allocation' })
+        await expect(allocation).toHaveCount(0)
 
         // Income goes in its own list, and what remains is what it leaves after the expenses.
         const addIncome = window.getByRole('button', { name: 'Add income' })
@@ -101,6 +104,8 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(window.getByRole('region', { name: 'Recurring expenses' }).getByRole('row', { name: /Salary/ })).toHaveCount(0)
         await expectSum(window, 'Income', 'R$ 5.000,00', 'R$ 60.000,00')
         await expectSum(window, 'Remaining', 'R$ 4.955,10', 'R$ 59.461,20')
+        // How much of the month's income the expenses take, in the percents of the chosen format.
+        await expect(allocation).toHaveText('Income allocationCommitted · 0,9%R$ 44,90Remaining · 99,1%R$ 4.955,10')
 
         // The eye leaves an entry out of the sums, greyed out in its list, until it is clicked again.
         const leaveOut = window.getByRole('button', { name: 'Leave Netflix out of the totals' })
@@ -111,6 +116,7 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(netflix).toHaveClass(/fin:text-muted-foreground/)
         await expectSum(window, 'Expenses', 'R$ 0,00', 'R$ 0,00')
         await expectSum(window, 'Remaining', 'R$ 5.000,00', 'R$ 60.000,00')
+        await expect(allocation).toHaveText('Income allocationCommitted · 0,0%R$ 0,00Remaining · 100,0%R$ 5.000,00')
         await leaveOut.click()
         await expect(leaveOut).toHaveAttribute('aria-pressed', 'false')
         await expect(netflix).not.toHaveClass(/fin:text-muted-foreground/)

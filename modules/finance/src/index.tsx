@@ -141,7 +141,7 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
             )}
             {entries && amounts && (
                 <>
-                    {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} />}
+                    {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} locale={settings?.locale ?? systemLocale} />}
                     <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} onToggle={toggle} />
                     <EntrySection
                         title="Recurring expenses"

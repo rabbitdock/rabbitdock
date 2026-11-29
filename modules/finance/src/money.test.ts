@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AMOUNT_SCALE, SCALE_DIGITS } from './entries'
-import { currencyChoices, FORMAT_LOCALES, formatChoices, money, SYSTEM_FORMAT } from './money'
+import { currencyChoices, FORMAT_LOCALES, formatChoices, money, percent, SYSTEM_FORMAT } from './money'
 
 // An amount in the currency's unit, like 44.9 for R$ 44,90.
 const units = (value: number) => Math.round(value * AMOUNT_SCALE)
@@ -126,6 +126,14 @@ describe('money', () => {
             const values = format.digits > 0 ? [44, 1234567, 0.5] : [44, 1234567]
             expect(values.map((value) => format.parse(format.text(units(value))))).toEqual(values.map(units))
         }
+    })
+})
+
+describe('percent', () => {
+    it('writes a share with one decimal, the way the locale writes percents', () => {
+        expect([percent(0.342, 'en-US'), percent(0.342, 'pt-BR'), percent(0.342, 'de-DE')]).toEqual(['34.2%', '34,2%', nbsp('34,2_%')])
+        expect([percent(0, 'en-US'), percent(1.2, 'pt-BR'), percent(-0.2, 'en-US')]).toEqual(['0.0%', '120,0%', '-20.0%'])
+        expect(percent(0.5, 'ar-EG')).toMatch(/50\.0/)
     })
 })
 

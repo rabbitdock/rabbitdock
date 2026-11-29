@@ -53,3 +53,13 @@ export function totals(entries: readonly EntryFields[], digits: number): { month
     return { monthly: round(monthly), yearly: round(12n * monthly) }
 }
 
+
+// How much of the income the expenses take and how much they leave, as fractions of it, from what
+// both come to in a month, or undefined without income, which nothing can be a share of. Expenses
+// above the income take more than all of it and leave a negative share. Both are rounded to a tenth
+// of a percent, the second from the first, so that the two always add up to all of it on screen.
+export function allocation(income: number, expenses: number): { committed: number; remaining: number } | undefined {
+    if (income <= 0) return undefined
+    const permille = Math.round((expenses * 1000) / income)
+    return { committed: permille / 1000, remaining: (1000 - permille) / 1000 }
+}
