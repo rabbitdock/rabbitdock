@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { strFromU8 } from 'fflate'
 import { readArchive } from './data-archive'
@@ -19,9 +20,33 @@ export interface ImportJournal {
     preferences: boolean
 }
 
+// What an import that did not finish holds back while its data waits to be put back, the modules
+// it touched, or all of them when its journal cannot be read. Their backends take no calls, no
+// other import starts and none of them can be uninstalled, so nothing changes the data that the
+// next try puts back.
+export interface PendingImport {
+    modules: string[] | 'all'
+}
+
+export function holdsModule(pending: PendingImport | undefined, id: string): boolean {
+    return pending !== undefined && (pending.modules === 'all' || pending.modules.includes(id))
+}
+
+// A recovery that failed, with what it holds back, since its journal stays for the next start.
+export class RecoveryError extends Error {
+    pending: PendingImport
+
+    constructor(message: string, pending: PendingImport) {
+        super(message)
+        this.pending = pending
+    }
+}
+
 // Written beside the journal and renamed over it, so that a crash leaves either the whole journal
-// or none.
+// or none. A journal that is there already belongs to an import whose data is not back yet, which
+// a new one must not write over.
 export async function beginImport(file: string, journal: ImportJournal): Promise<void> {
+    if (existsSync(file)) throw new Error('An import that did not finish waits for its data to be put back')
     await writeFile(`${file}.tmp`, JSON.stringify(journal))
     await rename(`${file}.tmp`, file)
 }
@@ -32,10 +57,11 @@ export async function endImport(file: string): Promise<void> {
 
 // Puts back, from its backup, what an import left halfway when the app stopped in the middle of
 // it, like on a crash or a power cut, so that it changes nothing instead of some of it. Taking the
-// data back to before the import works always, since the backup is there, while the imported file
-// may be gone. Returns the backup's path after an import like that, and undefined after none. The
-// journal goes either way, and a failure says where the backup is, so that the next start shows it
-// once and tries nothing again.
+// data back to before the import works whether or not the imported file is still there. Returns
+// the backup's path after an import like that, and undefined after none. The journal goes only
+// once everything is back, so a recovery that fails, or that another crash stops halfway, starts
+// over at the next start, which putting back the same backup again allows. It fails with a
+// RecoveryError, which says what stays held back meanwhile.
 export async function recoverImport(file: string, moduleDataDir: string, preferencesFile: string): Promise<string | undefined> {
     let data
     try {
@@ -44,20 +70,17 @@ export async function recoverImport(file: string, moduleDataDir: string, prefere
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
         throw error
     }
+    const journal = parseJournal(strFromU8(data))
+    if (!journal) throw new RecoveryError('Its journal cannot be read, so which modules it touched is not known. The backups from before each import are in the backups folder of the profile', { modules: 'all' })
     try {
-        const journal = parseJournal(strFromU8(data))
-        if (!journal) throw new Error('Its journal cannot be read, so the data may be partly imported. The backups before each import are in the backups folder of the profile')
-        try {
-            const contents = readArchive(await readFile(journal.backup))
-            for (const id of journal.modules) await replaceFolder(moduleDataDir, id, contents.modules.get(id) ?? null)
-            if (journal.preferences) writePreferences(preferencesFile, contents.preferences ? parsePreferences(strFromU8(contents.preferences)) : { theme: 'system' })
-        } catch (error) {
-            throw new Error(`${error instanceof Error ? error.message : String(error)}. Import the backup in ${journal.backup} to have the data from before the import`)
-        }
-        return journal.backup
-    } finally {
-        await endImport(file)
+        const contents = readArchive(await readFile(journal.backup))
+        for (const id of journal.modules) await replaceFolder(moduleDataDir, id, contents.modules.get(id) ?? null)
+        if (journal.preferences) writePreferences(preferencesFile, contents.preferences ? parsePreferences(strFromU8(contents.preferences)) : { theme: 'system' })
+    } catch (error) {
+        throw new RecoveryError(`${error instanceof Error ? error.message : String(error)}. The data from before the import is in the backup ${journal.backup}`, { modules: journal.modules })
     }
+    await endImport(file)
+    return journal.backup
 }
 
 // The journal in this text, or undefined for text that is not one, like what a disk error left.

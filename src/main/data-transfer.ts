@@ -24,7 +24,7 @@ import {
 } from './data-archive'
 import { showMessageBox, showOpenDialog, showSaveDialog } from './dialogs'
 import { replaceFolder } from './folders'
-import { beginImport, endImport } from './import-journal'
+import { beginImport, endImport, type PendingImport } from './import-journal'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
@@ -38,8 +38,11 @@ export interface DataTransfer {
     userData: string
     moduleDataDir: string
     preferencesFile: string
-    // Where an import notes what it does, see import-journal.ts.
+    // Where an import notes what it does, see import-journal.ts, and what one that did not finish
+    // holds back, which an import whose data could not come back adds.
     journalFile: string
+    pendingImport(): PendingImport | undefined
+    holdImport(pending: PendingImport): void
     modules(): Map<string, InstalledModule>
     backends: ModuleBackends
     oneAtATime: TaskQueue
@@ -88,6 +91,10 @@ export function handleDataTransfer(transfer: DataTransfer): void {
     // everything or nothing, and the error says where the backup is.
     handleFromApp(IMPORT_DATA_CHANNEL, transfer.isAppUrl, (moduleId) => oneAtATime(async (): Promise<ImportResult | null> => {
         const module = installed(moduleId)
+        // Also with a journal that this run of the app does not know of, which beginImport refuses.
+        if (transfer.pendingImport() || existsSync(transfer.journalFile)) {
+            throw new ArchiveError('An import that did not finish waits for its data to be put back, so no other import starts until the next start puts it back')
+        }
         const opened = await showOpenDialog({ defaultPath: app.getPath('documents'), filters: FILTERS, properties: ['openFile'] })
         const file = opened.filePaths[0]
         if (opened.canceled || !file) return null
@@ -131,9 +138,10 @@ export function handleDataTransfer(transfer: DataTransfer): void {
                 const stranded = failed !== undefined && !existsSync(join(transfer.moduleDataDir, failed))
                 const reason = error instanceof Error ? error.message : String(error)
                 // When the data cannot come back now, the journal stays, so the next start puts it
-                // back from the backup.
+                // back from the backup, and the modules stay held back until then.
                 if (!(await putBack(transfer.moduleDataDir, before, stranded ? [...replaced, failed] : replaced))) {
-                    throw new Error(`${reason}. Putting the data back failed too, so the next start puts it back from the backup in ${backup}`)
+                    transfer.holdImport({ modules: ids })
+                    throw new Error(`${reason}. Putting the data back failed too, so the next start puts it back from the backup in ${backup}, and the modules it touched stay closed until then`)
                 }
                 await endImport(transfer.journalFile)
                 throw new Error(`${reason}. The data is as it was, and a backup of it is in ${backup}`)

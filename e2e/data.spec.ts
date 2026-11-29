@@ -218,6 +218,71 @@ test('a start after a crash in the middle of an import puts the data back as it 
     }
 })
 
+test('a start that cannot put the data back keeps the journal and holds the modules back, until the data is left as it is', async () => {
+    const opened = await openFinanceWithRent()
+    await opened.app.close()
+    // The journal of an import whose backup is gone, so that its data cannot come back.
+    const journal = join(userDataDir(), 'import-journal.json')
+    const contents = JSON.stringify({ backup: join(userDataDir(), 'backups', 'gone.rabbitdock'), modules: ['finance'], preferences: false })
+    await writeFile(journal, contents)
+
+    let app = await launchApp()
+    try {
+        await answerDialogs(app, { message: [0] })
+        const window = await app.firstWindow()
+        await expect.poll(async () => (await dialogsShown(app)).messages).toEqual(['An import did not finish'])
+        // Nothing changes Finance's data while it waits: not its backend, another import or an uninstall.
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await expect(window.getByRole('alert')).toHaveText(
+            'Could not load the income and expenses: The data of Finance waits to be put back from before an import that did not finish, which the next start tries again',
+        )
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        const status = settings.getByRole('status')
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await settings.getByRole('button', { name: 'Import all data' }).click()
+        await expect(status).toHaveText('Could not import all data: An import that did not finish waits for its data to be put back, so no other import starts until the next start puts it back')
+        await settings.getByRole('button', { name: 'Uninstall Finance' }).click()
+        await expect(status).toHaveText('Could not uninstall Finance: The data of Finance waits to be put back from before an import that did not finish, so it cannot be uninstalled until then')
+        expect((await dialogsShown(app)).messages).toEqual(['An import did not finish'])
+        expect(await readFile(journal, 'utf8')).toBe(contents)
+    } finally {
+        await app.close()
+    }
+
+    // The next start tries again, and leaving the data as it is opens Finance as it is now.
+    app = await launchApp()
+    try {
+        await answerDialogs(app, { message: [1] })
+        const window = await app.firstWindow()
+        await expect.poll(() => existsSync(journal)).toBe(false)
+        // The page loads again once the journal is gone.
+        await expect(async () => {
+            await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+            await expect(window.getByRole('button', { name: 'Edit Rent' })).toBeVisible({ timeout: 1000 })
+        }).toPass()
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('an import never writes over the journal of one that did not finish', async () => {
+    const { app, window } = await openFinanceWithRent()
+    try {
+        // A journal this run of the app does not know of, like one left by another run.
+        const journal = join(userDataDir(), 'import-journal.json')
+        const contents = JSON.stringify({ backup: 'elsewhere.rabbitdock', modules: ['finance'], preferences: false })
+        await writeFile(journal, contents)
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect(settings.getByRole('status')).toHaveText('Could not import Finance: An import that did not finish waits for its data to be put back, so no other import starts until the next start puts it back')
+        expect(await readFile(journal, 'utf8')).toBe(contents)
+    } finally {
+        await app.close()
+    }
+})
+
 test('quitting during an import lets it end first', async () => {
     const { app, window } = await openFinanceWithRent()
     const settings = window.getByRole('dialog', { name: 'Settings' })

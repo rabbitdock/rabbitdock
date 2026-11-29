@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, type MessageBoxOptions } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
@@ -6,7 +6,7 @@ import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
 import { handleDataTransfer } from './data-transfer'
 import { recoverFolders } from './folders'
-import { IMPORT_JOURNAL, recoverImport } from './import-journal'
+import { endImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport, type PendingImport } from './import-journal'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
@@ -93,10 +93,28 @@ void app.whenReady().then(async () => {
     const moduleDataDir = join(app.getPath('userData'), 'module-data')
     const journalFile = join(app.getPath('userData'), IMPORT_JOURNAL)
     await recoverFolders(moduleDataDir)
-    const importNotice = await recoverImport(journalFile, moduleDataDir, join(app.getPath('userData'), 'preferences.json')).then(
-        (backup) => backup && `The app stopped in the middle of an import, so the data is as it was before it. A backup of it is in ${backup}.`,
-        (error: unknown) => `The app stopped in the middle of an import, and putting back the data from before it failed. ${error instanceof Error ? error.message : String(error)}.`,
-    )
+    // An import whose data could not come back holds back the modules it touched until a start puts
+    // it back, unless the user leaves the data as it is.
+    let pendingImport: PendingImport | undefined
+    let importNotice: MessageBoxOptions | undefined
+    try {
+        const backup = await recoverImport(journalFile, moduleDataDir, join(app.getPath('userData'), 'preferences.json'))
+        if (backup) {
+            importNotice = { message: 'An import did not finish', detail: `The app stopped in the middle of an import, so the data is as it was before it. A backup of it is in ${backup}.` }
+        }
+    } catch (error) {
+        // Anything else, like a journal that is a folder, fails the start, which says why.
+        if (!(error instanceof RecoveryError)) throw error
+        pendingImport = error.pending
+        const held = error.pending.modules === 'all' ? 'Every module stays' : 'The modules it touched stay'
+        importNotice = {
+            message: 'An import did not finish',
+            detail: `The app stopped in the middle of an import, and putting back the data from before it failed. ${error.message}. ${held} closed, and the next start tries again. To open them as they are now, which may be partly imported, leave the data as it is.`,
+            buttons: ['OK', 'Leave the data as it is'],
+            defaultId: 0,
+            cancelId: 0,
+        }
+    }
     // The theme applies before the window shows, so it never opens in the wrong one. A theme that
     // cannot be saved still applies until the app closes, and the page hears of the failure.
     const preferencesFile = join(app.getPath('userData'), 'preferences.json')
@@ -138,6 +156,9 @@ void app.whenReady().then(async () => {
     handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {
         const module = typeof moduleId === 'string' ? modules.get(moduleId) : undefined
         if (!module?.backend) throw new Error(`There is no backend for the module ${String(moduleId)}`)
+        if (holdsModule(pendingImport, module.manifest.id)) {
+            throw new Error(`The data of ${module.manifest.name} waits to be put back from before an import that did not finish, which the next start tries again`)
+        }
         if (typeof method !== 'string' || !METHOD_NAME.test(method)) throw new Error(`${String(method)} is not a method name`)
         return backends.call(module.manifest.id, module.backend, method, params)
     })
@@ -162,6 +183,7 @@ void app.whenReady().then(async () => {
         },
         backends,
         oneAtATime,
+        pendingImport: () => pendingImport,
     })
     handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, catalogIcon, devServerOrigin)
     handleDataTransfer({
@@ -170,6 +192,10 @@ void app.whenReady().then(async () => {
         moduleDataDir,
         preferencesFile,
         journalFile,
+        pendingImport: () => pendingImport,
+        holdImport: (pending) => {
+            pendingImport = pending
+        },
         modules: () => modules,
         backends,
         oneAtATime,
@@ -194,10 +220,17 @@ void app.whenReady().then(async () => {
         })
     }
     const window = createWindow()
-    // Once the page shows, so that the message has the window to belong to.
+    // Once the page shows, so that the message has the window to belong to. Leaving the data as it
+    // is drops the journal, and the page loads again with the modules open.
     if (importNotice) {
+        const notice = importNotice
         window.webContents.once('did-finish-load', () => {
-            void dialog.showMessageBox(window, { type: 'warning', title: 'Import data', message: 'An import did not finish', detail: importNotice, noLink: true })
+            void dialog.showMessageBox(window, { type: 'warning', title: 'Import data', noLink: true, ...notice }).then(async ({ response }) => {
+                if (response !== 1) return
+                await endImport(journalFile)
+                pendingImport = undefined
+                window.webContents.reload()
+            })
         })
     }
 }).catch((error: unknown) => {

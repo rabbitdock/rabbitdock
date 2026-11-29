@@ -1,15 +1,31 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildArchive } from './data-archive'
-import { beginImport, endImport, IMPORT_JOURNAL, recoverImport } from './import-journal'
+import { beginImport, endImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport } from './import-journal'
+
+// The real rename, which a test can make fail for one folder, like a crash during the recovery.
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+    const fs = await importOriginal()
+    return { ...fs, rename: vi.fn(fs.rename) }
+})
+const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
 
 const folders: string[] = []
 
 afterEach(() => {
+    vi.mocked(rename).mockImplementation(fs.rename)
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
+
+// What a recovery fails with, as it is thrown, so that a test can look at what it holds back.
+async function failure(recovery: Promise<unknown>): Promise<RecoveryError> {
+    const error = await recovery.then(() => undefined, (reason: unknown) => reason)
+    expect(error).toBeInstanceOf(RecoveryError)
+    return error as RecoveryError
+}
 
 // A profile whose finance and notes hold the data from before an import, with that data's backup.
 async function profileWithBackup(preferences?: string) {
@@ -40,6 +56,21 @@ describe('beginImport and endImport', () => {
         await endImport(journalFile)
         expect(existsSync(journalFile)).toBe(false)
         await endImport(journalFile)
+    })
+
+    it('refuses to write over the journal of an import whose data is not back yet', async () => {
+        const { journalFile, backup } = await profileWithBackup()
+        await beginImport(journalFile, { backup, modules: ['finance'], preferences: false })
+        await expect(beginImport(journalFile, { backup: 'other', modules: ['notes'], preferences: true })).rejects.toThrow('An import that did not finish waits for its data to be put back')
+        expect(JSON.parse(readFileSync(journalFile, 'utf8'))).toEqual({ backup, modules: ['finance'], preferences: false })
+    })
+})
+
+describe('holdsModule', () => {
+    it('holds back the modules an import touched, or all of them, and none without one', () => {
+        expect([holdsModule({ modules: ['finance'] }, 'finance'), holdsModule({ modules: ['finance'] }, 'notes')]).toEqual([true, false])
+        expect(holdsModule({ modules: 'all' }, 'notes')).toBe(true)
+        expect(holdsModule(undefined, 'finance')).toBe(false)
     })
 })
 
@@ -84,24 +115,44 @@ describe('recoverImport', () => {
         expect(JSON.parse(readFileSync(preferencesFile, 'utf8'))).toEqual({ theme: 'system' })
     })
 
-    it('says where the backup is when it cannot put the data back, and tries no more', async () => {
+    it('keeps the journal when it cannot put the data back, holds back the modules and says where the backup is', async () => {
         const { root, moduleDataDir, preferencesFile, journalFile } = await profileWithBackup()
         const missing = join(root, 'missing.rabbitdock')
         await beginImport(journalFile, { backup: missing, modules: ['finance'], preferences: false })
-        await expect(recoverImport(journalFile, moduleDataDir, preferencesFile)).rejects.toThrow(new RegExp(`^ENOENT.*\\. Import the backup in ${missing.replaceAll('\\', '\\\\')} to have the data from before the import$`))
+        const error = await failure(recoverImport(journalFile, moduleDataDir, preferencesFile))
+        expect(error.message).toMatch(new RegExp(`^ENOENT.*\\. The data from before the import is in the backup ${missing.replaceAll('\\', '\\\\')}$`))
+        expect(error.pending).toEqual({ modules: ['finance'] })
+        expect(JSON.parse(readFileSync(journalFile, 'utf8'))).toEqual({ backup: missing, modules: ['finance'], preferences: false })
+    })
+
+    it('starts over at the next start after a crash in the middle of the recovery itself', async () => {
+        const { moduleDataDir, preferencesFile, backup, journalFile } = await profileWithBackup('{ "theme": "dark" }')
+        for (const id of ['finance', 'notes']) writeFileSync(join(moduleDataDir, id, 'note.txt'), `${id} imported`)
+        writeFileSync(preferencesFile, '{ "theme": "light" }')
+        await beginImport(journalFile, { backup, modules: ['finance', 'notes'], preferences: true })
+        // Stopped after finance came back, before notes and the preferences did.
+        vi.mocked(rename).mockImplementation(async (from, to) => (String(to).endsWith('.replaced-notes') ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })) : fs.rename(from, to)))
+        expect((await failure(recoverImport(journalFile, moduleDataDir, preferencesFile))).pending).toEqual({ modules: ['finance', 'notes'] })
+        expect([note(moduleDataDir, 'finance'), note(moduleDataDir, 'notes'), readFileSync(preferencesFile, 'utf8')]).toEqual(['finance before', 'notes imported', '{ "theme": "light" }'])
+        expect(existsSync(journalFile)).toBe(true)
+
+        vi.mocked(rename).mockImplementation(fs.rename)
+        expect(await recoverImport(journalFile, moduleDataDir, preferencesFile)).toBe(backup)
+        expect([note(moduleDataDir, 'finance'), note(moduleDataDir, 'notes')]).toEqual(['finance before', 'notes before'])
+        expect(JSON.parse(readFileSync(preferencesFile, 'utf8'))).toEqual({ theme: 'dark' })
         expect(existsSync(journalFile)).toBe(false)
-        expect(note(moduleDataDir, 'finance')).toBe('finance before')
     })
 
     it.each(['not JSON', 'null', '{}', '{ "backup": 5, "modules": [], "preferences": false }', '{ "backup": "", "modules": [], "preferences": false }', '{ "backup": "b", "modules": ["Bad"], "preferences": false }', '{ "backup": "b", "modules": {}, "preferences": false }', '{ "backup": "b", "modules": [], "preferences": "yes" }'])(
-        'refuses the journal %j, which it cannot trust, and removes it',
+        'keeps the journal %j, which it cannot trust, and holds back every module',
         async (text) => {
             const { moduleDataDir, preferencesFile, journalFile } = await profileWithBackup()
             writeFileSync(journalFile, text)
-            await expect(recoverImport(journalFile, moduleDataDir, preferencesFile)).rejects.toThrow(
-                'Its journal cannot be read, so the data may be partly imported. The backups before each import are in the backups folder of the profile',
-            )
-            expect(existsSync(journalFile)).toBe(false)
+            const error = await failure(recoverImport(journalFile, moduleDataDir, preferencesFile))
+            expect(error.message).toBe('Its journal cannot be read, so which modules it touched is not known. The backups from before each import are in the backups folder of the profile')
+            expect(error.pending).toEqual({ modules: 'all' })
+            expect(readFileSync(journalFile, 'utf8')).toBe(text)
+            expect(note(moduleDataDir, 'finance')).toBe('finance before')
         },
     )
 

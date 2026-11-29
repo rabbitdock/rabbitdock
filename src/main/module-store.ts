@@ -6,6 +6,7 @@ import { catalogIconUrl } from './app-protocol'
 import { buildArchive, KEPT_BACKUPS, keepRecentBackups, writeBackup } from './data-archive'
 import { showMessageBox } from './dialogs'
 import { replaceFolder } from './folders'
+import { holdsModule, type PendingImport } from './import-journal'
 import type { InstalledModule } from './installed-modules'
 import { handleFromApp } from './ipc'
 import type { ModuleBackends } from './module-backends'
@@ -23,6 +24,8 @@ export interface ModuleStore {
     reloadModules(): Promise<void>
     backends: ModuleBackends
     oneAtATime: TaskQueue
+    // What an import that did not finish holds back, see import-journal.ts.
+    pendingImport(): PendingImport | undefined
 }
 
 // The page gets the modules of the list that it can install, and asks for one of them by its id.
@@ -81,6 +84,7 @@ export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string)
         const module = typeof moduleId === 'string' ? store.modules().get(moduleId) : undefined
         if (!module) throw new Error(`${String(moduleId)} is not an installed module`)
         const { id, name, version } = module.manifest
+        if (holdsModule(store.pendingImport(), id)) throw new Error(`The data of ${name} waits to be put back from before an import that did not finish, so it cannot be uninstalled until then`)
         const { response } = await showMessageBox({
             type: 'warning',
             title: 'Uninstall module',

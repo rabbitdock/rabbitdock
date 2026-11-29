@@ -92,7 +92,9 @@ file loses its data, and a file with one module's data only imports from that mo
 the profile's `backups` folder, as does an uninstall that deletes a module's data. The folder holds
 the last ten. An import notes what it replaces in the profile's `import-journal.json` until it is
 done, so that a start after a crash in the middle puts the data back from the backup, as it was
-before the import, and says so.
+before the import, and says so. When the data cannot come back, the journal stays, and the modules
+it touched stay closed, with no other import, until a later start puts it back or the data is left
+as it is.
 
 ## Stack
 
