@@ -171,6 +171,37 @@ test('the finance module adds, edits and deletes income and expenses and sums th
     }
 })
 
+test('editing an entry keeps its amount while its field stays as it was, also in a currency with fewer decimals', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await chooseFirst(window, 'US Dollar (USD)', '$1,234,567.89')
+        const dialog = window.getByRole('dialog')
+        await window.getByRole('button', { name: 'Add expense' }).click()
+        await dialog.getByLabel('Name').fill('Rent')
+        await dialog.getByLabel('Amount').fill('44.90')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+
+        // The yen has no decimals, so the field shows 45, and only the name changes.
+        await choose(window, 'Japanese Yen (JPY)', '¥1,234,568')
+        await window.getByRole('button', { name: 'Edit Rent' }).click()
+        await expect(dialog.getByLabel('Amount')).toHaveValue('45')
+        await dialog.getByLabel('Name').fill('House')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(window.getByRole('row', { name: /House/ })).toHaveText('House¥45Monthly¥45¥539')
+
+        await choose(window, 'US Dollar (USD)', '$1,234,567.89')
+        await expect(window.getByRole('row', { name: /House/ })).toHaveText('House$44.90Monthly$44.90$538.80')
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
 test('the finance module sorts the expenses by the column whose header is clicked', async () => {
     await installFinance()
     const app = await launchApp()

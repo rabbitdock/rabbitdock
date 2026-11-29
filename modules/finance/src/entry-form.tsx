@@ -39,7 +39,11 @@ interface EntryFormProps {
 // bottom.
 export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: EntryFormProps) {
     const [name, setName] = useState(entry?.name ?? '')
-    const [amount, setAmount] = useState(entry ? money.text(entry.amount) : '')
+    // The field shows the amount in the currency's decimals, which may be fewer than it was typed
+    // with in another currency, like 44,90 shown as 45 in yen. Left as it was, it saves the amount
+    // as it was, so a change of currency and back keeps it, as entries.ts promises.
+    const initialAmount = entry ? money.text(entry.amount) : ''
+    const [amount, setAmount] = useState(initialAmount)
     const initialMonths = entry?.months ?? 1
     const [period, setPeriod] = useState(PRESETS.includes(initialMonths) ? String(initialMonths) : OTHER)
     const [otherMonths, setOtherMonths] = useState(PRESETS.includes(initialMonths) ? '' : String(initialMonths))
@@ -70,7 +74,7 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
 
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
-        const value = money.parse(amount)
+        const value = entry && amount === initialAmount ? entry.amount : money.parse(amount)
         const found: Partial<Record<Field, string>> = {}
         if (name.trim() === '') found.name = 'Give it a name.'
         if (value === null) found.amount = `Write an amount, like ${money.text(EXAMPLE_AMOUNT)}.`
