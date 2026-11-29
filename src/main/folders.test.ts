@@ -96,6 +96,32 @@ describe('replaceFolder', () => {
         expect(warn.mock.calls[0]![0]).toBe(`Could not remove ${join(moduleDataDir, '.replaced-finance')}, which the next swap or start removes:`)
     })
 
+    it('removes a folder for good, even when a crash or another program cuts its deletion short', async () => {
+        const moduleDataDir = withOldData()
+        // What an earlier removal or swap could have left.
+        mkdirSync(join(moduleDataDir, '.removed-finance', 'old'), { recursive: true })
+        mkdirSync(join(moduleDataDir, '.replaced-finance', 'old'), { recursive: true })
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        let deletions = 0
+        vi.mocked(rm).mockImplementation(async (path, options) =>
+            String(path).endsWith('.removed-finance') && existsSync(path) && ++deletions > 1 ? Promise.reject(failure('EBUSY')) : fs.rm(path, options),
+        )
+        await replaceFolder(moduleDataDir, 'finance', null)
+        expect(tree(moduleDataDir)).toEqual(['.removed-finance', join('.removed-finance', 'data.sqlite')])
+        expect(warn.mock.calls[0]![0]).toBe(`Could not remove ${join(moduleDataDir, '.removed-finance')}, which the next swap or start removes:`)
+        vi.mocked(rm).mockImplementation(fs.rm)
+        // The next start finishes the removal instead of bringing the folder back.
+        await recoverFolders(moduleDataDir)
+        expect(tree(moduleDataDir)).toEqual([])
+    })
+
+    it('keeps the folder when it cannot move aside to be removed', async () => {
+        const moduleDataDir = withOldData()
+        vi.mocked(rename).mockRejectedValue(failure('EPERM'))
+        await expect(replaceFolder(moduleDataDir, 'finance', null)).rejects.toMatchObject({ code: 'EPERM' })
+        expect(readFileSync(join(moduleDataDir, 'finance', 'data.sqlite'), 'utf8')).toBe('old')
+    })
+
     // A folder with a file open in it, which Windows does not let move, like one the antivirus reads.
     it.runIf(process.platform === 'win32')('keeps the old folder when it cannot be moved aside', async () => {
         const moduleDataDir = withOldData()
@@ -113,7 +139,7 @@ describe('recoverFolders', () => {
     it('moves back the old folder of a module left without one, and removes the rest an import left', async () => {
         const moduleDataDir = join(folder(), 'module-data')
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-        const names = ['.replaced-finance', '.replaced-hello', 'hello', '.importing-hello', '.importing-gone', '.replaced-Bad', 'other', 'old.replaced-other']
+        const names = ['.replaced-finance', '.replaced-hello', 'hello', '.importing-hello', '.importing-gone', '.replaced-Bad', '.removed-gone', '.removed-hello', 'other', 'old.replaced-other']
         for (const name of names) mkdirSync(join(moduleDataDir, name), { recursive: true })
         writeFileSync(join(moduleDataDir, '.replaced-finance', 'data.sqlite'), 'old')
         await recoverFolders(moduleDataDir)

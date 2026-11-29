@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { strFromU8 } from 'fflate'
@@ -117,7 +118,12 @@ export function handleDataTransfer(transfer: DataTransfer): void {
                 }
                 if (!module) transfer.setPreferences(contents.preferences ? parsePreferences(strFromU8(contents.preferences)) : { theme: 'system' })
             } catch (error) {
-                throw await putBack(transfer.moduleDataDir, before, replaced, error, backup)
+                // A swap that failed and could not move the old folder back either left the module
+                // without a folder, its data in .replaced-<id>, so it comes back from the backup too.
+                // Any other failed swap left the folder as it was.
+                const failed = ids[replaced.length]
+                const stranded = failed !== undefined && !existsSync(join(transfer.moduleDataDir, failed))
+                throw await putBack(transfer.moduleDataDir, before, stranded ? [...replaced, failed] : replaced, error, backup)
             }
             // The import is done by now, and the oldest backups go at the next one.
             await keepRecentBackups(backupsDir, KEPT_BACKUPS).catch((error: unknown) => console.warn('Could not remove the oldest backups:', error))

@@ -13,31 +13,39 @@ export async function replaceFolder(dir: string, name: string, files: Map<string
     const target = join(dir, name)
     const incoming = join(dir, `.importing-${name}`)
     const outgoing = join(dir, `.replaced-${name}`)
+    // A folder removed for good moves under a name that the next swap or start always removes.
+    // Under .replaced-<name>, a removal whose deletion could not finish would come back at the next
+    // start, like an uninstalled module or data deleted with it.
+    const removed = join(dir, `.removed-${name}`)
     await removeFolder(incoming)
     await removeFolder(outgoing)
-    if (files) {
-        // No files still make a folder, an empty one.
-        await mkdir(incoming, { recursive: true })
-        for (const [path, data] of files) {
-            await mkdir(dirname(join(incoming, path)), { recursive: true })
-            await writeFile(join(incoming, path), data)
-        }
+    await removeFolder(removed)
+    const leave = (path: string) => (error: unknown) => console.warn(`Could not remove ${path}, which the next swap or start removes:`, error)
+    if (!files) {
+        if (existsSync(target)) await retrying(() => rename(target, removed))
+        await removeFolder(removed).catch(leave(removed))
+        return
+    }
+    // No files still make a folder, an empty one.
+    await mkdir(incoming, { recursive: true })
+    for (const [path, data] of files) {
+        await mkdir(dirname(join(incoming, path)), { recursive: true })
+        await writeFile(join(incoming, path), data)
     }
     const hadFolder = existsSync(target)
     if (hadFolder) await retrying(() => rename(target, outgoing))
-    if (files) {
-        try {
-            await retrying(() => rename(incoming, target))
-        } catch (error) {
-            if (hadFolder) await retrying(() => rename(outgoing, target))
-            throw error
-        }
+    try {
+        await retrying(() => rename(incoming, target))
+    } catch (error) {
+        if (hadFolder) await retrying(() => rename(outgoing, target))
+        throw error
     }
-    await removeFolder(outgoing).catch((error: unknown) => console.warn(`Could not remove ${outgoing}, which the next swap or start removes:`, error))
+    await removeFolder(outgoing).catch(leave(outgoing))
 }
 
-// Finishes in dir what a swap that a crash stopped left there. An old folder of a module that has
-// no folder moves back, the rest of the old folders and every half-written new one go away.
+// Finishes in dir what a swap or a removal that a crash stopped left there. An old folder of a
+// module that has no folder moves back, and the rest of the old folders, every half-written new one
+// and every removed one go away.
 export async function recoverFolders(dir: string): Promise<void> {
     let names
     try {
@@ -47,7 +55,7 @@ export async function recoverFolders(dir: string): Promise<void> {
         throw error
     }
     for (const name of names) {
-        const kind = ['.replaced-', '.importing-'].find((prefix) => name.startsWith(prefix))
+        const kind = ['.replaced-', '.importing-', '.removed-'].find((prefix) => name.startsWith(prefix))
         if (!kind) continue
         const id = name.slice(kind.length)
         const target = join(dir, id)
