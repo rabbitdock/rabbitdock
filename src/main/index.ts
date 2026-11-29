@@ -85,7 +85,6 @@ void app.whenReady().then(async () => {
     // Before the list is read, in case a crash stopped an install or an uninstall halfway.
     await recoverFolders(modulesDir)
     let modules = await readInstalledModules(modulesDir)
-    handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, devServerOrigin)
     lockDown(isAppUrl)
     handleFromApp(LIST_MODULES_CHANNEL, isAppUrl, (): ModuleInfo[] =>
         [...modules.values()]
@@ -117,7 +116,7 @@ void app.whenReady().then(async () => {
     })
 
     const oneAtATime = taskQueue()
-    handleModuleStore({
+    const { catalogIcon } = handleModuleStore({
         isAppUrl,
         userData: app.getPath('userData'),
         modulesDir,
@@ -129,6 +128,7 @@ void app.whenReady().then(async () => {
         backends,
         oneAtATime,
     })
+    handleAppScheme(join(__dirname, '../renderer'), (id) => modules.get(id)?.dir, catalogIcon, devServerOrigin)
     handleDataTransfer({
         isAppUrl,
         userData: app.getPath('userData'),

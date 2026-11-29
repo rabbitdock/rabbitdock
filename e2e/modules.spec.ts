@@ -31,7 +31,7 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
         // The settings list the module, and canceling the confirmation changes nothing.
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         const modules = window.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: 'Modules' })
-        await expect(modules.getByRole('listitem')).toHaveText([/^Finance0\.1\.0/])
+        await expect(modules.getByRole('listitem')).toHaveText([/^Finance\d+\.\d+\.\d+Uninstall/])
         await answerDialogs(app, { message: [2, 0] })
         await modules.getByRole('button', { name: 'Uninstall Finance' }).click()
         await expect.poll(async () => (await dialogsShown(app)).message).toBe(1)
@@ -40,7 +40,7 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
 
         // Uninstalling reloads the page without the module, whose data stays.
         await modules.getByRole('button', { name: 'Uninstall Finance' }).click()
-        await expect(window.getByRole('heading', { name: 'Install a module' })).toBeVisible()
+        await expect(window.getByRole('heading', { name: 'Welcome to RabbitDock' })).toBeVisible()
         expect(existsSync(join(userDataDir(), 'modules', 'finance'))).toBe(false)
         expect(existsSync(join(userDataDir(), 'module-data', 'finance', 'data.sqlite'))).toBe(true)
         expect(await window.pageErrors()).toEqual([])
@@ -60,7 +60,7 @@ test("the settings uninstall a module, keeping its data or deleting it after a b
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         await answerDialogs(app, { message: [1] })
         await window.getByRole('button', { name: 'Uninstall Finance' }).click()
-        await expect(window.getByRole('heading', { name: 'Install a module' })).toBeVisible()
+        await expect(window.getByRole('heading', { name: 'Welcome to RabbitDock' })).toBeVisible()
         expect(existsSync(join(userDataDir(), 'module-data', 'finance'))).toBe(false)
         const backups = await readdir(join(userDataDir(), 'backups'))
         expect(backups).toEqual([expect.stringMatching(/^Before uninstall \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.rabbitdock$/)])

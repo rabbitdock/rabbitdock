@@ -6,7 +6,7 @@
 import { createPrivateKey } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CATALOG_FORMAT, CATALOG_KEY, catalogEntry, publicKeyOf, signCatalog, type CatalogModule } from '../src/main/catalog.mts'
+import { CATALOG_FORMAT, CATALOG_KEY, catalogEntry, catalogKey, publicKeyOf, readCatalog, signCatalog, type CatalogModule } from '../src/main/catalog.mts'
 import { parseManifest } from '../src/main/module-manifest.mts'
 import { packageFileName, packModule } from '../src/main/module-package.mts'
 import { buildModule } from './spawn-build.mts'
@@ -34,5 +34,9 @@ for (const entry of await readdir(join(repository, 'modules'), { withFileTypes: 
     await writeFile(join(release, file), content)
     modules.push(catalogEntry(manifest, content, new URL(file, baseUrl).href))
 }
-await writeFile(join(release, 'catalog.json'), signCatalog({ format: CATALOG_FORMAT, modules }, privateKey))
+const catalog = signCatalog({ format: CATALOG_FORMAT, modules }, privateKey)
+// The app reads the list the same way, so a list it would refuse, like one with an icon too large,
+// stops here instead of in every app.
+readCatalog(catalog, catalogKey(CATALOG_KEY))
+await writeFile(join(release, 'catalog.json'), catalog)
 console.log(`Wrote ${modules.map((module) => `${module.id} ${module.version}`).join(', ')} and their list into ${release}`)

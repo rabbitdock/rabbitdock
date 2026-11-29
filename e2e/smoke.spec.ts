@@ -41,9 +41,9 @@ test('the app opens its window and renders the shell', async () => {
         const window = await app.firstWindow()
         await expect(window).toHaveURL(APP_URL)
         await expect(window).toHaveTitle('RabbitDock')
-        await expect(window.getByRole('heading', { name: 'RabbitDock' })).toBeVisible()
+        await expect(window.getByRole('heading', { name: 'RabbitDock', exact: true })).toBeVisible()
         // The app starts without modules, so it offers the list of them, which no test reaches here.
-        const welcome = window.getByRole('region', { name: 'Install a module' })
+        const welcome = window.getByRole('region', { name: 'Welcome to RabbitDock' })
         await expect(welcome).toContainText('Could not get the list of modules: ')
         // The symbol next to the name is an image, which the Content-Security-Policy lets load.
         await expect.poll(() => window.evaluate('document.querySelector("aside img").naturalWidth')).toBeGreaterThan(0)
@@ -111,7 +111,7 @@ test('the page cannot leave the app or reach the system', async () => {
         const window = await app.firstWindow()
         await expect(window).toHaveURL(APP_URL)
         // The shell renders once the main process sends the list of modules.
-        await expect(window.getByRole('heading', { name: 'RabbitDock' })).toBeVisible()
+        await expect(window.getByRole('heading', { name: 'RabbitDock', exact: true })).toBeVisible()
 
         expect(await window.evaluate('typeof process')).toBe('undefined')
         expect(await window.evaluate('window.open("https://example.com/") === null')).toBe(true)

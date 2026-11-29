@@ -23,6 +23,8 @@ export interface CatalogEntry {
     version: string
     // Whether an older version of it is installed, which installing this one updates.
     isUpdate: boolean
+    // The URL of its icon, when the list has one, which the page paints like an installed module's.
+    icon?: string
 }
 
 // The functions the preload gives the page as window.rabbitdock.

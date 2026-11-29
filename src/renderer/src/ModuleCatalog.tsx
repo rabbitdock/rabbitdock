@@ -1,6 +1,7 @@
 import { Suspense, use, useId, useState } from 'react'
 import type { CatalogEntry } from '../../shared/modules'
 import { Button } from '@/components/ui/button'
+import { ModuleIcon } from './ModuleIcon'
 import { invokeErrorMessage, SELECTED_MODULE } from './modules'
 
 // What the list of modules offers, or why it could not be had, so that the promise never rejects
@@ -22,22 +23,26 @@ export async function install(entry: CatalogEntry): Promise<void> {
     window.location.reload()
 }
 
-// The main area while no module is installed, which is how the app starts.
+// The main area while no module is installed, which is how the app starts. It sits in the middle
+// of the area, and once a long list is taller than the area it starts at the top and the area
+// scrolls.
 export function Welcome() {
     const [request, setRequest] = useState(requestCatalog)
     const headingId = useId()
     return (
-        <section aria-labelledby={headingId} className="mx-auto grid max-w-md content-start gap-4 px-4 pt-[16vh] pb-8">
-            <div className="grid gap-1">
-                <h2 id={headingId} className="text-lg font-semibold">
-                    Install a module
-                </h2>
-                <p className="text-sm text-muted-foreground">Each module adds a page to the sidebar. The settings install more and uninstall them later.</p>
-            </div>
-            <Suspense fallback={<p className="text-sm text-muted-foreground">Looking for modules…</p>}>
-                <WelcomeCatalog request={request} onRetry={() => setRequest(requestCatalog())} />
-            </Suspense>
-        </section>
+        <div className="grid min-h-full place-items-center px-6 py-12">
+            <section aria-labelledby={headingId} className="grid w-full max-w-140 gap-6">
+                <div className="grid gap-1">
+                    <h2 id={headingId} className="text-xl font-semibold">
+                        Welcome to RabbitDock
+                    </h2>
+                    <p className="text-sm text-muted-foreground">Choose a module to get started.</p>
+                </div>
+                <Suspense fallback={<p className="text-sm text-muted-foreground">Looking for modules…</p>}>
+                    <WelcomeCatalog request={request} onRetry={() => setRequest(requestCatalog())} />
+                </Suspense>
+            </section>
+        </div>
     )
 }
 
@@ -75,12 +80,16 @@ export function CatalogRows({ entries, disabled, installing, onInstall }: { entr
     return (
         <ul className="grid divide-y divide-border rounded-md border border-border">
             {entries.map((entry) => (
-                <li key={entry.id} className="flex items-center justify-between gap-3 py-2 pr-1 pl-3">
-                    <span className="grid gap-0.5 text-sm">
-                        <span className="font-medium">{entry.name}</span>
-                        <span className="text-muted-foreground">{entry.description}</span>
+                // The icon lines up with the name and the description goes under the name, while
+                // the button stays to the right of both. The order in the page, which a screen
+                // reader follows, is name, description and button.
+                <li key={entry.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-0.5 py-2.5 pr-2.5 pl-3 text-sm">
+                    <span className="col-start-1 row-start-1 flex">
+                        <ModuleIcon url={entry.icon} />
                     </span>
-                    <Button aria-label={`Install ${entry.name}`} disabled={disabled} onClick={() => onInstall(entry)}>
+                    <span className="col-start-2 row-start-1 font-medium">{entry.name}</span>
+                    <span className="col-start-2 row-start-2 text-muted-foreground">{entry.description}</span>
+                    <Button variant="outline" className="col-start-3 row-span-2 row-start-1" aria-label={`Install ${entry.name}`} disabled={disabled} onClick={() => onInstall(entry)}>
                         {installing === entry.id ? 'Installing…' : 'Install'}
                     </Button>
                 </li>

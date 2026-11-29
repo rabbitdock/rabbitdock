@@ -19,6 +19,8 @@ export const CATALOG_KEY = 'RIE_frjnhTlKQDPDDklin7CMQXaWpFKUt_tO5SLV9dc'
 // Far more than the list and a package need, against a server that sends without end.
 const MAX_CATALOG_SIZE = 2 ** 20
 export const MAX_PACKAGE_SIZE = 2 ** 26
+// A module's icon is a small drawing, and the list holds one for each module.
+export const MAX_ICON_LENGTH = 2 ** 14
 const CATALOG_TIMEOUT_MS = 30_000
 const PACKAGE_TIMEOUT_MS = 300_000
 
@@ -27,6 +29,10 @@ export interface CatalogModule extends Pick<ModuleManifest, 'id' | 'name' | 'des
     file: string
     size: number
     sha256: string
+    // The text of the icon.svg in the package, when it has one, so that the app shows the icon
+    // before it downloads the package. A list from before icons has none, and the app shows a
+    // generic one.
+    icon?: string
 }
 
 export interface Catalog {
@@ -62,9 +68,21 @@ export function publicKeyOf(privateKey: KeyObject): string {
     return createPublicKey(privateKey).export({ format: 'jwk' }).x!
 }
 
-// What the list says of a package, which will be at the address in file.
+// What the list says of a package, which will be at the address in file, with the package's own
+// icon.
 export function catalogEntry({ id, name, description, version, contract }: ModuleManifest, content: Uint8Array, file: string): CatalogModule {
-    return { id, name, description, version, contract, file, size: content.length, sha256: createHash('sha256').update(content).digest('hex') }
+    const icon = unpackModule(content).files.get('icon.svg')
+    return {
+        id,
+        name,
+        description,
+        version,
+        contract,
+        file,
+        size: content.length,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        ...(icon !== undefined && { icon: new TextDecoder().decode(icon) }),
+    }
 }
 
 // Checks the signature of the published file, then the list in it, and throws a CatalogError with
@@ -103,14 +121,17 @@ function parseEntry(value: unknown, index: number): CatalogModule {
     try {
         if (typeof value !== 'object' || value === null) throw new Error('it is not an object')
         const fields = parseModuleFields(value as Record<string, unknown>)
-        const { contract, file, size, sha256 } = value as Record<string, unknown>
+        const { contract, file, size, sha256, icon } = value as Record<string, unknown>
         if (!isWholeFrom(contract, 1)) throw new Error('the contract must be a whole number from 1')
         if (typeof file !== 'string' || file === '') throw new Error('the file must be a non-empty string')
         if (!isWholeFrom(size, 1) || size > MAX_PACKAGE_SIZE) {
             throw new Error(`the size must be a whole number of bytes from 1 to ${MAX_PACKAGE_SIZE}`)
         }
         if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) throw new Error('the sha256 must be 64 lowercase hexadecimal digits')
-        return { ...fields, contract, file, size, sha256 }
+        if (icon !== undefined && !(typeof icon === 'string' && icon.length <= MAX_ICON_LENGTH)) {
+            throw new Error(`the icon must be the text of an SVG of up to ${MAX_ICON_LENGTH} characters`)
+        }
+        return { ...fields, contract, file, size, sha256, ...(typeof icon === 'string' && { icon }) }
     } catch (error) {
         throw new Error(`in module ${index + 1}, ${(error as Error).message}`)
     }

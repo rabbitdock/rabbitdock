@@ -9,6 +9,7 @@ import {
     catalogKey,
     fetchCatalog,
     fetchPackage,
+    MAX_ICON_LENGTH,
     MAX_PACKAGE_SIZE,
     modulesFor,
     publicKeyOf,
@@ -32,9 +33,10 @@ const sha256 = (content: Uint8Array) => createHash('sha256').update(content).dig
 
 // The files carry a date of their own, so that the package, and the hash in the names of the tests
 // below, are the same in every run, which Stryker needs to find each test again.
-function packageOf(manifest: Record<string, unknown> = {}): Uint8Array {
+function packageOf(manifest: Record<string, unknown> = {}, extra: Record<string, string> = {}): Uint8Array {
     const fields = { id: 'finance', name: 'Finance', description: 'Money.', version: '0.2.0', contract: 1, cssPrefix: 'fin', ...manifest }
-    return zipSync({ 'manifest.json': strToU8(JSON.stringify(fields)), 'index.js': strToU8('code'), 'index.css': strToU8('style') }, { mtime: new Date(2026, 0, 1) })
+    const files = { 'manifest.json': JSON.stringify(fields), 'index.js': 'code', 'index.css': 'style', ...extra }
+    return zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])), { mtime: new Date(2026, 0, 1) })
 }
 
 function entry(extra: Partial<CatalogModule> = {}, content = packageOf()): CatalogModule {
@@ -107,6 +109,9 @@ describe('signCatalog and readCatalog', () => {
         [{ format: 1, modules: [entry({ sha256: 'A'.repeat(64) })] }, 'the sha256 must be 64 lowercase hexadecimal digits'],
         [{ format: 1, modules: [entry({ sha256: 'a'.repeat(63) })] }, 'the sha256 must be 64 lowercase hexadecimal digits'],
         [{ format: 1, modules: [entry({ sha256: 5 as never })] }, 'the sha256 must be 64 lowercase hexadecimal digits'],
+        [{ format: 1, modules: [entry({ icon: 5 as never })] }, `the icon must be the text of an SVG of up to ${MAX_ICON_LENGTH} characters`],
+        [{ format: 1, modules: [entry({ icon: 'a'.repeat(MAX_ICON_LENGTH + 1) })] }, 'the icon must be the text of an SVG'],
+        [{ format: 1, modules: [entry({ icon: ['<svg/>'] as never })] }, 'the icon must be the text of an SVG'],
         [{ format: 1, modules: [entry({ sha256: ['a'.repeat(64)] as never })] }, 'the sha256 must be 64 lowercase hexadecimal digits'],
         [{ format: 1, modules: [entry({ sha256: `x${'a'.repeat(64)}` })] }, 'the sha256 must be 64 lowercase hexadecimal digits'],
         [{ format: 1, modules: [entry({ sha256: `${'a'.repeat(64)}x` })] }, 'the sha256 must be 64 lowercase hexadecimal digits'],
@@ -121,6 +126,13 @@ describe('signCatalog and readCatalog', () => {
         const list = { format: 1, modules: [entry({ size: MAX_PACKAGE_SIZE, contract: 1 }), entry({ size: 1 })] }
         expect(readCatalog(signed(JSON.stringify(list)), key).modules.map((module) => module.size)).toEqual([MAX_PACKAGE_SIZE, 1])
     })
+
+    it('keeps the icon of a module that has one, up to the longest', () => {
+        const icon = 'a'.repeat(MAX_ICON_LENGTH)
+        const [withIcon, withoutIcon] = readCatalog(signed(JSON.stringify({ format: 1, modules: [entry({ icon }), entry()] })), key).modules
+        expect(withIcon!.icon).toBe(icon)
+        expect(withoutIcon).toStrictEqual(entry())
+    })
 })
 
 describe('keys and entries', () => {
@@ -133,10 +145,13 @@ describe('keys and entries', () => {
         expect(catalogKey(CATALOG_KEY).asymmetricKeyType).toBe('ed25519')
     })
 
-    it('describes a package as the list holds it', () => {
-        const content = packageOf()
+    it('describes a package as the list holds it, with its icon when it has one', () => {
         const manifest = { id: 'finance', name: 'Finance', description: 'Money.', version: '0.2.0', contract: 1, cssPrefix: 'fin' }
-        expect(catalogEntry(manifest, content, 'https://example.test/v0.2.0/finance-0.2.0.rabbitdock-module')).toEqual(entry({ file: 'https://example.test/v0.2.0/finance-0.2.0.rabbitdock-module' }, content))
+        const file = 'https://example.test/v0.2.0/finance-0.2.0.rabbitdock-module'
+        const content = packageOf()
+        expect(catalogEntry(manifest, content, file)).toStrictEqual(entry({ file }, content))
+        const withIcon = packageOf({}, { 'icon.svg': '<svg>wallet</svg>' })
+        expect(catalogEntry(manifest, withIcon, file)).toStrictEqual(entry({ file, icon: '<svg>wallet</svg>' }, withIcon))
     })
 })
 

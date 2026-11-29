@@ -31,6 +31,12 @@ export function moduleIconUrl(id: string): string {
     return `${APP_SCHEME}://${APP_HOST}/modules/${id}/icon.svg`
 }
 
+// The icon of a module that the list of modules offers, which the list itself holds, see
+// catalog.mts, since the module's package is not downloaded yet.
+export function catalogIconUrl(id: string): string {
+    return `${APP_SCHEME}://${APP_HOST}/catalog-icons/${id}.svg`
+}
+
 // Must run before the app is ready. In dev the page comes from the Vite dev server, so loading a
 // module from rabbitdock://app is a cross-origin request. Only then is the scheme CORS-enabled and
 // do its responses allow the dev server's origin. The built app loads modules from its own origin
@@ -40,31 +46,48 @@ export function registerAppScheme(devServerOrigin: string | undefined): void {
     protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges }])
 }
 
-// moduleDir returns the folder of an installed module, or undefined for an id that is not installed.
+// moduleDir returns the folder of an installed module, or undefined for an id that is not installed,
+// and catalogIcon the icon of a module in the list of modules, or undefined when it has none.
 export function handleAppScheme(
     rendererDir: string,
     moduleDir: (id: string) => string | undefined,
+    catalogIcon: (id: string) => string | undefined,
     devServerOrigin: string | undefined,
 ): void {
+    const withAppHeaders = (headers: Headers) => {
+        headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+        // The files come from the disk, so a cache saves nothing, while a module installed again
+        // would keep its old code. Chromium otherwise keeps the response by its date.
+        headers.set('Cache-Control', 'no-store')
+        if (devServerOrigin) headers.set('Access-Control-Allow-Origin', devServerOrigin)
+        return headers
+    }
     // What the protocol cannot serve fails like a network error, so Electron logs a page that does
     // not load instead of showing an empty document.
     protocol.handle(APP_SCHEME, async (request) => {
+        const icon = catalogIconOf(request.url, catalogIcon)
+        if (icon !== undefined) return new Response(icon, { headers: withAppHeaders(new Headers({ 'Content-Type': 'image/svg+xml' })) })
         const target = resolveFile(request.url, rendererDir, moduleDir)
         if (!target) return Response.error()
         try {
             if (target.moduleDir && !(await staysInside(target.moduleDir, target.filePath))) return Response.error()
             const file = await net.fetch(pathToFileURL(target.filePath).toString())
-            const headers = new Headers(file.headers)
-            headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY)
-            // The files come from the disk, so a cache saves nothing, while a module installed
-            // again would keep its old code. Chromium otherwise keeps the response by its date.
-            headers.set('Cache-Control', 'no-store')
-            if (devServerOrigin) headers.set('Access-Control-Allow-Origin', devServerOrigin)
-            return new Response(file.body, { status: file.status, headers })
+            return new Response(file.body, { status: file.status, headers: withAppHeaders(new Headers(file.headers)) })
         } catch {
             return Response.error()
         }
     })
+}
+
+// The icon a rabbitdock://app/catalog-icons/<id>.svg URL points to, or undefined.
+function catalogIconOf(url: string, catalogIcon: (id: string) => string | undefined): string | undefined {
+    try {
+        const { host, pathname } = new URL(url)
+        const match = host === APP_HOST ? /^\/catalog-icons\/([^/]+)\.svg$/.exec(pathname) : null
+        return match ? catalogIcon(match[1]!) : undefined
+    } catch {
+        return undefined
+    }
 }
 
 interface Target {

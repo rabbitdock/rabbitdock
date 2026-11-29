@@ -59,8 +59,14 @@ test('the first window offers the modules of the list, and the settings the rest
     const app = await launchApp({ catalog: { url: server.url, key } })
     try {
         const window = await app.firstWindow()
-        const welcome = window.getByRole('region', { name: 'Install a module' })
-        await expect(welcome.getByRole('listitem')).toHaveText([/^FinanceIncome and recurring expenses/, /^HelloAn example module/])
+        const welcome = window.getByRole('region', { name: 'Welcome to RabbitDock' })
+        await expect(welcome.getByRole('listitem')).toHaveText(['FinanceManage income and recurring expenses.Install', 'HelloAn example module that the smoke tests load.Install'])
+        // Each icon comes from the list, which the app serves under its own origin.
+        await expect(welcome.getByRole('listitem').locator('[data-icon="module"]')).toHaveCount(2)
+        await expect(welcome.getByRole('listitem').first().locator('[data-icon="module"]')).toHaveCSS('mask-image', /rabbitdock:\/\/app\/catalog-icons\/finance\.svg/)
+        const loads = (url: string) =>
+            window.evaluate(`new Promise((resolve) => { const image = new Image(); image.onload = () => resolve(true); image.onerror = () => resolve(false); image.src = '${url}' })`)
+        expect([await loads('rabbitdock://app/catalog-icons/finance.svg'), await loads('rabbitdock://app/catalog-icons/notes.svg')]).toEqual([true, false])
         await welcome.getByRole('button', { name: 'Install Finance' }).click()
 
         // The page reloads on the module it installed.
@@ -71,7 +77,7 @@ test('the first window offers the modules of the list, and the settings the rest
 
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         const modules = window.getByRole('dialog', { name: 'Settings' }).getByRole('region', { name: 'Modules' })
-        await expect(modules.getByRole('region', { name: 'Available' }).getByRole('listitem')).toHaveText([/^HelloAn example module/])
+        await expect(modules.getByRole('region', { name: 'Available' }).getByRole('listitem')).toHaveText(['HelloAn example module that the smoke tests load.Install'])
         await expect(modules.getByRole('button', { name: /^Update/ })).toHaveCount(0)
         await modules.getByRole('button', { name: 'Install Hello' }).click()
         await expect(nav.getByRole('button')).toHaveText(['Finance', 'Hello'])
@@ -136,7 +142,7 @@ test('the app refuses a list that its key did not sign, and a package that is no
     const app = await launchApp({ catalog: { url: server.url, key } })
     try {
         const window = await app.firstWindow()
-        const welcome = window.getByRole('region', { name: 'Install a module' })
+        const welcome = window.getByRole('region', { name: 'Welcome to RabbitDock' })
         await expect(welcome).toContainText('Could not get the list of modules: The list of modules is not signed by RabbitDock')
 
         files.set('catalog.json', signCatalog({ format: 1, modules: [finance.entry] }, privateKey))

@@ -2,6 +2,7 @@ import { app, net } from 'electron'
 import { join } from 'node:path'
 import { INSTALL_MODULE_CHANNEL, LIST_CATALOG_CHANNEL, UNINSTALL_MODULE_CHANNEL, type CatalogEntry } from '../shared/modules'
 import { CATALOG_KEY, CATALOG_URL, catalogKey, fetchCatalog, fetchPackage, modulesFor, type CatalogModule, type Fetch } from './catalog.mts'
+import { catalogIconUrl } from './app-protocol'
 import { buildArchive, KEPT_BACKUPS, keepRecentBackups, writeBackup } from './data-archive'
 import { showMessageBox } from './dialogs'
 import { replaceFolder } from './folders'
@@ -30,7 +31,8 @@ export interface ModuleStore {
 // the list and the public key in catalog.mts. That trusts nothing the app did not trust before,
 // since whoever can set the app's environment can as well put a module in its modules folder,
 // which the app loads as it is.
-export function handleModuleStore(store: ModuleStore): void {
+// Returns where the app protocol finds the icons of the modules in the list, see app-protocol.ts.
+export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string): string | undefined } {
     const catalogUrl = process.env['RABBITDOCK_CATALOG'] || CATALOG_URL
     const key = catalogKey(process.env['RABBITDOCK_CATALOG_KEY'] || CATALOG_KEY)
     // Electron's fetch follows the system's proxy settings, which Node's does not.
@@ -49,10 +51,10 @@ export function handleModuleStore(store: ModuleStore): void {
     // A module in the list is left out when the same version, or a newer one, is installed.
     handleFromApp(LIST_CATALOG_CHANNEL, store.isAppUrl, async (): Promise<CatalogEntry[]> => {
         const modules = await readCatalog()
-        return modules.flatMap(({ id, name, description, version }) => {
+        return modules.flatMap(({ id, name, description, version, icon }) => {
             const installed = store.modules().get(id)?.manifest.version
             if (installed && !isNewerVersion(version, installed)) return []
-            return [{ id, name, description, version, isUpdate: installed !== undefined }]
+            return [{ id, name, description, version, isUpdate: installed !== undefined, ...(icon !== undefined && { icon: catalogIconUrl(id) }) }]
         })
     })
 
@@ -109,4 +111,6 @@ export function handleModuleStore(store: ModuleStore): void {
         })
         return true
     }))
+
+    return { catalogIcon: (id) => available?.find((module) => module.id === id)?.icon }
 }
