@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
+import { isModuleId, MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
 
 const valid = { id: 'hello', name: 'Hello', version: '0.1.0', contract: MODULE_CONTRACT, cssPrefix: 'hello' }
 
@@ -52,5 +52,12 @@ describe('parseManifest', () => {
     // Tailwind only takes lowercase letters as a prefix.
     it.each(['', 'Fin', 'fin-two', 'fin2', 'fin_two', 'fïn', undefined, 42])('refuses the cssPrefix %j', (cssPrefix) => {
         expect(() => parseManifest({ ...valid, cssPrefix })).toThrow('cssPrefix')
+    })
+})
+
+describe('isModuleId', () => {
+    it('takes the ids a manifest takes and nothing else', () => {
+        expect(['finance', 'a', 'my-module-2'].every(isModuleId)).toBe(true)
+        expect(['', 'Finance', '2fast', '-a', 'a_b', '.importing-finance', 'con', 'lpt1', undefined, 1].some(isModuleId)).toBe(false)
     })
 })

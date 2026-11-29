@@ -28,6 +28,8 @@ const CALL_TIMEOUT_SECONDS = 30
 // permissions, which is fine because modules are the project's own.
 export class ModuleBackends {
     private readonly running = new Map<string, RunningBackend>()
+    // The modules kept stopped while something works on their data, see whileStopped.
+    private readonly paused = new Map<string, Promise<void>>()
     private nextCallId = 1
 
     constructor(
@@ -37,6 +39,8 @@ export class ModuleBackends {
     ) {}
 
     call(moduleId: string, backendPath: string, method: string, params: unknown): Promise<unknown> {
+        const pause = this.paused.get(moduleId)
+        if (pause) return pause.then(() => this.call(moduleId, backendPath, method, params))
         const backend = this.running.get(moduleId) ?? this.start(moduleId, backendPath)
         const id = this.nextCallId++
         return new Promise((resolve, reject) => {
@@ -72,6 +76,32 @@ export class ModuleBackends {
         this.running.delete(moduleId)
         backend.stopReason = reason
         backend.child.kill()
+    }
+
+    // Stops the backends of these modules, waits until their processes are gone, so that nothing
+    // holds their files open, and keeps them stopped while task runs, like an import replacing their
+    // data folders. A call in the meantime waits for task and then starts its backend again.
+    async whileStopped<T>(moduleIds: readonly string[], reason: string, task: () => Promise<T>): Promise<T> {
+        // One task at a time for a module. Nothing waits between the last check and the pause.
+        while (moduleIds.some((id) => this.paused.has(id))) await Promise.all(moduleIds.map((id) => this.paused.get(id)))
+        let resume!: () => void
+        const pause = new Promise<void>((resolve) => (resume = resolve))
+        for (const id of moduleIds) this.paused.set(id, pause)
+        try {
+            await Promise.all(moduleIds.map((id) => this.stopAndWait(id, reason)))
+            return await task()
+        } finally {
+            for (const id of moduleIds) this.paused.delete(id)
+            resume()
+        }
+    }
+
+    private stopAndWait(moduleId: string, reason: string): Promise<void> {
+        const backend = this.running.get(moduleId)
+        if (!backend) return Promise.resolve()
+        const exited = new Promise<void>((resolve) => backend.child.once('exit', () => resolve()))
+        this.stop(moduleId, reason)
+        return exited
     }
 
     private start(moduleId: string, backendPath: string): RunningBackend {

@@ -1,27 +1,40 @@
-import { expect, test, type ElectronApplication } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { cp, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { launchApp, userDataDir } from './app'
 
-// Makes the main process's save dialogs answer on their own, since a test cannot click a dialog of
-// the system. Each one answers with the next path, or as canceled for undefined, and counts itself.
-async function answerSaveDialogs(app: ElectronApplication, paths: (string | undefined)[]) {
-    await app.evaluate(({ dialog }, answers) => {
-        const state = globalThis as { saveDialogs?: number }
-        state.saveDialogs = 0
-        Object.assign(dialog, {
-            showSaveDialog: async () => {
-                const filePath = answers[state.saveDialogs!++]
-                return { canceled: filePath === null, filePath: filePath ?? '' }
-            },
-        })
-    }, paths.map((path) => path ?? null))
+// What the main process's dialogs answer, in order, since a test cannot click a dialog of the
+// system. A file dialog answers with a path, or as canceled for null, and a message box with the
+// index of its button.
+interface Answers {
+    save?: (string | null)[]
+    open?: (string | null)[]
+    message?: number[]
 }
 
-function saveDialogsShown(app: ElectronApplication): Promise<number> {
-    return app.evaluate(() => (globalThis as { saveDialogs?: number }).saveDialogs ?? 0)
+// Replaces the dialogs, which then count how many times each one showed.
+async function answerDialogs(app: ElectronApplication, answers: Answers) {
+    await app.evaluate(({ dialog }, { save, open, message }) => {
+        const shown = { save: 0, open: 0, message: 0 }
+        Object.assign(globalThis, { dialogsShown: shown })
+        Object.assign(dialog, {
+            showSaveDialog: async () => {
+                const filePath = save![shown.save++]
+                return { canceled: filePath === null, filePath: filePath ?? '' }
+            },
+            showOpenDialog: async () => {
+                const filePath = open![shown.open++]
+                return { canceled: filePath === null, filePaths: filePath === null ? [] : [filePath] }
+            },
+            showMessageBox: async () => ({ response: message![shown.message++], checkboxChecked: false }),
+        })
+    }, { save: answers.save ?? [], open: answers.open ?? [], message: answers.message ?? [] })
+}
+
+function dialogsShown(app: ElectronApplication): Promise<{ save: number; open: number; message: number }> {
+    return app.evaluate(() => (globalThis as unknown as { dialogsShown: { save: number; open: number; message: number } }).dialogsShown)
 }
 
 function indexOf(files: Record<string, Uint8Array>): unknown {
@@ -40,34 +53,43 @@ async function entryNames(database: Uint8Array): Promise<unknown[]> {
     }
 }
 
-test("the settings export one module's data or all of the app's into .rabbitdock files", async () => {
+// Opens the finance module in a throwaway profile, with the currency chosen and one expense.
+async function openFinanceWithRent(): Promise<{ app: ElectronApplication; window: Page }> {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
+    const app = await launchApp()
+    const window = await app.firstWindow()
+    await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+    await window.getByRole('combobox', { name: 'Currency' }).click()
+    await window.getByRole('option', { name: 'Brazilian Real (BRL)' }).click()
+    await addExpense(window, 'Rent')
+    return { app, window }
+}
+
+async function addExpense(window: Page, name: string) {
+    const form = window.getByRole('dialog')
+    await window.getByRole('button', { name: 'Add expense' }).click()
+    await form.getByLabel('Name').fill(name)
+    await form.getByLabel('Amount').fill('100')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toBeHidden()
+}
+
+test("the settings export one module's data or all of the app's into .rabbitdock files", async () => {
     const appVersion = JSON.parse(await readFile('package.json', 'utf8')).version
     const financeVersion = JSON.parse(await readFile(join('modules', 'finance', 'manifest.json'), 'utf8')).version
-    const app = await launchApp()
+    const { app, window } = await openFinanceWithRent()
     try {
-        const window = await app.firstWindow()
-        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
-        await window.getByRole('combobox', { name: 'Currency' }).click()
-        await window.getByRole('option', { name: 'Brazilian Real (BRL)' }).click()
-        const form = window.getByRole('dialog')
-        await window.getByRole('button', { name: 'Add expense' }).click()
-        await form.getByLabel('Name').fill('Rent')
-        await form.getByLabel('Amount').fill('1800')
-        await form.getByRole('button', { name: 'Save' }).click()
-        await expect(form).toBeHidden()
-
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         const settings = window.getByRole('dialog', { name: 'Settings' })
         await settings.getByRole('radio', { name: 'Dark' }).click()
         const status = settings.getByRole('status')
         const financeFile = test.info().outputPath('finance.rabbitdock')
         const allFile = test.info().outputPath('all.rabbitdock')
-        await answerSaveDialogs(app, [undefined, financeFile, allFile])
+        await answerDialogs(app, { save: [null, financeFile, allFile] })
 
         // A canceled save writes nothing and says nothing.
         await settings.getByRole('button', { name: 'Export Finance' }).click()
-        await expect.poll(() => saveDialogsShown(app)).toBe(1)
+        await expect.poll(async () => (await dialogsShown(app)).save).toBe(1)
         await expect(status).toBeEmpty()
 
         // One module's file holds its data and an index, and not the app's preferences.
@@ -86,6 +108,77 @@ test("the settings export one module's data or all of the app's into .rabbitdock
         expect(JSON.parse(strFromU8(all['preferences.json']!))).toEqual({ theme: 'dark' })
         expect(indexOf(all)).toMatchObject({ modules: [{ id: 'finance', name: 'Finance', version: financeVersion }], preferences: true })
         expect(await entryNames(all['module-data/finance/data.sqlite']!)).toEqual(['Rent'])
+
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test("the settings import one module's data or all of the app's, after a confirmation and a backup", async () => {
+    const { app, window } = await openFinanceWithRent()
+    try {
+        const settings = window.getByRole('dialog', { name: 'Settings' })
+        const status = settings.getByRole('status')
+        const names = window.getByRole('region', { name: 'Recurring expenses' }).getByRole('button', { name: /^Edit / })
+        const financeFile = test.info().outputPath('finance.rabbitdock')
+        const allFile = test.info().outputPath('all.rabbitdock')
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await settings.getByRole('radio', { name: 'Dark' }).click()
+        await answerDialogs(app, { save: [financeFile, allFile] })
+        await settings.getByRole('button', { name: 'Export Finance' }).click()
+        await expect(status).toHaveText(/^Exported Finance/)
+        await settings.getByRole('button', { name: 'Export all data' }).click()
+        await expect(status).toHaveText(/^Exported all data/)
+
+        // What changes after the export, which the imports replace.
+        await settings.getByRole('radio', { name: 'Light' }).click()
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await addExpense(window, 'Gym')
+        await expect(names).toHaveText(['Gym', 'Rent'])
+
+        // Canceling the confirmation, or the file, changes nothing.
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await answerDialogs(app, { open: [financeFile, null], message: [1] })
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect.poll(async () => (await dialogsShown(app)).message).toBe(1)
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect.poll(async () => (await dialogsShown(app)).open).toBe(2)
+        await expect(status).toBeEmpty()
+
+        // A module's import replaces its data, keeps a backup of what it replaced and starts the
+        // module's page again on the new data.
+        await answerDialogs(app, { open: [financeFile], message: [0] })
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect(status).toHaveText(new RegExp(`^Imported Finance from ${RegExp.escape(financeFile)}\\. What it replaced is in .+Before import [-\\d ]+\\.rabbitdock$`))
+        const backup = (await status.textContent())!.replace(/^.* What it replaced is in /, '')
+        expect(backup.startsWith(join(userDataDir(), 'backups'))).toBe(true)
+        expect(await entryNames(unzipSync(await readFile(backup))['module-data/finance/data.sqlite']!)).toEqual(['Rent', 'Gym'])
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await expect(names).toHaveText(['Rent'])
+
+        // All of the app's data also brings the theme it was exported with.
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+        await answerDialogs(app, { open: [allFile], message: [0] })
+        await settings.getByRole('button', { name: 'Import all data' }).click()
+        await expect(status).toHaveText(/^Imported all data from /)
+        await expect(settings.getByRole('radio', { name: 'Dark' })).toBeChecked()
+        await expect(window.locator('body')).toHaveCSS('background-color', 'rgb(27, 31, 36)')
+
+        // A file that is not a RabbitDock data file, or that has no data of the module, changes nothing.
+        const notAnArchive = test.info().outputPath('not.rabbitdock')
+        const otherModule = test.info().outputPath('other.rabbitdock')
+        await writeFile(notAnArchive, 'not a zip')
+        const index = { format: 1, app: '0.1.0', exportedAt: new Date().toISOString(), modules: [{ id: 'other' }], preferences: false }
+        await writeFile(otherModule, zipSync({ 'rabbitdock-export.json': strToU8(JSON.stringify(index)) }))
+        await answerDialogs(app, { open: [notAnArchive, otherModule] })
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect(status).toHaveText('Could not import Finance: This is not a RabbitDock data file')
+        await settings.getByRole('button', { name: 'Import Finance' }).click()
+        await expect(status).toHaveText('Could not import Finance: This file has no data of Finance')
+        expect((await dialogsShown(app)).message).toBe(0)
+        await settings.getByRole('button', { name: 'Done' }).click()
+        await expect(names).toHaveText(['Rent'])
 
         expect(await window.pageErrors()).toEqual([])
     } finally {

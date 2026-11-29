@@ -11,13 +11,19 @@ export interface Preferences {
 // the theme applies before the first window shows. A file that cannot be read gets a warning, while
 // a missing one is only the state before the first choice.
 export function readPreferences(file: string): Preferences {
-    let stored: unknown
     try {
-        stored = JSON.parse(readFileSync(file).toString())
+        return parsePreferences(readFileSync(file).toString())
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn(`Could not read ${file}, so the app uses its default preferences:`, error)
+        return { theme: 'system' }
     }
-    const theme = (stored as { theme?: unknown } | null | undefined)?.theme
+}
+
+// The preferences in the text of a preferences.json, like one in a .rabbitdock file, with the
+// default for each one it lacks or holds in a form the app does not know. Throws for text that is
+// not JSON.
+export function parsePreferences(text: string): Preferences {
+    const theme = (JSON.parse(text) as { theme?: unknown } | null)?.theme
     return { theme: isTheme(theme) ? theme : 'system' }
 }
 

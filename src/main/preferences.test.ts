@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { THEMES } from '../shared/theme'
-import { readPreferences, writePreferences } from './preferences'
+import { parsePreferences, readPreferences, writePreferences } from './preferences'
 
 const folders: string[] = []
 
@@ -44,5 +44,12 @@ describe('preferences', () => {
         expect(readPreferences(file)).toEqual({ theme: 'system' })
         expect(warn).toHaveBeenCalledOnce()
         expect(warn.mock.calls[0]![0]).toBe(`Could not read ${file}, so the app uses its default preferences:`)
+    })
+
+    it('reads the text of a preferences.json, and throws for text that is not JSON', () => {
+        expect(parsePreferences('{ "theme": "light" }')).toEqual({ theme: 'light' })
+        expect(parsePreferences('{ "theme": "blue" }')).toEqual({ theme: 'system' })
+        expect(parsePreferences('null')).toEqual({ theme: 'system' })
+        expect(() => parsePreferences('not json')).toThrow(SyntaxError)
     })
 })

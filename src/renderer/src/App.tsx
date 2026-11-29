@@ -2,6 +2,7 @@ import { cn } from 'cn'
 import { use, useState } from 'react'
 import symbolOnDark from '../../../brand/svg/rabbitdock-symbol-dark-small.svg'
 import symbol from '../../../brand/svg/rabbitdock-symbol-small.svg'
+import type { ImportResult } from '../../shared/modules'
 import type { Theme } from '../../shared/theme'
 import { AppSettings } from './AppSettings'
 import { Button } from '@/components/ui/button'
@@ -20,6 +21,8 @@ export function App() {
     const initialTheme = use(storedTheme)
     const [theme, setTheme] = useState(initialTheme)
     const [selectedId, setSelectedId] = useState(() => sessionStorage.getItem(SELECTED_MODULE) ?? undefined)
+    // Goes up after each import, so that the open module's page starts again on the new data.
+    const [imports, setImports] = useState(0)
     const selected = modules.find((module) => module.id === selectedId)
 
     function select(id: string) {
@@ -32,6 +35,11 @@ export function App() {
     function chooseTheme(value: Theme) {
         setTheme(value)
         window.rabbitdock.setTheme(value).catch((error: unknown) => console.error('Could not keep the theme:', error))
+    }
+
+    function imported(result: ImportResult) {
+        setTheme(result.theme)
+        setImports((count) => count + 1)
     }
 
     return (
@@ -69,13 +77,14 @@ export function App() {
                     </nav>
                 )}
                 <div className="mt-auto pt-4">
-                    <AppSettings modules={modules} theme={theme} onThemeChange={chooseTheme} />
+                    <AppSettings modules={modules} theme={theme} onThemeChange={chooseTheme} onImported={imported} />
                 </div>
             </aside>
             <main className="overflow-auto">
                 {selected ? (
-                    // The key gives each module its own page state and error boundary.
-                    <ModuleView key={selected.id} module={selected} />
+                    // The key gives each module its own page state and error boundary, and a new
+                    // one after an import.
+                    <ModuleView key={`${selected.id} ${imports}`} module={selected} />
                 ) : (
                     <p className="grid h-full place-items-center text-muted-foreground">
                         {modules.length === 0 ? 'No modules installed yet.' : 'Choose a module in the sidebar.'}

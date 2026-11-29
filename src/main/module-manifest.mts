@@ -29,6 +29,11 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
 // Tailwind only takes lowercase letters as a prefix.
 const CSS_PREFIX_PATTERN = /^[a-z]+$/
 
+// Whether a module could have this id, which also names its folders, like in a .rabbitdock file.
+export function isModuleId(value: unknown): value is string {
+    return typeof value === 'string' && ID_PATTERN.test(value) && !WINDOWS_RESERVED_NAME.test(value)
+}
+
 // Checks the parsed manifest.json of a module and throws with the reason when it is not valid.
 export function parseManifest(value: unknown): ModuleManifest {
     if (typeof value !== 'object' || value === null) throw new Error('the manifest is not an object')

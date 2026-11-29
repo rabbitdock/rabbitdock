@@ -29,6 +29,18 @@ export interface RabbitdockApi {
     // saves it there as a .rabbitdock file. Resolves with the file's path, or null when the save
     // was canceled.
     exportData(moduleId: string | null): Promise<string | null>
+    // Asks for a .rabbitdock file and, after a confirmation, replaces the data of one installed
+    // module, or of all of the app with null, with what the file holds, keeping a backup of what
+    // it replaces. Resolves with null when the file or the confirmation was canceled.
+    importData(moduleId: string | null): Promise<ImportResult | null>
+}
+
+export interface ImportResult {
+    // The file that was imported and the backup of what it replaced.
+    file: string
+    backup: string
+    // The app's theme after the import, which all of the app's data brings with it.
+    theme: Theme
 }
 
 export const LIST_MODULES_CHANNEL = 'modules:list'
@@ -37,3 +49,4 @@ export const MODULE_EVENT_CHANNEL = 'modules:event'
 export const GET_THEME_CHANNEL = 'theme:get'
 export const SET_THEME_CHANNEL = 'theme:set'
 export const EXPORT_DATA_CHANNEL = 'data:export'
+export const IMPORT_DATA_CHANNEL = 'data:import'

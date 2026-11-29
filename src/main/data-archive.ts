@@ -1,8 +1,10 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
-import { strToU8, zipSync, type Zippable } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import { isModuleId } from './module-manifest.mts'
 
 // A .rabbitdock file is a zip with this index at its root, the data folder of each module it holds
 // under module-data/<id>/, like in the profile, and the app's preferences.json when it holds all of
@@ -67,10 +69,11 @@ export async function buildArchive(source: ArchiveSource): Promise<Uint8Array> {
 }
 
 // The ids of the modules that have a data folder, installed or not, so that all of the app's data
-// also holds what a module that is no longer installed left behind.
+// also holds what a module that is no longer installed left behind. Folders whose name no module
+// can have, like those an import works in, are left out.
 export async function moduleDataFolders(moduleDataDir: string): Promise<string[]> {
     try {
-        return (await readdir(moduleDataDir, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+        return (await readdir(moduleDataDir, { withFileTypes: true })).filter((entry) => entry.isDirectory() && isModuleId(entry.name)).map((entry) => entry.name)
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
         throw error
@@ -137,4 +140,146 @@ async function readIfThere(file: string): Promise<Uint8Array | undefined> {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
         throw error
     }
+}
+
+// A file that cannot be imported, with a message for the person who chose it.
+export class ArchiveError extends Error {}
+
+const NOT_AN_ARCHIVE = 'This is not a RabbitDock data file'
+
+// Up to 2 GiB unpacked, which the sizes in the zip say before anything is unpacked, so a file that
+// would fill the memory is refused first.
+const MAX_UNPACKED_SIZE = 2 ** 31
+
+// What a .rabbitdock file holds, with each module's files by their path in its data folder.
+export interface ArchiveContents {
+    index: ArchiveIndex
+    modules: Map<string, Map<string, Uint8Array>>
+    preferences: Uint8Array | undefined
+}
+
+// Reads a .rabbitdock file and checks everything in it before an import touches the profile. Every
+// module the index lists gets its files, none for a module that had no data, and a file holds
+// nothing else, so no path in it can leave the folder it goes to.
+export function readArchive(content: Uint8Array, maxSize = MAX_UNPACKED_SIZE): ArchiveContents {
+    const files = unpack(content, maxSize)
+    const index = parseIndex(files[ARCHIVE_INDEX])
+    const modules = new Map(index.modules.map((module) => [module.id, new Map<string, Uint8Array>()]))
+    let preferences: Uint8Array | undefined
+    for (const [name, data] of Object.entries(files)) {
+        if (name === ARCHIVE_INDEX) continue
+        if (name === 'preferences.json') {
+            if (parseJson(data) === NOT_JSON) throw new ArchiveError(NOT_AN_ARCHIVE)
+            preferences = data
+            continue
+        }
+        const match = /^module-data\/([^/]+)\/(.*)$/.exec(name)
+        const folder = modules.get(match?.[1] as string)
+        // Other zip programs also write a folder as an entry of its own, which brings nothing.
+        if (folder && name.endsWith('/')) continue
+        if (!folder || !isSafePath(match![2]!)) throw new ArchiveError(`This file holds ${name}, which a RabbitDock data file does not have`)
+        folder.set(match![2]!, data)
+    }
+    return { index, modules, preferences }
+}
+
+// Replaces a module's data folder with these files, or removes it for null. The new folder is
+// written beside the old one first and swapped in with renames, which leaves either folder whole.
+// A crash between the renames leaves the old data in .replaced-<id>, until the next import there,
+// and the backup that comes before every import also holds it. A folder that cannot move, like one
+// with a file open in it on Windows, stops the import with the old folder in place.
+export async function replaceModuleData(moduleDataDir: string, id: string, files: Map<string, Uint8Array> | null): Promise<void> {
+    const target = join(moduleDataDir, id)
+    const incoming = join(moduleDataDir, `.importing-${id}`)
+    const outgoing = join(moduleDataDir, `.replaced-${id}`)
+    await rm(incoming, { recursive: true, force: true })
+    await rm(outgoing, { recursive: true, force: true })
+    if (files) {
+        // A module without files still gets its folder, as an empty one.
+        await mkdir(incoming, { recursive: true })
+        for (const [path, data] of files) {
+            await mkdir(dirname(join(incoming, path)), { recursive: true })
+            await writeFile(join(incoming, path), data)
+        }
+    }
+    if (existsSync(target)) await rename(target, outgoing)
+    if (files) await rename(incoming, target)
+    await rm(outgoing, { recursive: true, force: true })
+}
+
+// The name of the backup an import makes, like "Before import 2026-11-29 07-31-05.rabbitdock",
+// which sorts by when it was made.
+export function backupFileName(now: Date): string {
+    const [date, time] = [
+        [now.getFullYear(), now.getMonth() + 1, now.getDate()],
+        [now.getHours(), now.getMinutes(), now.getSeconds()],
+    ].map((parts) => parts.map((part) => String(part).padStart(2, '0')).join('-'))
+    return `Before import ${date} ${time}.${ARCHIVE_EXTENSION}`
+}
+
+// Deletes all but the most recent backups an import made in dir, and nothing else there.
+export async function keepRecentBackups(dir: string, count: number): Promise<void> {
+    const backups = (await readdir(dir)).filter((name) => /^Before import .*\.rabbitdock$/.test(name))
+    // NTFS, where Stryker runs, already lists names in order, unlike ext4 on Linux.
+    // Stryker disable next-line CallExpression,MethodExpression
+    backups.sort()
+    for (const name of backups.slice(0, -count)) await rm(join(dir, name))
+}
+
+// The files in a zip, by their full path. The sizes the zip declares are read first, without
+// unpacking anything, so a file too large to unpack is refused before it is.
+function unpack(content: Uint8Array, maxSize: number): Record<string, Uint8Array> {
+    let size = 0
+    let files: Record<string, Uint8Array> | undefined
+    try {
+        unzipSync(content, {
+            filter: (file) => {
+                size += file.originalSize
+                return false
+            },
+        })
+        files = size <= maxSize ? unzipSync(content) : undefined
+    } catch {
+        throw new ArchiveError(NOT_AN_ARCHIVE)
+    }
+    if (!files) throw new ArchiveError('This file is too large to import')
+    return files
+}
+
+function parseIndex(content: Uint8Array | undefined): ArchiveIndex {
+    // Not JSON, null or anything but an object has none of these properties.
+    const index = parseJson(content) as Partial<ArchiveIndex> | null
+    if (typeof index?.format === 'number' && index.format > ARCHIVE_FORMAT) {
+        throw new ArchiveError('This file comes from a newer version of RabbitDock, which this one cannot read')
+    }
+    const modules = index?.modules
+    const valid =
+        index?.format === ARCHIVE_FORMAT &&
+        typeof index.app === 'string' &&
+        typeof index.exportedAt === 'string' &&
+        !Number.isNaN(Date.parse(index.exportedAt)) &&
+        typeof index.preferences === 'boolean' &&
+        Array.isArray(modules) &&
+        modules.every((module) => isModuleId((module as { id?: unknown } | null)?.id)) &&
+        new Set(modules.map((module) => module.id)).size === modules.length
+    if (!valid) throw new ArchiveError(NOT_AN_ARCHIVE)
+    return index as ArchiveIndex
+}
+
+// What parseJson returns for data that is not JSON, which no JSON text can stand for.
+const NOT_JSON = Symbol('not JSON')
+
+function parseJson(data: Uint8Array | undefined): unknown {
+    try {
+        return JSON.parse(strFromU8(data!))
+    } catch {
+        return NOT_JSON
+    }
+}
+
+// A path inside a module's folder that can only name a file there, on Windows and on Linux. No part
+// may be empty or hold a character Windows does not allow, and none may end with a dot, which also
+// rules out . and .., or a space, which Windows drops.
+function isSafePath(path: string): boolean {
+    return path.split('/').every((part) => part !== '' && !/[\\:*?"<>|\p{Cc}]/u.test(part) && !/[. ]$/.test(part))
 }
