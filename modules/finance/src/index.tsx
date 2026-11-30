@@ -6,15 +6,29 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Entry, Kind, Settings } from './entries'
 import { EntryForm } from './entry-form'
 import { EntrySection } from './entry-section'
+import { InvestmentsPage } from './investments-page'
 import { money } from './money'
 import { Preferences } from './preferences'
 import { Summary } from './summary'
 
-// Sums up the income and the recurring expenses and lists each of them, in the currency and the
-// format chosen in the settings, which the first visit asks for before anything else. An entry
-// opens in a dialog for editing.
+// The two pages of Finance, which the tabs under its title show one at a time.
+const TABS = [
+    { id: 'budget', label: 'Budget' },
+    { id: 'investments', label: 'Investments' },
+] as const
+type Tab = (typeof TABS)[number]['id']
+
+// The tab survives a reload of the window, like the module chosen in the sidebar, see modules.ts in
+// the app. The storage lasts as long as the window.
+const TAB_KEY = 'rabbitdock.finance.tab'
+
+// Sums up the income and the recurring expenses and lists each of them, or follows the investments,
+// in the currency and the format chosen in the settings, which the first visit asks for before
+// anything else. An entry opens in a dialog for editing.
 export default function FinancePage({ backend, locale: systemLocale }: ModulePageProps) {
     const welcomeId = useId()
+    const tabsId = useId()
+    const [tab, setTab] = useState<Tab>(() => (sessionStorage.getItem(TAB_KEY) === 'investments' ? 'investments' : 'budget'))
     const [settings, setSettings] = useState<Settings>()
     const [entries, setEntries] = useState<Entry[]>()
     const [error, setError] = useState('')
@@ -67,6 +81,11 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
         // Only when the focus left with the control, so that it never moves away from where it is.
         if (document.activeElement === document.body) settingsButton.current?.focus()
     }, [settings?.currency])
+
+    function chooseTab(next: Tab) {
+        sessionStorage.setItem(TAB_KEY, next)
+        setTab(next)
+    }
 
     const amounts = useMemo(() => (settings?.currency ? money(settings.currency, settings.locale ?? systemLocale) : undefined), [settings, systemLocale])
 
@@ -141,17 +160,57 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
             )}
             {entries && amounts && (
                 <>
-                    {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} locale={settings?.locale ?? systemLocale} />}
-                    <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} onToggle={toggle} />
-                    <EntrySection
-                        title="Recurring expenses"
-                        addLabel="Add expense"
-                        emptyText="No recurring expenses yet."
-                        entries={expenses}
-                        money={amounts}
-                        onOpen={openFor('expense')}
-                        onToggle={toggle}
-                    />
+                    {/* Tabs as the keyboard expects them, one stop for the list, whose arrows move
+                        between the tabs, each of which shows its page at once. */}
+                    <div role="tablist" aria-label="Finance" className="fin:-mt-2 fin:flex fin:gap-5 fin:border-b fin:border-border">
+                        {TABS.map((item, index) => {
+                            const current = tab === item.id
+                            return (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    role="tab"
+                                    id={`${tabsId}-${item.id}`}
+                                    aria-selected={current}
+                                    aria-controls={`${tabsId}-panel`}
+                                    tabIndex={current ? 0 : -1}
+                                    className={`fin:-mb-px fin:border-b-2 fin:pb-2 fin:text-sm fin:font-medium fin:transition-colors fin:focus-visible:rounded-sm fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${current ? ' fin:border-foreground fin:text-foreground' : ' fin:border-transparent fin:text-muted-foreground fin:hover:text-foreground'}`}
+                                    onClick={() => chooseTab(item.id)}
+                                    onKeyDown={(event) => {
+                                        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+                                        if (step === 0) return
+                                        event.preventDefault()
+                                        const next = TABS[(index + step + TABS.length) % TABS.length]!
+                                        chooseTab(next.id)
+                                        document.getElementById(`${tabsId}-${next.id}`)?.focus()
+                                    }}
+                                >
+                                    {item.label}
+                                </button>
+                            )
+                        })}
+                    </div>
+                    {/* One column that may get narrower than a list, like the page's own, so the
+                        list scrolls on its own. */}
+                    <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`} className="fin:grid fin:grid-cols-1 fin:gap-6">
+                        {tab === 'budget' ? (
+                            <>
+                                {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} locale={settings?.locale ?? systemLocale} />}
+                                <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} onToggle={toggle} />
+                                <EntrySection
+                                    title="Recurring expenses"
+                                    addLabel="Add expense"
+                                    emptyText="No recurring expenses yet."
+                                    entries={expenses}
+                                    money={amounts}
+                                    onOpen={openFor('expense')}
+                                    onToggle={toggle}
+                                />
+                            </>
+                        ) : (
+                            <InvestmentsPage backend={backend} money={amounts} locale={settings?.locale ?? systemLocale} />
+                        )}
+                    </div>
                 </>
             )}
             {/* A click outside would close the dialog and lose what was typed, so only Escape and

@@ -1,5 +1,6 @@
 import type { Backend, SqlValue } from '@rabbitdock/contract'
 import { MAX_AMOUNT, MAX_MONTHS, type Entry, type EntryFields, type Kind, type Settings } from '../entries'
+import { isDate, today, type Balance, type Investment, type Movement, type MovementKind } from '../investments'
 import { FORMAT_LOCALES } from '../money'
 
 // Only ever appended, see BackendContext.database in the module contract, so they write their
@@ -7,7 +8,9 @@ import { FORMAT_LOCALES } from '../money'
 // and parseSettings for whatever else may write rows one day. AUTOINCREMENT keeps the id of a
 // deleted entry from going to a new one while a page may still hold it. The settings are one row,
 // which does not exist until the currency is chosen, and a locale of NULL follows the system's. An
-// excluded entry stays in its list, out of the totals.
+// excluded entry stays in its list, out of the totals. An investment has one balance a day at most,
+// and its balances and movements go with it. A date is a day that exists, written YYYY-MM-DD, which
+// date() gives back as it is, and gives back otherwise, or not at all, for a day that does not.
 const MIGRATIONS = [
     `CREATE TABLE entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,13 +25,33 @@ const MIGRATIONS = [
         currency TEXT NOT NULL CHECK (currency GLOB '[A-Z][A-Z][A-Z]'),
         locale TEXT CHECK (locale <> '')
     ) STRICT`,
+    `CREATE TABLE investments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL CHECK (trim(name) <> '')
+    ) STRICT;
+    CREATE TABLE balances (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        investment_id INTEGER NOT NULL REFERENCES investments (id) ON DELETE CASCADE,
+        date TEXT NOT NULL CHECK (date(date) IS date),
+        amount INTEGER NOT NULL CHECK (amount >= 0 AND amount <= 100000000000000),
+        UNIQUE (investment_id, date)
+    ) STRICT;
+    CREATE TABLE movements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        investment_id INTEGER NOT NULL REFERENCES investments (id) ON DELETE CASCADE,
+        date TEXT NOT NULL CHECK (date(date) IS date),
+        kind TEXT NOT NULL CHECK (kind IN ('contribution', 'withdrawal')),
+        amount INTEGER NOT NULL CHECK (amount > 0 AND amount <= 100000000000000)
+    ) STRICT;
+    CREATE INDEX movements_by_investment ON movements (investment_id, date)`,
 ]
 
 const COLUMNS = 'id, kind, name, amount, months, excluded'
 const KINDS: readonly Kind[] = ['income', 'expense']
 
-// Keeps the income, the recurring expenses and the settings. Everything the page sends gets checked
-// here, before it reaches the database, whose data has to outlive any bug in the page.
+// Keeps the income, the recurring expenses, the investments and the settings. Everything the page
+// sends gets checked here, before it reaches the database, whose data has to outlive any bug in the
+// page.
 const backend: Backend = ({ database }) => {
     const db = database(MIGRATIONS)
     const all = db.prepare(`SELECT ${COLUMNS} FROM entries ORDER BY id`)
@@ -40,6 +63,19 @@ const backend: Backend = ({ database }) => {
     const writeSettings = db.prepare(
         'INSERT INTO settings (id, currency, locale) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET currency = excluded.currency, locale = excluded.locale',
     )
+    const investmentRows = db.prepare('SELECT id, name FROM investments ORDER BY id')
+    const balanceRows = db.prepare('SELECT id, investment_id, date, amount FROM balances ORDER BY date')
+    const movementRows = db.prepare('SELECT id, investment_id, date, kind, amount FROM movements ORDER BY date, id')
+    const insertInvestment = db.prepare('INSERT INTO investments (name) VALUES (?) RETURNING id, name')
+    const renameInvestment = db.prepare('UPDATE investments SET name = ? WHERE id = ? RETURNING id, name')
+    const removeInvestment = db.prepare('DELETE FROM investments WHERE id = ?')
+    const findInvestment = db.prepare('SELECT id FROM investments WHERE id = ?')
+    const upsertBalance = db.prepare(
+        'INSERT INTO balances (investment_id, date, amount) VALUES (?, ?, ?) ON CONFLICT (investment_id, date) DO UPDATE SET amount = excluded.amount RETURNING id, date, amount',
+    )
+    const updateBalance = db.prepare('UPDATE balances SET date = ?, amount = ? WHERE id = ? RETURNING id, date, amount')
+    const sameDay = db.prepare('SELECT id FROM balances WHERE investment_id = (SELECT investment_id FROM balances WHERE id = ?) AND date = ? AND id <> ?')
+    const removeBalance = db.prepare('DELETE FROM balances WHERE id = ?')
     return {
         // Null for both until the currency is chosen.
         settings(): Settings {
@@ -79,6 +115,59 @@ const backend: Backend = ({ database }) => {
             const id = parseId(params)
             if (remove.run(id).changes === 0) throw new Error(`There is no entry ${id}`)
         },
+        // Each with its balances and movements, by date.
+        investments(): Investment[] {
+            const balances = balanceRows.all()
+            const movements = movementRows.all()
+            return investmentRows.all().map((row) => {
+                const id = Number(row['id'])
+                return {
+                    id,
+                    name: String(row['name']),
+                    balances: balances.filter((balance) => balance['investment_id'] === id).map(toBalance),
+                    movements: movements.filter((movement) => movement['investment_id'] === id).map(toMovement),
+                }
+            })
+        },
+        // Takes the name.
+        createInvestment(params): Investment {
+            const row = insertInvestment.get(parseInvestmentName(params))!
+            return { id: Number(row['id']), name: String(row['name']), balances: [], movements: [] }
+        },
+        // Takes the id and the name.
+        renameInvestment(params) {
+            const id = parseId((params as { id?: unknown } | null)?.id, 'An investment id')
+            const row = renameInvestment.get(parseInvestmentName(params), id)
+            if (!row) throw new Error(`There is no investment ${id}`)
+            return { id, name: String(row['name']) }
+        },
+        // Takes the id, and removes its balances and movements with it.
+        deleteInvestment(params) {
+            const id = parseId(params, 'An investment id')
+            if (removeInvestment.run(id).changes === 0) throw new Error(`There is no investment ${id}`)
+        },
+        // Takes the investment's id, the date and the amount, and replaces the balance of that day,
+        // when there is one.
+        setBalance(params): Balance {
+            const id = parseId((params as { investmentId?: unknown } | null)?.investmentId, 'An investment id')
+            const { date, amount } = parseBalance(params)
+            if (!findInvestment.get(id)) throw new Error(`There is no investment ${id}`)
+            return toBalance(upsertBalance.get(id, date, amount)!)
+        },
+        // Takes the balance's id, the date and the amount, whose day must have no other balance.
+        updateBalance(params): Balance {
+            const id = parseId((params as { id?: unknown } | null)?.id, 'A balance id')
+            const { date, amount } = parseBalance(params)
+            if (sameDay.get(id, date, id)) throw new Error(`There is already a balance on ${date}`)
+            const row = updateBalance.get(date, amount, id)
+            if (!row) throw new Error(`There is no balance ${id}`)
+            return toBalance(row)
+        },
+        // Takes the balance's id.
+        deleteBalance(params) {
+            const id = parseId(params, 'A balance id')
+            if (removeBalance.run(id).changes === 0) throw new Error(`There is no balance ${id}`)
+        },
     }
 }
 
@@ -107,9 +196,25 @@ function parseKind(kind: unknown): Kind {
     return kind as Kind
 }
 
-function parseId(id: unknown): number {
-    if (!isWholeNumber(id) || id <= 0) throw new Error('An entry id must be a whole number above zero')
+function parseId(id: unknown, what = 'An entry id'): number {
+    if (!isWholeNumber(id) || id <= 0) throw new Error(`${what} must be a whole number above zero`)
     return id
+}
+
+function parseInvestmentName(params: unknown): string {
+    const { name } = (params ?? {}) as Record<string, unknown>
+    if (typeof name !== 'string' || name.trim() === '') throw new Error('An investment needs a name')
+    return name.trim()
+}
+
+// A balance of zero is an investment whose money all came out.
+function parseBalance(params: unknown): Pick<Balance, 'date' | 'amount'> {
+    const { date, amount } = (params ?? {}) as Record<string, unknown>
+    if (!isDate(date) || date > today()) throw new Error('The date must be a day that exists, up to today, written like 2026-11-29')
+    if (!isWholeNumber(amount) || amount < 0 || amount > MAX_AMOUNT) {
+        throw new Error(`The balance must be a whole number of ten-thousandths of the currency, from zero up to ${MAX_AMOUNT}`)
+    }
+    return { date, amount }
 }
 
 // Number.isSafeInteger, which refuses anything that is not a number, with the type guard that
@@ -120,6 +225,14 @@ function isWholeNumber(value: unknown): value is number {
 
 function values(fields: EntryFields): SqlValue[] {
     return [fields.name, fields.amount, fields.months]
+}
+
+function toBalance(row: Record<string, SqlValue>): Balance {
+    return { id: Number(row['id']), date: String(row['date']), amount: Number(row['amount']) }
+}
+
+function toMovement(row: Record<string, SqlValue>): Movement {
+    return { id: Number(row['id']), date: String(row['date']), kind: row['kind'] as MovementKind, amount: Number(row['amount']) }
 }
 
 function toEntry(row: Record<string, SqlValue>): Entry {

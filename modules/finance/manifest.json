@@ -1,8 +1,8 @@
 {
     "id": "finance",
     "name": "Finance",
-    "description": "Manage income and recurring expenses.",
-    "version": "0.1.1",
+    "description": "Manage income, recurring expenses and investments.",
+    "version": "0.2.0",
     "contract": 1,
     "cssPrefix": "fin"
 }

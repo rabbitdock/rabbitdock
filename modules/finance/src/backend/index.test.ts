@@ -5,6 +5,7 @@ import type { SqlValue } from '@rabbitdock/contract'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openModuleDatabase, type ModuleDatabase } from '../../../../src/main/module-database'
 import { MAX_AMOUNT, type Entry, type EntryFields, type Kind } from '../entries'
+import { today, type Balance, type Investment } from '../investments'
 import backend from './index'
 
 const folders = new Set<string>()
@@ -90,9 +91,9 @@ describe('the finance backend', () => {
         const { call } = await start()
         await expect(call('update', { id: 7, ...netflix })).rejects.toThrow('There is no entry 7')
         await expect(call('remove', 7)).rejects.toThrow('There is no entry 7')
-        await expect(call('remove', '7')).rejects.toThrow('whole number above zero')
-        await expect(call('remove', 0)).rejects.toThrow('whole number above zero')
-        await expect(call('update', null)).rejects.toThrow('whole number above zero')
+        await expect(call('remove', '7')).rejects.toThrow('An entry id must be a whole number above zero')
+        await expect(call('remove', 0)).rejects.toThrow('An entry id must be a whole number above zero')
+        await expect(call('update', null)).rejects.toThrow('An entry id must be a whole number above zero')
     })
 
     it('refuses an entry that is not an object', async () => {
@@ -195,5 +196,171 @@ describe('the finance backend', () => {
             expect(() => insert.run(...row), JSON.stringify(row)).toThrow('CHECK constraint failed')
         }
         expect(insert.run(1, 'BRL', 'pt-BR').changes).toBe(1)
+    })
+})
+// A day before today, which a balance can have.
+function daysAgo(days: number): string {
+    const date = new Date()
+    date.setDate(date.getDate() - days)
+    return today(date)
+}
+
+describe('the investments of the finance backend', () => {
+    it('creates investments, lists them with their balances by date and still has them after a restart', async () => {
+        const { folder, call } = await start()
+        const cdb = (await call('createInvestment', { name: '  CDB ' })) as Investment
+        expect(cdb).toEqual({ id: 1, name: 'CDB', balances: [], movements: [] })
+        const other = (await call('createInvestment', { name: 'Tesouro' })) as Investment
+        await call('setBalance', { investmentId: cdb.id, date: daysAgo(1), amount: 100_050_000 })
+        await call('setBalance', { investmentId: cdb.id, date: daysAgo(3), amount: 100_000_000 })
+        await call('setBalance', { investmentId: other.id, date: daysAgo(2), amount: 50_000_000 })
+        const again = await start(folder)
+        expect(await again.call('investments')).toEqual([
+            {
+                ...cdb,
+                balances: [
+                    { id: 2, date: daysAgo(3), amount: 100_000_000 },
+                    { id: 1, date: daysAgo(1), amount: 100_050_000 },
+                ],
+            },
+            { ...other, balances: [{ id: 3, date: daysAgo(2), amount: 50_000_000 }] },
+        ])
+    })
+
+    it('renames an investment and deletes it with its balances, never giving its id to a new one', async () => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        await call('setBalance', { investmentId: id, date: daysAgo(1), amount: 1 })
+        expect(await call('renameInvestment', { id, name: ' CDB ' })).toEqual({ id, name: 'CDB' })
+        await call('deleteInvestment', id)
+        expect(await call('investments')).toEqual([])
+        expect(opened[0]!.prepare('SELECT count(*) AS balances FROM balances').get()).toEqual({ balances: 0 })
+        expect(((await call('createInvestment', { name: 'CDB' })) as Investment).id).toBe(id + 1)
+    })
+
+    it('refuses an investment without a name, and one that does not exist', async () => {
+        const { call } = await start()
+        for (const params of [null, {}, { name: '   ' }, { name: 5 }]) await expect(call('createInvestment', params)).rejects.toThrow('An investment needs a name')
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        await expect(call('renameInvestment', { id, name: '' })).rejects.toThrow('An investment needs a name')
+        await expect(call('renameInvestment', { id: id + 1, name: 'Other' })).rejects.toThrow(`There is no investment ${id + 1}`)
+        await expect(call('deleteInvestment', id + 1)).rejects.toThrow(`There is no investment ${id + 1}`)
+        for (const bad of [0, 1.5, '1', null]) {
+            await expect(call('renameInvestment', { id: bad, name: 'Other' })).rejects.toThrow('An investment id must be a whole number above zero')
+            await expect(call('deleteInvestment', bad)).rejects.toThrow('An investment id must be a whole number above zero')
+            await expect(call('setBalance', { investmentId: bad, date: daysAgo(1), amount: 1 })).rejects.toThrow('An investment id must be a whole number above zero')
+        }
+        await expect(call('renameInvestment', null)).rejects.toThrow('An investment id must be')
+        await expect(call('setBalance', null)).rejects.toThrow('An investment id must be')
+        expect(await call('investments')).toEqual([{ id, name: 'CDB', balances: [], movements: [] }])
+    })
+
+    it('keeps one balance a day, which a new one for the same day replaces', async () => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        const first = (await call('setBalance', { investmentId: id, date: today(), amount: 100_000_000 })) as Balance
+        expect(first).toEqual({ id: 1, date: today(), amount: 100_000_000 })
+        expect(await call('setBalance', { investmentId: id, date: today(), amount: 100_050_000 })).toEqual({ ...first, amount: 100_050_000 })
+        expect(((await call('investments')) as Investment[])[0]!.balances).toEqual([{ ...first, amount: 100_050_000 }])
+    })
+
+    it('takes a balance of zero, of the largest amount, and of any day up to today', async () => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        expect(await call('setBalance', { investmentId: id, date: '2000-02-29', amount: 0 })).toMatchObject({ amount: 0 })
+        expect(await call('setBalance', { investmentId: id, date: today(), amount: MAX_AMOUNT })).toMatchObject({ amount: MAX_AMOUNT })
+    })
+
+    it.each([
+        ['no date', { amount: 1 }, 'The date must be a day that exists'],
+        ['a day that does not exist', { date: '2026-02-30', amount: 1 }, 'The date must be a day that exists'],
+        ['a date written another way', { date: '30/11/2026', amount: 1 }, 'The date must be a day that exists'],
+        ['a day after today', { date: daysAgo(-1), amount: 1 }, 'up to today'],
+        ['no amount', { date: daysAgo(1) }, 'The balance must be a whole number'],
+        ['a negative amount', { date: daysAgo(1), amount: -1 }, 'The balance must be a whole number'],
+        ['an amount above the limit', { date: daysAgo(1), amount: MAX_AMOUNT + 1 }, 'from zero up to'],
+        ['an amount with a fraction', { date: daysAgo(1), amount: 1.5 }, 'The balance must be a whole number'],
+        ['an amount as text', { date: daysAgo(1), amount: '1' }, 'The balance must be a whole number'],
+    ])('refuses to set or update a balance with %s', async (_name, fields, message) => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        await expect(call('setBalance', { ...fields, investmentId: id })).rejects.toThrow(message)
+        const balance = (await call('setBalance', { investmentId: id, date: daysAgo(1), amount: 1 })) as Balance
+        await expect(call('updateBalance', { ...fields, id: balance.id })).rejects.toThrow(message)
+        expect(((await call('investments')) as Investment[])[0]!.balances).toEqual([balance])
+    })
+
+    it('refuses a balance for an investment that does not exist', async () => {
+        const { call } = await start()
+        await expect(call('setBalance', { investmentId: 7, date: daysAgo(1), amount: 1 })).rejects.toThrow('There is no investment 7')
+    })
+
+    it('moves a balance to another day and changes its amount, unless that day has a balance already', async () => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        const other = (await call('createInvestment', { name: 'Other' })) as Investment
+        const older = (await call('setBalance', { investmentId: id, date: daysAgo(3), amount: 1 })) as Balance
+        const newer = (await call('setBalance', { investmentId: id, date: daysAgo(1), amount: 2 })) as Balance
+        // The same day in another investment is no obstacle, nor is the balance's own day.
+        await call('setBalance', { investmentId: other.id, date: daysAgo(2), amount: 9 })
+        expect(await call('updateBalance', { id: older.id, date: daysAgo(2), amount: 3 })).toEqual({ id: older.id, date: daysAgo(2), amount: 3 })
+        expect(await call('updateBalance', { id: older.id, date: daysAgo(2), amount: 4 })).toEqual({ id: older.id, date: daysAgo(2), amount: 4 })
+        await expect(call('updateBalance', { id: older.id, date: newer.date, amount: 5 })).rejects.toThrow(`There is already a balance on ${newer.date}`)
+        await expect(call('updateBalance', { id: 99, date: daysAgo(5), amount: 5 })).rejects.toThrow('There is no balance 99')
+        for (const bad of [0, 1.5, '1']) await expect(call('updateBalance', { id: bad, date: daysAgo(5), amount: 5 })).rejects.toThrow('A balance id must be a whole number above zero')
+        await expect(call('updateBalance', null)).rejects.toThrow('A balance id must be')
+        expect(((await call('investments')) as Investment[])[0]!.balances).toEqual([
+            { id: older.id, date: daysAgo(2), amount: 4 },
+            newer,
+        ])
+    })
+
+    it('deletes a balance', async () => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        const balance = (await call('setBalance', { investmentId: id, date: daysAgo(1), amount: 1 })) as Balance
+        await call('deleteBalance', balance.id)
+        expect(((await call('investments')) as Investment[])[0]!.balances).toEqual([])
+        await expect(call('deleteBalance', balance.id)).rejects.toThrow(`There is no balance ${balance.id}`)
+        await expect(call('deleteBalance', 'one')).rejects.toThrow('A balance id must be a whole number above zero')
+    })
+
+    it('has tables that refuse the same rows, in case something else writes to them', async () => {
+        await start()
+        const db = opened[0]!
+        expect(() => db.prepare("INSERT INTO investments (name) VALUES (' ')").run()).toThrow('CHECK constraint failed')
+        db.prepare("INSERT INTO investments (name) VALUES ('CDB')").run()
+        const balance = db.prepare('INSERT INTO balances (investment_id, date, amount) VALUES (?, ?, ?)')
+        for (const row of [[1, '2026-02-30', 1], [1, '2026-13-01', 1], [1, '2026-1-01', 1], [1, '2026-11-29 10:00', 1], [1, '2026-11-29', -1], [1, '2026-11-29', MAX_AMOUNT + 1]] as SqlValue[][]) {
+            expect(() => balance.run(...row), JSON.stringify(row)).toThrow('CHECK constraint failed')
+        }
+        expect(() => balance.run(2, '2026-11-29', 1)).toThrow('FOREIGN KEY constraint failed')
+        expect(balance.run(1, '2026-11-29', 0).changes).toBe(1)
+        expect(() => balance.run(1, '2026-11-29', 5)).toThrow('UNIQUE constraint failed')
+        const movement = db.prepare('INSERT INTO movements (investment_id, date, kind, amount) VALUES (?, ?, ?, ?)')
+        for (const row of [[1, '2026-02-30', 'contribution', 1], [1, '2026-11-29', 'deposit', 1], [1, '2026-11-29', 'withdrawal', 0], [1, '2026-11-29', 'withdrawal', MAX_AMOUNT + 1]] as SqlValue[][]) {
+            expect(() => movement.run(...row), JSON.stringify(row)).toThrow('CHECK constraint failed')
+        }
+        expect(() => movement.run(2, '2026-11-29', 'contribution', 1)).toThrow('FOREIGN KEY constraint failed')
+        expect(movement.run(1, '2026-11-29', 'contribution', 1).changes).toBe(1)
+        expect(movement.run(1, '2026-11-29', 'withdrawal', MAX_AMOUNT).changes).toBe(1)
+    })
+
+    it('lists the movements of each investment by date, and deletes them with it', async () => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        const other = (await call('createInvestment', { name: 'Other' })) as Investment
+        const insert = opened[0]!.prepare('INSERT INTO movements (investment_id, date, kind, amount) VALUES (?, ?, ?, ?)')
+        insert.run(id, '2026-11-28', 'withdrawal', 10)
+        insert.run(id, '2026-11-27', 'contribution', 20)
+        insert.run(other.id, '2026-11-26', 'contribution', 30)
+        const [cdb, second] = (await call('investments')) as Investment[]
+        expect(cdb!.movements).toEqual([
+            { id: 2, date: '2026-11-27', kind: 'contribution', amount: 20 },
+            { id: 1, date: '2026-11-28', kind: 'withdrawal', amount: 10 },
+        ])
+        expect(second!.movements).toEqual([{ id: 3, date: '2026-11-26', kind: 'contribution', amount: 30 }])
+        await call('deleteInvestment', id)
+        expect(opened[0]!.prepare('SELECT count(*) AS movements FROM movements').get()).toEqual({ movements: 1 })
     })
 })

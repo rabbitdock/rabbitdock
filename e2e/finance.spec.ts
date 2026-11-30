@@ -210,6 +210,125 @@ test('editing an entry keeps its amount while its field stays as it was, also in
     }
 })
 
+// A day before today, as a date field takes it, and as the page writes it in Brazil.
+function daysAgo(days: number): string {
+    const date = new Date()
+    date.setDate(date.getDate() - days)
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-')
+}
+function inBrazil(date: string): string {
+    const [year, month, day] = date.split('-').map(Number) as [number, number, number]
+    return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.UTC(year, month - 1, day))
+}
+
+test('the finance module follows investments from the balance of each day, typed in', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await chooseFirst(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
+
+        // Two tabs, which the arrows move between, and the chosen one outlasts a reload.
+        const budget = window.getByRole('tab', { name: 'Budget' })
+        const investmentsTab = window.getByRole('tab', { name: 'Investments' })
+        await expect(budget).toHaveAttribute('aria-selected', 'true')
+        await budget.focus()
+        await window.keyboard.press('ArrowRight')
+        await expect(investmentsTab).toBeFocused()
+        await expect(investmentsTab).toHaveAttribute('aria-selected', 'true')
+        await expect(window.getByRole('tabpanel', { name: 'Investments' })).toContainText('No investments yet.')
+        await window.reload()
+        await expect(window.getByRole('tab', { name: 'Investments' })).toHaveAttribute('aria-selected', 'true')
+
+        const dialog = window.getByRole('dialog')
+        await window.getByRole('button', { name: 'Add investment' }).click()
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog.getByLabel('Name')).toHaveAccessibleDescription('Give it a name.')
+        await dialog.getByLabel('Name').fill('CDB')
+        await dialog.getByLabel('Name').press('Enter')
+        await expect(dialog).toBeHidden()
+        const row = window.getByRole('row', { name: /CDB/ })
+        await expect(row).toHaveText('CDBNoneNo balance yetNoneNoneUpdate balance')
+
+        // Updating the balance starts with the amount and today's date, and Enter saves.
+        const update = window.getByRole('button', { name: 'Update the balance of CDB' })
+        await update.click()
+        await expect(dialog.getByLabel('Balance')).toBeFocused()
+        await expect(dialog.getByLabel('Day')).toHaveValue(daysAgo(0))
+        await expect(dialog).toContainText("The balance in the bank's app, with that day's contributions and withdrawals already in it.")
+        await dialog.getByLabel('Day').fill(daysAgo(-1))
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog.getByLabel('Balance')).toHaveAccessibleDescription('Write the balance, like 10000,00.')
+        await expect(dialog.getByLabel('Day')).toHaveAccessibleDescription('The day cannot come after today.')
+        await dialog.getByLabel('Balance').fill('10.000,00')
+        await dialog.getByLabel('Day').fill(daysAgo(3))
+        await dialog.getByLabel('Balance').press('Enter')
+        await expect(dialog).toBeHidden()
+        await expect(update).toBeFocused()
+        await expect(row).toHaveText(`CDBR$ 10.000,00${inBrazil(daysAgo(3))}NoneNoneUpdate balance`)
+
+        // The first balance is where it starts, and the days skipped go to the next balance.
+        await update.click()
+        await dialog.getByLabel('Balance').fill('10.005,00')
+        await dialog.getByLabel('Balance').press('Enter')
+        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days+R$ 5,00Update balance`)
+
+        // Another balance for the same day replaces it, which the dialog says.
+        await update.click()
+        await expect(dialog).toContainText('It replaces the balance of R$ 10.005,00 that this day has.')
+        await dialog.getByLabel('Balance').fill('10.006,00')
+        await dialog.getByLabel('Balance').press('Enter')
+        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days+R$ 6,00Update balance`)
+
+        // Its own page lists its balances, newest first, which open for editing.
+        await window.getByRole('button', { name: 'CDB', exact: true }).click()
+        await expect(window.getByRole('heading', { name: 'CDB' })).toBeFocused()
+        const balances = window.getByRole('region', { name: 'Balances' }).getByRole('row')
+        await expect(balances).toHaveText(['DayBalanceReturn', `${inBrazil(daysAgo(0))}R$ 10.006,00+R$ 6,00 in 3 days`, `${inBrazil(daysAgo(3))}R$ 10.000,00Start`])
+        await expect(window.getByRole('group', { name: 'Total return' })).toContainText(`+R$ 6,00since ${inBrazil(daysAgo(3))}`)
+        await window.getByRole('button', { name: `Edit the balance of ${inBrazil(daysAgo(3))}` }).click()
+        await expect(dialog.getByLabel('Balance')).toHaveValue('10000,00')
+        await dialog.getByLabel('Day').fill(daysAgo(0))
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog.getByRole('alert')).toHaveText(`There is already a balance on ${daysAgo(0)}`)
+        await dialog.getByLabel('Day').fill(daysAgo(2))
+        await dialog.getByLabel('Balance').fill('9.990,00')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(balances).toHaveText(['DayBalanceReturn', `${inBrazil(daysAgo(0))}R$ 10.006,00+R$ 16,00 in 2 days`, `${inBrazil(daysAgo(2))}R$ 9.990,00Start`])
+        await window.getByRole('button', { name: `Edit the balance of ${inBrazil(daysAgo(0))}` }).click()
+        await dialog.getByRole('button', { name: 'Delete' }).click()
+        await dialog.getByRole('button', { name: 'Delete' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(balances).toHaveText(['DayBalanceReturn', `${inBrazil(daysAgo(2))}R$ 9.990,00Start`])
+
+        // Renamed, and then deleted with its balances, which goes back to the list.
+        await window.getByRole('button', { name: 'Edit', exact: true }).click()
+        await dialog.getByLabel('Name').fill('CDB 2027')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(window.getByRole('heading', { name: 'CDB 2027' })).toBeVisible()
+        await window.getByRole('button', { name: 'Edit', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Delete' }).click()
+        await expect(dialog).toContainText('Delete it with all of its balances?')
+        await dialog.getByRole('button', { name: 'Delete' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(window.getByText('No investments yet.')).toBeVisible()
+        await expect(window.getByRole('button', { name: 'Add investment' })).toBeFocused()
+
+        // In a narrow window the list scrolls on its own, and the page does not.
+        await window.getByRole('button', { name: 'Add investment' }).click()
+        await dialog.getByLabel('Name').fill('A long name for an investment, to fill its column')
+        await dialog.getByLabel('Name').press('Enter')
+        await expect(dialog).toBeHidden()
+        await window.setViewportSize({ width: 700, height: 900 })
+        expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
 test('the finance module sorts the expenses by the column whose header is clicked', async () => {
     await installFinance()
     const app = await launchApp()

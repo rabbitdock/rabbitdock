@@ -64,7 +64,7 @@ test('the first window offers the modules of the list, and the settings the rest
     try {
         const window = await app.firstWindow()
         const welcome = window.getByRole('region', { name: 'Welcome to RabbitDock' })
-        await expect(welcome.getByRole('listitem')).toHaveText(['FinanceManage income and recurring expenses.Install', 'HelloAn example module that the smoke tests load.Install'])
+        await expect(welcome.getByRole('listitem')).toHaveText(['FinanceManage income, recurring expenses and investments.Install', 'HelloAn example module that the smoke tests load.Install'])
         // Each icon comes from the list, which the app serves under its own origin.
         await expect(welcome.getByRole('listitem').locator('[data-icon="module"]')).toHaveCount(2)
         await expect(welcome.getByRole('listitem').first().locator('[data-icon="module"]')).toHaveCSS('mask-image', /rabbitdock:\/\/app\/catalog-icons\/finance\.svg/)
@@ -95,7 +95,7 @@ test('the first window offers the modules of the list, and the settings the rest
 
 test('the settings update a module to the newer version in the list, which keeps its data', async () => {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
-    const newer = await pack('finance', '0.2.0')
+    const newer = await pack('finance', '9.0.0')
     const server = await serve(
         new Map<string, string | Uint8Array>([
             ['catalog.json', signCatalog({ format: 1, modules: [newer.entry] }, privateKey)],
@@ -118,16 +118,16 @@ test('the settings update a module to the newer version in the list, which keeps
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         const settings = window.getByRole('dialog', { name: 'Settings' })
         await expect(settings.getByRole('region', { name: 'Available' })).toHaveCount(0)
-        await settings.getByRole('button', { name: 'Update to 0.2.0 (Finance)' }).click()
+        await settings.getByRole('button', { name: 'Update to 9.0.0 (Finance)' }).click()
         await expect(settings.getByRole('status')).toHaveText('Updating Finance…')
 
         // The page reloads on the same module, with the same data.
         await expect(settings).toBeHidden()
         await expect(window.getByRole('button', { name: 'Edit Rent' })).toBeVisible()
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
-        await expect(settings.getByRole('region', { name: 'Modules' }).getByRole('listitem')).toHaveText([/^Finance0\.2\.0Uninstall/])
+        await expect(settings.getByRole('region', { name: 'Modules' }).getByRole('listitem')).toHaveText([/^Finance9\.0\.0Uninstall/])
         const manifest = JSON.parse(await readFile(join(userDataDir(), 'modules', 'finance', 'manifest.json'), 'utf8')) as { version: string }
-        expect(manifest.version).toBe('0.2.0')
+        expect(manifest.version).toBe('9.0.0')
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()
