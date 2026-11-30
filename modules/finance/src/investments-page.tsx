@@ -4,8 +4,9 @@ import { ArrowLeftIcon, PlusIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { BalanceForm } from './balance-form'
 import { InvestmentForm } from './investment-form'
-import { formatDate, periods, totalReturn, type Balance, type Investment, type Period } from './investments'
+import { formatDate, monthReturn, periods, today, totalReturn, type Balance, type Investment, type Movement, type Period } from './investments'
 import type { Money } from './money'
+import { KIND_ITEMS, MovementForm } from './movement-form'
 
 // Like the lists of the budget, see entry-section.tsx.
 const CELL = 'fin:px-3 fin:py-2.5'
@@ -14,7 +15,10 @@ const SHORT_CELL = `${CELL} fin:w-36 fin:whitespace-nowrap`
 const ACTION_CELL = 'fin:w-0 fin:py-1.5 fin:pr-3 fin:pl-3 fin:whitespace-nowrap'
 
 // The dialog that is open, with what it works on.
-type OpenDialog = { kind: 'investment'; investment: Investment | null } | { kind: 'balance'; investment: Investment; balance: Balance | null }
+type OpenDialog =
+    | { kind: 'investment'; investment: Investment | null }
+    | { kind: 'balance'; investment: Investment; balance: Balance | null }
+    | { kind: 'movement'; investment: Investment; movement: Movement | null }
 
 interface InvestmentsPageProps {
     backend: BackendClient
@@ -24,7 +28,7 @@ interface InvestmentsPageProps {
 
 // The investments, each with its balance and what it gained, from the balances that the user types
 // in. Updating a balance, the page's most common task, takes one button on each investment's row,
-// and on its own page, which also lists its balances to edit.
+// and on its own page, which also lists its balances and its contributions and withdrawals to edit.
 export function InvestmentsPage({ backend, money, locale }: InvestmentsPageProps) {
     const [investments, setInvestments] = useState<Investment[]>()
     const [error, setError] = useState('')
@@ -74,6 +78,7 @@ export function InvestmentsPage({ backend, money, locale }: InvestmentsPageProps
         onAdd: (button: HTMLElement) => open({ kind: 'investment', investment: null }, button, button),
         onEdit: (investment: Investment, button: HTMLElement, otherwise: HTMLElement | null) => open({ kind: 'investment', investment }, button, otherwise),
         onBalance: (investment: Investment, balance: Balance | null, button: HTMLElement, otherwise: HTMLElement | null) => open({ kind: 'balance', investment, balance }, button, otherwise),
+        onMovement: (investment: Investment, movement: Movement | null, button: HTMLElement, otherwise: HTMLElement | null) => open({ kind: 'movement', investment, movement }, button, otherwise),
     }
 
     return (
@@ -110,6 +115,18 @@ export function InvestmentsPage({ backend, money, locale }: InvestmentsPageProps
                             onDone={done}
                         />
                     )}
+                    {dialog?.kind === 'movement' && (
+                        <MovementForm
+                            key={`${dialog.investment.id} ${dialog.movement?.id ?? 'new'}`}
+                            investment={dialog.investment}
+                            movement={dialog.movement}
+                            money={money}
+                            locale={locale}
+                            backend={backend}
+                            onSaving={setSaving}
+                            onDone={done}
+                        />
+                    )}
                 </DialogContent>
             </Dialog>
         </>
@@ -122,10 +139,14 @@ interface ViewProps {
     onAdd(button: HTMLElement): void
     onEdit(investment: Investment, button: HTMLElement, otherwise: HTMLElement | null): void
     onBalance(investment: Investment, balance: Balance | null, button: HTMLElement, otherwise: HTMLElement | null): void
+    onMovement(investment: Investment, movement: Movement | null, button: HTMLElement, otherwise: HTMLElement | null): void
 }
 
-// Every investment, by name, with its balance, the day of it, what it gained in its last period and
-// since its first balance, and the button that updates its balance.
+// The month of today, whose return the page shows.
+const thisMonth = () => today().slice(0, 7)
+
+// Every investment, by name, with its balance, the day of it, what it gained in its last period, in
+// this month and since its first balance, and the button that updates its balance.
 function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, onBalance }: ViewProps & { investments: Investment[]; addId: string; onSelect(id: number): void }) {
     const titleId = useId()
     const addButton = useRef<HTMLButtonElement>(null)
@@ -152,6 +173,7 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
                                 <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Balance</th>
                                 <th className={`${SHORT_CELL} fin:font-medium`}>Day</th>
                                 <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Last return</th>
+                                <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>This month</th>
                                 <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Total return</th>
                                 <th className={ACTION_CELL}>
                                     <span className="fin:sr-only">Update</span>
@@ -162,6 +184,7 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
                             {rows.map((investment) => {
                                 const latest = investment.balances.at(-1)
                                 const gains = periods(investment.balances, investment.movements)
+                                const month = monthReturn(gains, thisMonth())
                                 return (
                                     <tr key={investment.id} className="fin:border-t fin:border-border fin:transition-colors fin:hover:bg-accent/50">
                                         <td className={FIRST_CELL}>
@@ -176,6 +199,7 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
                                         <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{latest ? money.format(latest.amount) : <None />}</td>
                                         <td className={`${SHORT_CELL} fin:text-muted-foreground`}>{latest ? formatDate(latest.date, locale) : 'No balance yet'}</td>
                                         <td className={`${SHORT_CELL} fin:text-right`}>{gains.length > 0 ? <Gain period={gains.at(-1)!} money={money} /> : <None />}</td>
+                                        <td className={`${SHORT_CELL} fin:text-right`}>{month === undefined ? <None /> : <Signed amount={month} money={money} />}</td>
                                         <td className={`${SHORT_CELL} fin:text-right`}>{gains.length > 0 ? <Signed amount={totalReturn(gains)} money={money} /> : <None />}</td>
                                         <td className={ACTION_CELL}>
                                             <Button
@@ -197,11 +221,12 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
     )
 }
 
-// One investment, with what it holds and gained, and its balances, newest first, each of which
-// opens for editing.
-function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance }: ViewProps & { investment: Investment; onBack(): void }) {
+// One investment, with what it holds and gained, its balances and its contributions and
+// withdrawals, newest first, each of which opens for editing.
+function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance, onMovement }: ViewProps & { investment: Investment; onBack(): void }) {
     const titleId = useId()
     const balancesId = useId()
+    const movementsId = useId()
     const backButton = useRef<HTMLButtonElement>(null)
     const updateButton = useRef<HTMLButtonElement>(null)
     const gains = periods(investment.balances, investment.movements)
@@ -209,6 +234,7 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
     const first = investment.balances[0]
     const latest = investment.balances.at(-1)
     const last = gains.at(-1)
+    const month = monthReturn(gains, thisMonth())
 
     // The heading of the page gets the focus, so that the keyboard starts there and a screen reader
     // hears which investment it is.
@@ -228,6 +254,7 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                 </div>
                 <div className="fin:flex fin:gap-1">
                     <Button onClick={(event) => onEdit(investment, event.currentTarget, backButton.current)}>Edit</Button>
+                    <Button onClick={(event) => onMovement(investment, null, event.currentTarget, backButton.current)}>Add movement</Button>
                     <Button ref={updateButton} variant="outline" onClick={(event) => onBalance(investment, null, event.currentTarget, backButton.current)}>
                         Update balance
                     </Button>
@@ -239,6 +266,9 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                 </Figure>
                 <Figure label="Last return" note={last ? `since ${formatDate(last.from.date, locale)}` : 'Needs two balances'}>
                     {last ? <Signed amount={last.return} money={money} /> : <None />}
+                </Figure>
+                <Figure label="This month" note={month === undefined ? 'No balance this month yet' : 'up to the last balance'}>
+                    {month === undefined ? <None /> : <Signed amount={month} money={money} />}
                 </Figure>
                 <Figure label="Total return" note={first && last ? `since ${formatDate(first.date, locale)}` : 'Needs two balances'}>
                     {last ? <Signed amount={totalReturn(gains)} money={money} /> : <None />}
@@ -280,6 +310,48 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                             <td className={`${SHORT_CELL} fin:pr-5 fin:text-right`}>
                                                 {period ? <Gain period={period} money={money} /> : <span className="fin:text-muted-foreground">Start</span>}
                                             </td>
+                                        </tr>
+                                    )
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+            <section aria-labelledby={movementsId} className="fin:rounded-lg fin:border fin:border-border">
+                <h4 id={movementsId} className="fin:py-3 fin:pr-3 fin:pl-5 fin:font-semibold">
+                    Contributions and withdrawals
+                </h4>
+                {investment.movements.length === 0 ? (
+                    <p className="fin:border-t fin:border-border fin:px-5 fin:py-8 fin:text-center fin:text-sm fin:text-muted-foreground">No contributions or withdrawals yet.</p>
+                ) : (
+                    <div className="fin:overflow-x-auto fin:rounded-b-lg fin:border-t fin:border-border">
+                        <table aria-labelledby={movementsId} className="fin:w-full fin:text-sm">
+                            <thead className="fin:bg-sidebar fin:text-left fin:text-xs fin:text-foreground/80">
+                                <tr>
+                                    <th className={`${FIRST_CELL} fin:font-medium`}>Day</th>
+                                    <th className={`${SHORT_CELL} fin:font-medium`}>Kind</th>
+                                    <th className={`${SHORT_CELL} fin:pr-5 fin:text-right fin:font-medium`}>Amount</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {investment.movements.toReversed().map((movement) => {
+                                    const label = KIND_ITEMS.find((item) => item.value === movement.kind)!.label
+                                    const day = formatDate(movement.date, locale)
+                                    return (
+                                        <tr key={movement.id} className="fin:border-t fin:border-border fin:transition-colors fin:hover:bg-accent/50">
+                                            <td className={FIRST_CELL}>
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Edit the ${label.toLowerCase()} of ${day}`}
+                                                    className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                    onClick={(event) => onMovement(investment, movement, event.currentTarget, updateButton.current)}
+                                                >
+                                                    {day}
+                                                </button>
+                                            </td>
+                                            <td className={`${SHORT_CELL} fin:text-muted-foreground`}>{label}</td>
+                                            <td className={`${SHORT_CELL} fin:pr-5 fin:text-right fin:tabular-nums`}>{money.format(movement.amount)}</td>
                                         </tr>
                                     )
                                 })}

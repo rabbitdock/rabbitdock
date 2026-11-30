@@ -1,6 +1,6 @@
 import './index.css'
 import type { ModulePageProps } from '@rabbitdock/contract'
-import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@rabbitdock/ui'
+import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@rabbitdock/ui'
 import { CoinsIcon, SettingsIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Entry, Kind, Settings } from './entries'
@@ -129,6 +129,7 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
                         <DialogContent className="fin:sm:max-w-sm">
                             <DialogHeader>
                                 <DialogTitle>Settings</DialogTitle>
+                                <DialogDescription>Changing the currency keeps every amount as it was typed, without converting it, in the budget and in the investments.</DialogDescription>
                             </DialogHeader>
                             <Preferences settings={settings} systemLocale={systemLocale} onChange={changeSettings} />
                             <DialogFooter>

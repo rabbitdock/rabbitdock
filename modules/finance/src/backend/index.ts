@@ -48,6 +48,7 @@ const MIGRATIONS = [
 
 const COLUMNS = 'id, kind, name, amount, months, excluded'
 const KINDS: readonly Kind[] = ['income', 'expense']
+const MOVEMENT_KINDS: readonly MovementKind[] = ['contribution', 'withdrawal']
 
 // Keeps the income, the recurring expenses, the investments and the settings. Everything the page
 // sends gets checked here, before it reaches the database, whose data has to outlive any bug in the
@@ -76,6 +77,9 @@ const backend: Backend = ({ database }) => {
     const updateBalance = db.prepare('UPDATE balances SET date = ?, amount = ? WHERE id = ? RETURNING id, date, amount')
     const sameDay = db.prepare('SELECT id FROM balances WHERE investment_id = (SELECT investment_id FROM balances WHERE id = ?) AND date = ? AND id <> ?')
     const removeBalance = db.prepare('DELETE FROM balances WHERE id = ?')
+    const insertMovement = db.prepare('INSERT INTO movements (investment_id, date, kind, amount) VALUES (?, ?, ?, ?) RETURNING id, date, kind, amount')
+    const updateMovement = db.prepare('UPDATE movements SET date = ?, kind = ?, amount = ? WHERE id = ? RETURNING id, date, kind, amount')
+    const removeMovement = db.prepare('DELETE FROM movements WHERE id = ?')
     return {
         // Null for both until the currency is chosen.
         settings(): Settings {
@@ -168,6 +172,26 @@ const backend: Backend = ({ database }) => {
             const id = parseId(params, 'A balance id')
             if (removeBalance.run(id).changes === 0) throw new Error(`There is no balance ${id}`)
         },
+        // Takes the investment's id, the date, the kind and the amount.
+        addMovement(params): Movement {
+            const id = parseId((params as { investmentId?: unknown } | null)?.investmentId, 'An investment id')
+            const { date, kind, amount } = parseMovement(params)
+            if (!findInvestment.get(id)) throw new Error(`There is no investment ${id}`)
+            return toMovement(insertMovement.get(id, date, kind, amount)!)
+        },
+        // Takes the movement's id, the date, the kind and the amount.
+        updateMovement(params): Movement {
+            const id = parseId((params as { id?: unknown } | null)?.id, 'A movement id')
+            const { date, kind, amount } = parseMovement(params)
+            const row = updateMovement.get(date, kind, amount, id)
+            if (!row) throw new Error(`There is no movement ${id}`)
+            return toMovement(row)
+        },
+        // Takes the movement's id.
+        deleteMovement(params) {
+            const id = parseId(params, 'A movement id')
+            if (removeMovement.run(id).changes === 0) throw new Error(`There is no movement ${id}`)
+        },
     }
 }
 
@@ -210,11 +234,24 @@ function parseInvestmentName(params: unknown): string {
 // A balance of zero is an investment whose money all came out.
 function parseBalance(params: unknown): Pick<Balance, 'date' | 'amount'> {
     const { date, amount } = (params ?? {}) as Record<string, unknown>
-    if (!isDate(date) || date > today()) throw new Error('The date must be a day that exists, up to today, written like 2026-11-29')
     if (!isWholeNumber(amount) || amount < 0 || amount > MAX_AMOUNT) {
         throw new Error(`The balance must be a whole number of ten-thousandths of the currency, from zero up to ${MAX_AMOUNT}`)
     }
-    return { date, amount }
+    return { date: parseDate(date), amount }
+}
+
+function parseMovement(params: unknown): Pick<Movement, 'date' | 'kind' | 'amount'> {
+    const { date, kind, amount } = (params ?? {}) as Record<string, unknown>
+    if (!MOVEMENT_KINDS.includes(kind as MovementKind)) throw new Error('The kind must be contribution or withdrawal')
+    if (!isWholeNumber(amount) || amount <= 0 || amount > MAX_AMOUNT) {
+        throw new Error(`The amount must be a whole number of ten-thousandths of the currency, above zero and up to ${MAX_AMOUNT}`)
+    }
+    return { date: parseDate(date), kind: kind as MovementKind, amount }
+}
+
+function parseDate(date: unknown): string {
+    if (!isDate(date) || date > today()) throw new Error('The date must be a day that exists, up to today, written like 2026-11-29')
+    return date
 }
 
 // Number.isSafeInteger, which refuses anything that is not a number, with the type guard that

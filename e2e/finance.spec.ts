@@ -249,7 +249,7 @@ test('the finance module follows investments from the balance of each day, typed
         await dialog.getByLabel('Name').press('Enter')
         await expect(dialog).toBeHidden()
         const row = window.getByRole('row', { name: /CDB/ })
-        await expect(row).toHaveText('CDBNoneNo balance yetNoneNoneUpdate balance')
+        await expect(row).toHaveText('CDBNoneNo balance yetNoneNoneNoneUpdate balance')
 
         // Updating the balance starts with the amount and today's date, and Enter saves.
         const update = window.getByRole('button', { name: 'Update the balance of CDB' })
@@ -266,20 +266,20 @@ test('the finance module follows investments from the balance of each day, typed
         await dialog.getByLabel('Balance').press('Enter')
         await expect(dialog).toBeHidden()
         await expect(update).toBeFocused()
-        await expect(row).toHaveText(`CDBR$ 10.000,00${inBrazil(daysAgo(3))}NoneNoneUpdate balance`)
+        await expect(row).toHaveText(`CDBR$ 10.000,00${inBrazil(daysAgo(3))}NoneNoneNoneUpdate balance`)
 
         // The first balance is where it starts, and the days skipped go to the next balance.
         await update.click()
         await dialog.getByLabel('Balance').fill('10.005,00')
         await dialog.getByLabel('Balance').press('Enter')
-        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days+R$ 5,00Update balance`)
+        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days+R$ 5,00+R$ 5,00Update balance`)
 
         // Another balance for the same day replaces it, which the dialog says.
         await update.click()
         await expect(dialog).toContainText('It replaces the balance of R$ 10.005,00 that this day has.')
         await dialog.getByLabel('Balance').fill('10.006,00')
         await dialog.getByLabel('Balance').press('Enter')
-        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days+R$ 6,00Update balance`)
+        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days+R$ 6,00+R$ 6,00Update balance`)
 
         // Its own page lists its balances, newest first, which open for editing.
         await window.getByRole('button', { name: 'CDB', exact: true }).click()
@@ -323,6 +323,85 @@ test('the finance module follows investments from the balance of each day, typed
         await expect(dialog).toBeHidden()
         await window.setViewportSize({ width: 700, height: 900 })
         expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('the finance module leaves contributions and withdrawals out of what an investment gains', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await chooseFirst(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
+        // The settings say that another currency converts nothing.
+        await window.getByRole('button', { name: 'Settings (BRL)' }).click()
+        await expect(window.getByRole('dialog', { name: 'Settings' })).toHaveAccessibleDescription(
+            'Changing the currency keeps every amount as it was typed, without converting it, in the budget and in the investments.',
+        )
+        await window.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Done' }).click()
+
+        await window.getByRole('tab', { name: 'Investments' }).click()
+        const dialog = window.getByRole('dialog')
+        await window.getByRole('button', { name: 'Add investment' }).click()
+        await dialog.getByLabel('Name').fill('CDB')
+        await dialog.getByLabel('Name').press('Enter')
+        await window.getByRole('button', { name: 'Update the balance of CDB' }).click()
+        await dialog.getByLabel('Balance').fill('10.000,00')
+        await dialog.getByLabel('Day').fill(daysAgo(3))
+        await dialog.getByLabel('Balance').press('Enter')
+        await expect(dialog).toBeHidden()
+        await window.getByRole('button', { name: 'CDB', exact: true }).click()
+        const lastReturn = window.getByRole('group', { name: 'Last return' })
+        const movements = window.getByRole('region', { name: 'Contributions and withdrawals' })
+        await expect(movements).toContainText('No contributions or withdrawals yet.')
+
+        // A contribution of R$ 500 between two balances leaves the R$ 5 that the investment gained.
+        await window.getByRole('button', { name: 'Add movement' }).click()
+        await expect(dialog.getByRole('combobox', { name: 'Kind' })).toHaveText('Contribution')
+        await dialog.getByLabel('Amount').fill('500')
+        await dialog.getByLabel('Day').fill(daysAgo(1))
+        await expect(dialog).not.toContainText('already has a balance')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        await window.getByRole('button', { name: 'Update balance' }).click()
+        await dialog.getByLabel('Balance').fill('10.505,00')
+        await dialog.getByLabel('Balance').press('Enter')
+        await expect(lastReturn).toContainText('+R$ 5,00')
+        await expect(window.getByRole('group', { name: 'This month' })).toContainText('+R$ 5,00')
+
+        // A withdrawal on a day that has a balance asks for that balance to include it, and until
+        // it does, what the investment gained looks larger.
+        await window.getByRole('button', { name: 'Add movement' }).click()
+        await dialog.getByRole('combobox', { name: 'Kind' }).click()
+        await window.getByRole('option', { name: 'Withdrawal' }).click()
+        await dialog.getByLabel('Amount').fill('1.000,00')
+        await expect(dialog).toContainText(`${inBrazil(daysAgo(0))} already has a balance of R$ 10.505,00, which should include this withdrawal. If it does not, update that balance as well.`)
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(lastReturn).toContainText('+R$ 1.005,00')
+        await window.getByRole('button', { name: 'Update balance' }).click()
+        await dialog.getByLabel('Balance').fill('9.505,00')
+        await dialog.getByLabel('Balance').press('Enter')
+        await expect(lastReturn).toContainText('+R$ 5,00')
+        await expect(movements.getByRole('row')).toHaveText(['DayKindAmount', `${inBrazil(daysAgo(0))}WithdrawalR$ 1.000,00`, `${inBrazil(daysAgo(1))}ContributionR$ 500,00`])
+
+        // Changed or deleted, a movement changes what the investment gained, a loss in red.
+        await window.getByRole('button', { name: `Edit the contribution of ${inBrazil(daysAgo(1))}` }).click()
+        await expect(dialog.getByLabel('Amount')).toHaveValue('500,00')
+        await dialog.getByLabel('Amount').fill('600')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(lastReturn).toContainText('-R$ 95,00')
+        await expect(lastReturn.getByText('-R$ 95,00')).toHaveClass(/fin:text-destructive/)
+        await window.getByRole('button', { name: `Edit the contribution of ${inBrazil(daysAgo(1))}` }).click()
+        await dialog.getByRole('button', { name: 'Delete' }).click()
+        await expect(dialog).toContainText('Delete this contribution for good?')
+        await dialog.getByRole('button', { name: 'Delete' }).click()
+        await expect(dialog).toBeHidden()
+        await expect(lastReturn).toContainText('+R$ 505,00')
+        await expect(movements.getByRole('row')).toHaveText(['DayKindAmount', `${inBrazil(daysAgo(0))}WithdrawalR$ 1.000,00`])
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()

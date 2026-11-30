@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AMOUNT_SCALE } from './entries'
-import { daysBetween, formatDate, isDate, periods, today, totalReturn, type Balance, type Movement } from './investments'
+import { daysBetween, formatDate, isDate, monthReturn, periods, today, totalReturn, type Balance, type Movement } from './investments'
 
 // An amount in the currency's unit, like 10000 for R$ 10.000,00.
 const units = (value: number) => Math.round(value * AMOUNT_SCALE)
@@ -46,6 +46,19 @@ describe('periods', () => {
         const list = periods([balance('2026-11-20', 10_000), balance('2026-11-23', 10_015), balance('2026-11-24', 10_020)], [])
         expect(totalReturn(list)).toBe(units(20))
         expect(totalReturn([])).toBe(0)
+    })
+})
+
+describe('monthReturn', () => {
+    it('adds up the periods that end in the month, a period over its start going whole to it', () => {
+        const list = periods([balance('2026-10-30', 10_000), balance('2026-11-02', 10_006), balance('2026-11-03', 10_008), balance('2026-12-01', 10_020)], [])
+        expect(monthReturn(list, '2026-11')).toBe(units(8))
+        expect(monthReturn(list, '2026-12')).toBe(units(12))
+        // The first balance starts the following, and a month with no period ending in it has no return.
+        expect(monthReturn(list, '2026-10')).toBeUndefined()
+        expect(monthReturn(list, '2027-01')).toBeUndefined()
+        // Only the month itself, not one whose number starts the same.
+        expect(monthReturn(periods([balance('2026-01-01', 10_000), balance('2026-01-02', 10_001)], []), '2026-1')).toBeUndefined()
     })
 })
 

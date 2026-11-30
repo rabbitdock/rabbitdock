@@ -5,7 +5,7 @@ import type { SqlValue } from '@rabbitdock/contract'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openModuleDatabase, type ModuleDatabase } from '../../../../src/main/module-database'
 import { MAX_AMOUNT, type Entry, type EntryFields, type Kind } from '../entries'
-import { today, type Balance, type Investment } from '../investments'
+import { today, type Balance, type Investment, type Movement } from '../investments'
 import backend from './index'
 
 const folders = new Set<string>()
@@ -344,6 +344,53 @@ describe('the investments of the finance backend', () => {
         expect(() => movement.run(2, '2026-11-29', 'contribution', 1)).toThrow('FOREIGN KEY constraint failed')
         expect(movement.run(1, '2026-11-29', 'contribution', 1).changes).toBe(1)
         expect(movement.run(1, '2026-11-29', 'withdrawal', MAX_AMOUNT).changes).toBe(1)
+    })
+
+    it('adds contributions and withdrawals, changes and deletes them, and keeps them by date', async () => {
+        const { folder, call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        const contribution = (await call('addMovement', { investmentId: id, date: daysAgo(1), kind: 'contribution', amount: 5_000_000 })) as Movement
+        expect(contribution).toEqual({ id: 1, date: daysAgo(1), kind: 'contribution', amount: 5_000_000 })
+        const withdrawal = (await call('addMovement', { investmentId: id, date: daysAgo(3), kind: 'withdrawal', amount: 1 })) as Movement
+        // Two on the same day are two movements.
+        const same = (await call('addMovement', { investmentId: id, date: daysAgo(1), kind: 'contribution', amount: MAX_AMOUNT })) as Movement
+        expect(await call('updateMovement', { id: withdrawal.id, date: today(), kind: 'contribution', amount: 2 })).toEqual({ id: withdrawal.id, date: today(), kind: 'contribution', amount: 2 })
+        await call('deleteMovement', same.id)
+        const again = await start(folder)
+        expect(((await again.call('investments')) as Investment[])[0]!.movements).toEqual([contribution, { id: withdrawal.id, date: today(), kind: 'contribution', amount: 2 }])
+    })
+
+    it.each([
+        ['no kind', { date: daysAgo(1), amount: 1 }, 'The kind must be contribution or withdrawal'],
+        ['another kind', { date: daysAgo(1), kind: 'deposit', amount: 1 }, 'The kind must be contribution or withdrawal'],
+        ['no date', { kind: 'contribution', amount: 1 }, 'The date must be a day that exists'],
+        ['a day after today', { date: daysAgo(-1), kind: 'contribution', amount: 1 }, 'up to today'],
+        ['an amount of zero', { date: daysAgo(1), kind: 'withdrawal', amount: 0 }, 'The amount must be a whole number of ten-thousandths of the currency, above zero and up to'],
+        ['an amount above the limit', { date: daysAgo(1), kind: 'withdrawal', amount: MAX_AMOUNT + 1 }, 'The amount must be a whole number'],
+        ['an amount with a fraction', { date: daysAgo(1), kind: 'withdrawal', amount: 1.5 }, 'The amount must be a whole number'],
+        ['an amount as text', { date: daysAgo(1), kind: 'withdrawal', amount: '1' }, 'The amount must be a whole number'],
+    ])('refuses to add or change a movement with %s', async (_name, fields, message) => {
+        const { call } = await start()
+        const { id } = (await call('createInvestment', { name: 'CDB' })) as Investment
+        await expect(call('addMovement', { ...fields, investmentId: id })).rejects.toThrow(message)
+        const movement = (await call('addMovement', { investmentId: id, date: daysAgo(1), kind: 'contribution', amount: 1 })) as Movement
+        await expect(call('updateMovement', { ...fields, id: movement.id })).rejects.toThrow(message)
+        expect(((await call('investments')) as Investment[])[0]!.movements).toEqual([movement])
+    })
+
+    it('refuses a movement of an investment, or a movement, that does not exist', async () => {
+        const { call } = await start()
+        const fields = { date: daysAgo(1), kind: 'contribution', amount: 1 }
+        await expect(call('addMovement', { ...fields, investmentId: 7 })).rejects.toThrow('There is no investment 7')
+        await expect(call('updateMovement', { ...fields, id: 7 })).rejects.toThrow('There is no movement 7')
+        await expect(call('deleteMovement', 7)).rejects.toThrow('There is no movement 7')
+        for (const bad of [0, 1.5, '1']) {
+            await expect(call('addMovement', { ...fields, investmentId: bad })).rejects.toThrow('An investment id must be a whole number above zero')
+            await expect(call('updateMovement', { ...fields, id: bad })).rejects.toThrow('A movement id must be a whole number above zero')
+            await expect(call('deleteMovement', bad)).rejects.toThrow('A movement id must be a whole number above zero')
+        }
+        await expect(call('addMovement', null)).rejects.toThrow('An investment id must be')
+        await expect(call('updateMovement', null)).rejects.toThrow('A movement id must be')
     })
 
     it('lists the movements of each investment by date, and deletes them with it', async () => {

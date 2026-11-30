@@ -58,6 +58,14 @@ export function totalReturn(list: readonly Period[]): number {
     return list.reduce((sum, period) => sum + period.return, 0)
 }
 
+// What the investment gained in a month, written YYYY-MM, from the periods that end in it, or
+// undefined when none does. A period that started in the month before goes whole to the month it
+// ends in, since splitting it would make up what each day gained.
+export function monthReturn(list: readonly Period[], month: string): number | undefined {
+    const inMonth = list.filter((period) => period.to.date.startsWith(`${month}-`))
+    return inMonth.length > 0 ? totalReturn(inMonth) : undefined
+}
+
 export function daysBetween(from: string, to: string): number {
     return (dayNumber(to) - dayNumber(from)) / 86_400_000
 }
