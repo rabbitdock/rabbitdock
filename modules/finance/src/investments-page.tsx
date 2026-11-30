@@ -2,11 +2,13 @@ import type { BackendClient } from '@rabbitdock/contract'
 import { Button, Dialog, DialogContent } from '@rabbitdock/ui'
 import { ArrowLeftIcon, PlusIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { BalanceChart } from './balance-chart'
 import { BalanceForm } from './balance-form'
 import { InvestmentForm } from './investment-form'
-import { formatDate, monthReturn, periods, today, totalReturn, type Balance, type Investment, type Movement, type Period } from './investments'
+import { formatDate, monthReturn, periods, today, totalReturn, type Balance, type Investment, type Movement } from './investments'
 import type { Money } from './money'
 import { KIND_ITEMS, MovementForm } from './movement-form'
+import { Gain, None, Signed } from './returns'
 
 // Like the lists of the budget, see entry-section.tsx.
 const CELL = 'fin:px-3 fin:py-2.5'
@@ -221,10 +223,11 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
     )
 }
 
-// One investment, with what it holds and gained, its balances and its contributions and
-// withdrawals, newest first, each of which opens for editing.
+// One investment, with what it holds and gained, the chart of its balance once it has two, and its
+// balances and its contributions and withdrawals, newest first, each of which opens for editing.
 function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance, onMovement }: ViewProps & { investment: Investment; onBack(): void }) {
     const titleId = useId()
+    const chartId = useId()
     const balancesId = useId()
     const movementsId = useId()
     const backButton = useRef<HTMLButtonElement>(null)
@@ -274,6 +277,16 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                     {last ? <Signed amount={totalReturn(gains)} money={money} /> : <None />}
                 </Figure>
             </div>
+            {last && (
+                <section aria-labelledby={chartId} className="fin:rounded-lg fin:border fin:border-border">
+                    <h4 id={chartId} className="fin:py-3 fin:pr-3 fin:pl-5 fin:font-semibold">
+                        Balance over time
+                    </h4>
+                    <div className="fin:border-t fin:border-border">
+                        <BalanceChart balances={investment.balances} byBalance={byBalance} money={money} locale={locale} />
+                    </div>
+                </section>
+            )}
             <section aria-labelledby={balancesId} className="fin:rounded-lg fin:border fin:border-border">
                 <h4 id={balancesId} className="fin:py-3 fin:pr-3 fin:pl-5 fin:font-semibold">
                     Balances
@@ -380,22 +393,3 @@ function Figure({ label, note, children }: { label: string; note: string; childr
     )
 }
 
-// What a period gained, with how many days it took when the user skipped some.
-function Gain({ period, money }: { period: Period; money: Money }) {
-    return (
-        <>
-            <Signed amount={period.return} money={money} />
-            {period.days > 1 && <span className="fin:text-muted-foreground"> in {period.days} days</span>}
-        </>
-    )
-}
-
-// What a figure shows before there is anything to show, faint.
-function None() {
-    return <span className="fin:text-muted-foreground">None</span>
-}
-
-// A gain with its sign, and a loss in the color of mistakes, like the negative sums of the budget.
-function Signed({ amount, money }: { amount: number; money: Money }) {
-    return <span className={`fin:tabular-nums${amount < 0 ? ' fin:text-destructive' : ''}`}>{amount > 0 ? `+${money.format(amount)}` : money.format(amount)}</span>
-}

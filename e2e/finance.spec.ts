@@ -408,6 +408,75 @@ test('the finance module leaves contributions and withdrawals out of what an inv
     }
 })
 
+test('the finance module draws the balance of an investment at the real distance between its days', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await chooseFirst(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
+        await window.getByRole('tab', { name: 'Investments' }).click()
+        const dialog = window.getByRole('dialog')
+        await window.getByRole('button', { name: 'Add investment' }).click()
+        await dialog.getByLabel('Name').fill('CDB')
+        await dialog.getByLabel('Name').press('Enter')
+        await expect(dialog).toBeHidden()
+        await window.getByRole('button', { name: 'CDB', exact: true }).click()
+        const addBalance = async (days: number, amount: string) => {
+            await window.getByRole('button', { name: 'Update balance' }).click()
+            await dialog.getByLabel('Balance').fill(amount)
+            await dialog.getByLabel('Day').fill(daysAgo(days))
+            await dialog.getByLabel('Balance').press('Enter')
+            await expect(dialog).toBeHidden()
+        }
+
+        // One balance is no line yet.
+        await addBalance(3, '10.000,00')
+        await expect(window.getByRole('region', { name: 'Balance over time' })).toHaveCount(0)
+        await addBalance(2, '10.002,00')
+        await addBalance(0, '10.012,00')
+        const chart = window.getByRole('region', { name: 'Balance over time' }).getByRole('img')
+        await expect(chart).toHaveAccessibleName(`Balance from R$ 10.000,00 on ${inBrazil(daysAgo(3))} to R$ 10.012,00 on ${inBrazil(daysAgo(0))}. The arrow keys go through the balances.`)
+        // The day without a balance has its place on the axis.
+        const tick = (days: number) => new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(Date.parse(daysAgo(days)))
+        await expect(chart).toHaveText([3, 2, 1, 0].map(tick).join(''))
+
+        // Pointing at 70% of the way shows today's balance, which is closer there than the one of two
+        // days ago at a third of the way, though it would not be if the balances were evenly apart.
+        const box = (await chart.boundingBox())!
+        const pointAt = (fraction: number) => window.mouse.move(box.x + 8 + (box.width - 16) * fraction, box.y + 80)
+        await pointAt(0.7)
+        await expect(chart).toContainText(`R$ 10.012,00${inBrazil(daysAgo(0))}+R$ 10,00 in 2 days`)
+        await pointAt(0.45)
+        await expect(chart).toContainText(`R$ 10.002,00${inBrazil(daysAgo(2))}+R$ 2,00`)
+        await window.mouse.move(0, 0)
+        await expect(chart).not.toContainText('R$')
+
+        // The arrow keys go through the balances, which a screen reader hears.
+        await chart.focus()
+        await expect(chart).toContainText(`R$ 10.012,00${inBrazil(daysAgo(0))}`)
+        await window.keyboard.press('Home')
+        await expect(chart).toContainText(`R$ 10.000,00${inBrazil(daysAgo(3))}Start`)
+        await expect(window.getByText(`R$ 10.000,00 on ${inBrazil(daysAgo(3))}, Start`, { exact: true })).toBeAttached()
+        await window.keyboard.press('ArrowLeft')
+        await window.keyboard.press('ArrowRight')
+        await expect(window.getByText(`R$ 10.002,00 on ${inBrazil(daysAgo(2))}, +R$ 2,00`, { exact: true })).toBeAttached()
+        await window.keyboard.press('End')
+        await window.keyboard.press('ArrowRight')
+        await expect(window.getByText(`R$ 10.012,00 on ${inBrazil(daysAgo(0))}, +R$ 10,00 in 2 days`, { exact: true })).toBeAttached()
+        await window.getByRole('button', { name: 'Update balance' }).focus()
+        await expect(chart).not.toContainText('R$')
+
+        // In a narrow window the chart fits, with every other day on the axis.
+        await window.setViewportSize({ width: 700, height: 900 })
+        await expect(chart).toHaveText([3, 1].map(tick).join(''))
+        expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
 test('the finance module sorts the expenses by the column whose header is clicked', async () => {
     await installFinance()
     const app = await launchApp()
