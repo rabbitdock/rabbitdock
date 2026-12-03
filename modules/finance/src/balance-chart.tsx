@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { chartScale, dateTicks, formatTick, nearest, valueTicks } from './chart'
+import { AMOUNT_SCALE } from './entries'
 import { formatDate, type Balance, type Period } from './investments'
 import type { Money } from './money'
 import { Gain } from './returns'
@@ -43,7 +44,7 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
     const first = balances[0]!
     const last = balances.at(-1)!
     const amounts = balances.map((balance) => balance.amount)
-    const values = valueTicks(Math.min(...amounts), Math.max(...amounts), 4)
+    const values = valueTicks(Math.min(...amounts), Math.max(...amounts), 4, AMOUNT_SCALE / 10 ** money.digits)
     const scale = chartScale(first.date, last.date, values[0]!, values.at(-1)!, { left: INSET, right: width - INSET, top: INSET, bottom: PLOT_HEIGHT })
     const points = balances.map((balance) => ({ x: scale.x(balance.date), y: scale.y(balance.amount) }))
     const dates = dateTicks(first.date, last.date, Math.max(2, Math.floor(width / TICK_WIDTH)))

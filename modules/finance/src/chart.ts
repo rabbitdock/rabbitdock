@@ -2,8 +2,7 @@
 // balance-chart.tsx.
 import { daysBetween } from './investments'
 
-// One cent, in ten-thousandths of the currency, the finest step of the value axis.
-const CENT = 100
+
 const DAY_STEPS = [1, 2, 7, 14]
 // Whole months, and then whole years.
 const MONTH_STEPS = [1, 2, 3, 6, 12, 24, 60, 120]
@@ -28,10 +27,10 @@ export function chartScale(first: string, last: string, low: number, high: numbe
 }
 
 // The values of the value axis, about count of them, at a round step of 1, 2 or 5 times a power of
-// ten, never below a cent, from the step at or below the lowest amount to the step at or above the
-// highest, and at least two.
-export function valueTicks(lowest: number, highest: number, count: number): number[] {
-    const rough = Math.max((highest - lowest) / (count - 1), CENT)
+// ten, never below finest, the smallest amount the currency writes, like a cent, from the step at or
+// below the lowest amount to the step at or above the highest, and at least two.
+export function valueTicks(lowest: number, highest: number, count: number, finest: number): number[] {
+    const rough = Math.max((highest - lowest) / (count - 1), finest)
     const power = 10 ** Math.floor(Math.log10(rough))
     const step = [1, 2, 5, 10].map((times) => times * power).find((candidate) => candidate >= rough)!
     const first = Math.floor(lowest / step) * step
@@ -41,7 +40,8 @@ export function valueTicks(lowest: number, highest: number, count: number): numb
 
 // The dates of the date axis, at most count of them, from the first date to the last. Every day or
 // every few days while they fit, counted from the first date, and then the first days of every
-// month or every few months, or of every year or every few years.
+// month or every few months, or of every year or every few years. When none of those fits, or no
+// first of a month falls between the dates, just the two dates.
 export function dateTicks(first: string, last: string, count: number): { dates: string[]; byMonth: boolean } {
     const days = daysBetween(first, last)
     for (const step of DAY_STEPS) {
@@ -49,7 +49,8 @@ export function dateTicks(first: string, last: string, count: number): { dates: 
         if (length <= count) return { dates: Array.from({ length }, (_, index) => addDays(first, index * step)), byMonth: false }
     }
     const choices = MONTH_STEPS.map((step) => monthStarts(first, last, step))
-    return { dates: choices.find((dates) => dates.length <= count) ?? choices.at(-1)!, byMonth: true }
+    const dates = choices.find((choice) => choice.length > 0 && choice.length <= count)
+    return dates ? { dates, byMonth: true } : { dates: [first, last], byMonth: false }
 }
 
 // A date of the date axis the way the locale writes it, with its month and day, or with its month

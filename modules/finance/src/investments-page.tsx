@@ -270,7 +270,8 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                 <Figure label="Last return" note={last ? `since ${formatDate(last.from.date, locale)}` : 'Needs two balances'}>
                     {last ? <Signed amount={last.return} money={money} /> : <None />}
                 </Figure>
-                <Figure label="This month" note={month === undefined ? 'No balance this month yet' : 'up to the last balance'}>
+                {/* With no period ending this month, its only balance is the first one, or it has none. */}
+                <Figure label="This month" note={month !== undefined ? 'up to the last balance' : latest?.date.startsWith(thisMonth()) ? 'Needs two balances' : 'No balance this month yet'}>
                     {month === undefined ? <None /> : <Signed amount={month} money={money} />}
                 </Figure>
                 <Figure label="Total return" note={first && last ? `since ${formatDate(first.date, locale)}` : 'Needs two balances'}>

@@ -16,16 +16,19 @@ describe('chartScale', () => {
 
 describe('valueTicks', () => {
     it('steps by 1, 2 or 5 times a power of ten, from at or below the lowest to at or above the highest', () => {
-        expect(valueTicks(100_000_000, 100_050_000, 4)).toEqual([100_000_000, 100_020_000, 100_040_000, 100_060_000])
-        expect(valueTicks(0, 140_000, 4)).toEqual([0, 50_000, 100_000, 150_000])
-        expect(valueTicks(0, 18_000, 4)).toEqual([0, 10_000, 20_000])
-        expect(valueTicks(0, 300, 4)).toEqual([0, 100, 200, 300])
-        expect(valueTicks(150, 950, 3)).toEqual([0, 500, 1000])
+        expect(valueTicks(100_000_000, 100_050_000, 4, 100)).toEqual([100_000_000, 100_020_000, 100_040_000, 100_060_000])
+        expect(valueTicks(0, 140_000, 4, 100)).toEqual([0, 50_000, 100_000, 150_000])
+        expect(valueTicks(0, 18_000, 4, 100)).toEqual([0, 10_000, 20_000])
+        expect(valueTicks(0, 300, 4, 100)).toEqual([0, 100, 200, 300])
+        expect(valueTicks(150, 950, 3, 100)).toEqual([0, 500, 1000])
     })
 
-    it('steps by a cent at least, and gives two values to amounts that are all the same', () => {
-        expect(valueTicks(0, 30, 4)).toEqual([0, 100])
-        expect(valueTicks(100_000_000, 100_000_000, 4)).toEqual([100_000_000, 100_000_100])
+    it('steps by the smallest amount the currency writes at least, and gives two values to amounts that are all the same', () => {
+        expect(valueTicks(0, 30, 4, 100)).toEqual([0, 100])
+        expect(valueTicks(100_000_000, 100_000_000, 4, 100)).toEqual([100_000_000, 100_000_100])
+        // A yen has no cents, and a dinar has thousandths.
+        expect(valueTicks(0, 3000, 4, 10_000)).toEqual([0, 10_000])
+        expect(valueTicks(0, 30, 4, 10)).toEqual([0, 10, 20, 30])
     })
 })
 
@@ -45,9 +48,14 @@ describe('dateTicks', () => {
         expect(dateTicks('0999-11-15', '1000-02-10', 4).dates).toEqual(['0999-12-01', '1000-01-01', '1000-02-01'])
     })
 
-    it('takes every few months on the quarters and years of the calendar, and the longest step when none fits', () => {
+    it('takes every few months on the quarters and years of the calendar', () => {
         expect(dateTicks('2026-01-10', '2027-01-10', 5).dates).toEqual(['2026-04-01', '2026-07-01', '2026-10-01', '2027-01-01'])
-        expect(dateTicks('2000-01-01', '2030-06-01', 1)).toEqual({ dates: ['2000-01-01', '2010-01-01', '2020-01-01', '2030-01-01'], byMonth: true })
+        expect(dateTicks('2000-01-01', '2030-06-01', 4)).toEqual({ dates: ['2000-01-01', '2010-01-01', '2020-01-01', '2030-01-01'], byMonth: true })
+    })
+
+    it('takes just the two dates when no first of a month falls between them, or when nothing fits', () => {
+        expect(dateTicks('2026-01-02', '2026-01-31', 2)).toEqual({ dates: ['2026-01-02', '2026-01-31'], byMonth: false })
+        expect(dateTicks('2000-01-01', '2030-06-01', 3)).toEqual({ dates: ['2000-01-01', '2030-06-01'], byMonth: false })
     })
 })
 

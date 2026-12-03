@@ -430,9 +430,12 @@ test('the finance module draws the balance of an investment at the real distance
             await expect(dialog).toBeHidden()
         }
 
-        // One balance is no line yet.
+        // One balance is no line yet, and no return for the month it is in.
+        const thisMonth = window.getByRole('group', { name: 'This month' })
+        await expect(thisMonth).toContainText('No balance this month yet')
         await addBalance(3, '10.000,00')
         await expect(window.getByRole('region', { name: 'Balance over time' })).toHaveCount(0)
+        await expect(thisMonth).toContainText(daysAgo(3).slice(0, 7) === daysAgo(0).slice(0, 7) ? 'Needs two balances' : 'No balance this month yet')
         await addBalance(2, '10.002,00')
         await addBalance(0, '10.012,00')
         const chart = window.getByRole('region', { name: 'Balance over time' }).getByRole('img')
