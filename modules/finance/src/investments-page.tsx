@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { BalanceChart } from './balance-chart'
 import { BalanceForm } from './balance-form'
 import { InvestmentForm } from './investment-form'
-import { formatDate, monthReturn, periods, today, totalReturn, type Balance, type Investment, type Movement } from './investments'
+import { afterLastBalance, formatDate, monthReturn, periods, today, totalReturn, type Balance, type Investment, type Movement } from './investments'
 import type { Money } from './money'
 import { KIND_ITEMS, MovementForm } from './movement-form'
 import { Gain, None, Signed } from './returns'
@@ -206,7 +206,7 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
                                         <td className={ACTION_CELL}>
                                             <Button
                                                 variant="outline"
-                                                aria-label={`Update the balance of ${investment.name}`}
+                                                aria-label={`Update balance of ${investment.name}`}
                                                 onClick={(event) => onBalance(investment, null, event.currentTarget, addButton.current)}
                                             >
                                                 Update balance
@@ -238,6 +238,7 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
     const latest = investment.balances.at(-1)
     const last = gains.at(-1)
     const month = monthReturn(gains, thisMonth())
+    const pending = afterLastBalance(investment.balances, investment.movements).length
 
     // The heading of the page gets the focus, so that the keyboard starts there and a screen reader
     // hears which investment it is.
@@ -263,6 +264,14 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                     </Button>
                 </div>
             </div>
+            {/* Stays until a balance includes them, so that the page says the balance needs updating.
+                The dialog of the movement already said so as it was typed. */}
+            {latest && pending > 0 && (
+                <p className="fin:rounded-lg fin:border fin:border-border fin:bg-sidebar fin:px-4 fin:py-3 fin:text-sm">
+                    {pending === 1 ? 'A movement' : `${pending} movements`} after the last balance, of {formatDate(latest.date, locale)}, {pending === 1 ? 'is' : 'are'} not in the returns yet.
+                    Update the balance to include {pending === 1 ? 'it' : 'them'}.
+                </p>
+            )}
             <div className="fin:grid fin:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] fin:gap-4">
                 <Figure label="Balance" note={latest ? `on ${formatDate(latest.date, locale)}` : 'No balance yet'}>
                     {latest ? money.format(latest.amount) : <None />}

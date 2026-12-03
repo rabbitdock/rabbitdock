@@ -53,7 +53,6 @@ export function totals(entries: readonly EntryFields[], digits: number): { month
     return { monthly: round(monthly), yearly: round(12n * monthly) }
 }
 
-
 // How much of the income the expenses take and how much they leave, as fractions of it, from what
 // both come to in a month, or undefined without income, which nothing can be a share of. Expenses
 // above the income take more than all of it and leave a negative share. Both are rounded to a tenth

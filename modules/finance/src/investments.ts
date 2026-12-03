@@ -53,6 +53,13 @@ export function periods(balances: readonly Balance[], movements: readonly Moveme
     })
 }
 
+// The movements after the last balance, which no balance includes yet, so that the returns leave
+// them out until the user updates the balance. None without a balance, which has no returns.
+export function afterLastBalance(balances: readonly Balance[], movements: readonly Movement[]): Movement[] {
+    const last = balances.map((balance) => balance.date).toSorted().at(-1)
+    return last ? movements.filter((movement) => movement.date > last) : []
+}
+
 // What the investment gained since its first balance.
 export function totalReturn(list: readonly Period[]): number {
     return list.reduce((sum, period) => sum + period.return, 0)

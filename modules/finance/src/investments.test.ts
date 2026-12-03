@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AMOUNT_SCALE } from './entries'
-import { daysBetween, formatDate, isDate, monthReturn, periods, today, totalReturn, type Balance, type Movement } from './investments'
+import { afterLastBalance, daysBetween, formatDate, isDate, monthReturn, periods, today, totalReturn, type Balance, type Movement } from './investments'
 
 // An amount in the currency's unit, like 10000 for R$ 10.000,00.
 const units = (value: number) => Math.round(value * AMOUNT_SCALE)
@@ -49,6 +49,16 @@ describe('periods', () => {
     })
 })
 
+describe('afterLastBalance', () => {
+    it('finds the movements after the last balance, however the balances come, and none without a balance', () => {
+        const later = withdrawal('2026-11-29', 5)
+        const movements = [contribution('2026-11-27', 1), contribution('2026-11-28', 2), later]
+        expect(afterLastBalance([balance('2026-11-26', 9_000), balance('2026-11-28', 10_000), balance('2026-11-27', 9_500)], movements)).toEqual([later])
+        expect(afterLastBalance([balance('2026-11-29', 10_000)], movements)).toEqual([])
+        expect(afterLastBalance([], movements)).toEqual([])
+    })
+})
+
 describe('monthReturn', () => {
     it('adds up the periods that end in the month, a period over its start going whole to it', () => {
         const list = periods([balance('2026-10-30', 10_000), balance('2026-11-02', 10_006), balance('2026-11-03', 10_008), balance('2026-12-01', 10_020)], [])
@@ -65,6 +75,8 @@ describe('monthReturn', () => {
 describe('dates', () => {
     it('counts the days between two dates, over the end of a month, a leap day and a change of the clock', () => {
         expect([daysBetween('2026-11-28', '2026-11-29'), daysBetween('2026-01-30', '2026-03-02'), daysBetween('2028-02-28', '2028-03-01')]).toEqual([1, 31, 2])
+        // The tests run in New York, see vitest.config.mts, whose clock goes back an hour on 2026-11-01.
+        expect(new Date(2026, 9, 31).getTimezoneOffset()).not.toBe(new Date(2026, 10, 2).getTimezoneOffset())
         expect(daysBetween('2026-10-31', '2026-11-02')).toBe(2)
     })
 

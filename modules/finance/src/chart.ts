@@ -39,14 +39,15 @@ export function valueTicks(lowest: number, highest: number, count: number, fines
 }
 
 // The dates of the date axis, at most count of them, from the first date to the last. Every day or
-// every few days while they fit, counted from the first date, and then the first days of every
+// every few days while they fit, counted back from the last date, the latest balance, which so
+// always has its date on the axis, and then the first days of every
 // month or every few months, or of every year or every few years. When none of those fits, or no
 // first of a month falls between the dates, just the two dates.
 export function dateTicks(first: string, last: string, count: number): { dates: string[]; byMonth: boolean } {
     const days = daysBetween(first, last)
     for (const step of DAY_STEPS) {
         const length = Math.floor(days / step) + 1
-        if (length <= count) return { dates: Array.from({ length }, (_, index) => addDays(first, index * step)), byMonth: false }
+        if (length <= count) return { dates: Array.from({ length }, (_, index) => addDays(last, (index + 1 - length) * step)), byMonth: false }
     }
     const choices = MONTH_STEPS.map((step) => monthStarts(first, last, step))
     const dates = choices.find((choice) => choice.length > 0 && choice.length <= count)

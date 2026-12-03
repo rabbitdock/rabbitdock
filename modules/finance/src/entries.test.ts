@@ -68,9 +68,10 @@ describe('allocation', () => {
     })
 
     it('adds up to all of the income after rounding, which each share on its own would not', () => {
-        // 1/8 and 7/8 are 12.5% and 87.5%, each of which rounds up on its own.
+        // 1/8 and 7/8 are exact, 12.5% and 87.5%.
         const share = allocation(units(8), units(1))!
         expect(share).toEqual({ committed: 0.125, remaining: 0.875 })
+        // 1.25 of 2000 is 0.0625%, which rounds to a tenth of a percent, and the rest takes what is left.
         const odd = allocation(units(2000), units(1.25))!
         expect(odd.committed + odd.remaining).toBe(1)
         expect(odd).toEqual({ committed: 0.001, remaining: 0.999 })

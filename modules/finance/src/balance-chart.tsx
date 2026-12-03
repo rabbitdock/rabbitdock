@@ -57,7 +57,9 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
         setActive(nearest(points.map((place) => place.x), x))
     }
 
+    // Keys with a modifier, like Alt and the left arrow that goes back, stay the browser's.
     function move(event: KeyboardEvent<HTMLDivElement>) {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         const current = active ?? balances.length - 1
         const next = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: balances.length - 1 }[event.key]
         if (next === undefined) return
@@ -89,7 +91,11 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
                     style={{ height }}
                     onPointerMove={point}
                     onPointerLeave={(event) => document.activeElement !== event.currentTarget && setActive(undefined)}
-                    onFocus={() => setActive((current) => current ?? balances.length - 1)}
+                    onFocus={() => {
+                        const index = active ?? balances.length - 1
+                        setActive(index)
+                        setSpoken(index)
+                    }}
                     onBlur={() => {
                         setActive(undefined)
                         setSpoken(undefined)

@@ -44,6 +44,7 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
     const id = useId()
     const label = KIND_ITEMS.find((item) => item.value === kind)!.label
     const balanceOfDay = investment.balances.find((balance) => balance.date === date)
+    const included = investment.balances.some((balance) => balance.date >= date)
 
     async function send(method: string, params: unknown) {
         setBusy(true)
@@ -137,6 +138,11 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
                 <p className="fin:text-sm fin:text-muted-foreground">
                     {formatDate(date, locale)} already has a balance of {money.format(balanceOfDay.amount)}, which should include this {label.toLowerCase()}. If it does not, update that balance
                     as well.
+                </p>
+            )}
+            {!included && isDate(date) && (
+                <p className="fin:text-sm fin:text-muted-foreground">
+                    No balance includes this {label.toLowerCase()} yet, so the returns leave it out until you update the balance of {formatDate(date, locale)} or of a later day.
                 </p>
             )}
             {failure && (

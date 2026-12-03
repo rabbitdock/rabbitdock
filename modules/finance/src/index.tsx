@@ -49,12 +49,10 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
 
     const load = useCallback(
         () =>
-            Promise.all([backend.call('settings'), backend.call('list')]).then(
-                ([loadedSettings, list]) => {
-                    setSettings(loadedSettings as Settings)
-                    setEntries(list as Entry[])
-                    setError('')
-                },
+            // Each one is kept as soon as it comes, so that the investments, which only need the
+            // settings, still open when the entries fail to load.
+            Promise.all([backend.call('settings').then((loaded) => setSettings(loaded as Settings)), backend.call('list').then((list) => setEntries(list as Entry[]))]).then(
+                () => setError(''),
                 (reason: Error) => setError(`Could not load the income and expenses: ${reason.message}`),
             ),
         [backend],
@@ -159,7 +157,7 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
                     </div>
                 </section>
             )}
-            {entries && amounts && (
+            {amounts && (
                 <>
                     {/* Tabs as the keyboard expects them, one stop for the list, whose arrows move
                         between the tabs, each of which shows its page at once. */}
@@ -195,7 +193,8 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
                         list scrolls on its own. */}
                     <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`} className="fin:grid fin:grid-cols-1 fin:gap-6">
                         {tab === 'budget' ? (
-                            <>
+                            entries && (
+                                <>
                                 {entries.length > 0 && <Summary income={income} expenses={expenses} money={amounts} locale={settings?.locale ?? systemLocale} />}
                                 <EntrySection title="Income" addLabel="Add income" emptyText="No income yet." entries={income} money={amounts} onOpen={openFor('income')} onToggle={toggle} />
                                 <EntrySection
@@ -207,7 +206,8 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
                                     onOpen={openFor('expense')}
                                     onToggle={toggle}
                                 />
-                            </>
+                                </>
+                            )
                         ) : (
                             <InvestmentsPage backend={backend} money={amounts} locale={settings?.locale ?? systemLocale} />
                         )}

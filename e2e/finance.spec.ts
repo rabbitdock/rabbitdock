@@ -252,7 +252,7 @@ test('the finance module follows investments from the balance of each day, typed
         await expect(row).toHaveText('CDBNoneNo balance yetNoneNoneNoneUpdate balance')
 
         // Updating the balance starts with the amount and today's date, and Enter saves.
-        const update = window.getByRole('button', { name: 'Update the balance of CDB' })
+        const update = window.getByRole('button', { name: 'Update balance of CDB' })
         await update.click()
         await expect(dialog.getByLabel('Balance')).toBeFocused()
         await expect(dialog.getByLabel('Day')).toHaveValue(daysAgo(0))
@@ -348,7 +348,7 @@ test('the finance module leaves contributions and withdrawals out of what an inv
         await window.getByRole('button', { name: 'Add investment' }).click()
         await dialog.getByLabel('Name').fill('CDB')
         await dialog.getByLabel('Name').press('Enter')
-        await window.getByRole('button', { name: 'Update the balance of CDB' }).click()
+        await window.getByRole('button', { name: 'Update balance of CDB' }).click()
         await dialog.getByLabel('Balance').fill('10.000,00')
         await dialog.getByLabel('Day').fill(daysAgo(3))
         await dialog.getByLabel('Balance').press('Enter')
@@ -364,12 +364,17 @@ test('the finance module leaves contributions and withdrawals out of what an inv
         await dialog.getByLabel('Amount').fill('500')
         await dialog.getByLabel('Day').fill(daysAgo(1))
         await expect(dialog).not.toContainText('already has a balance')
+        await expect(dialog).toContainText(`No balance includes this contribution yet, so the returns leave it out until you update the balance of ${inBrazil(daysAgo(1))} or of a later day.`)
         await dialog.getByRole('button', { name: 'Save' }).click()
         await expect(dialog).toBeHidden()
+        // Until then the page says so.
+        const pending = window.getByText(/after the last balance/)
+        await expect(pending).toHaveText(`A movement after the last balance, of ${inBrazil(daysAgo(3))}, is not in the returns yet. Update the balance to include it.`)
         await window.getByRole('button', { name: 'Update balance' }).click()
         await dialog.getByLabel('Balance').fill('10.505,00')
         await dialog.getByLabel('Balance').press('Enter')
         await expect(lastReturn).toContainText('+R$ 5,00')
+        await expect(pending).toHaveCount(0)
         await expect(window.getByRole('group', { name: 'This month' })).toContainText('+R$ 5,00')
 
         // A withdrawal on a day that has a balance asks for that balance to include it, and until
@@ -455,8 +460,12 @@ test('the finance module draws the balance of an investment at the real distance
         await window.mouse.move(0, 0)
         await expect(chart).not.toContainText('R$')
 
-        // The arrow keys go through the balances, which a screen reader hears.
+        // The arrow keys go through the balances, which a screen reader hears, starting with the
+        // latest one when the chart gets the focus. Keys with a modifier stay the browser's.
         await chart.focus()
+        await expect(chart).toContainText(`R$ 10.012,00${inBrazil(daysAgo(0))}`)
+        await expect(window.getByText(`R$ 10.012,00 on ${inBrazil(daysAgo(0))}, +R$ 10,00 in 2 days`, { exact: true })).toBeAttached()
+        await window.keyboard.press('Shift+Home')
         await expect(chart).toContainText(`R$ 10.012,00${inBrazil(daysAgo(0))}`)
         await window.keyboard.press('Home')
         await expect(chart).toContainText(`R$ 10.000,00${inBrazil(daysAgo(3))}Start`)
@@ -470,9 +479,9 @@ test('the finance module draws the balance of an investment at the real distance
         await window.getByRole('button', { name: 'Update balance' }).focus()
         await expect(chart).not.toContainText('R$')
 
-        // In a narrow window the chart fits, with every other day on the axis.
+        // In a narrow window the chart fits, with every other day on the axis, back from the latest.
         await window.setViewportSize({ width: 700, height: 900 })
-        await expect(chart).toHaveText([3, 1].map(tick).join(''))
+        await expect(chart).toHaveText([2, 0].map(tick).join(''))
         expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
         expect(await window.pageErrors()).toEqual([])
     } finally {

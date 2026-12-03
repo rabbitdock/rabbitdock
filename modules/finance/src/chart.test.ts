@@ -33,12 +33,12 @@ describe('valueTicks', () => {
 })
 
 describe('dateTicks', () => {
-    it('takes every day, or every few days from the first date, while they fit', () => {
+    it('takes every day, or every few days back from the last date, while they fit', () => {
         expect(dateTicks('2026-11-26', '2026-11-29', 9)).toEqual({ dates: ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'], byMonth: false })
         expect(dateTicks('2026-11-26', '2026-11-29', 4).dates).toEqual(['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'])
         expect(dateTicks('2026-11-01', '2026-11-07', 4).dates).toEqual(['2026-11-01', '2026-11-03', '2026-11-05', '2026-11-07'])
-        expect(dateTicks('2026-11-01', '2026-12-01', 5).dates).toEqual(['2026-11-01', '2026-11-08', '2026-11-15', '2026-11-22', '2026-11-29'])
-        expect(dateTicks('2026-11-01', '2026-12-15', 4).dates).toEqual(['2026-11-01', '2026-11-15', '2026-11-29', '2026-12-13'])
+        expect(dateTicks('2026-11-01', '2026-12-01', 5).dates).toEqual(['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24', '2026-12-01'])
+        expect(dateTicks('2026-11-01', '2026-12-15', 4).dates).toEqual(['2026-11-03', '2026-11-17', '2026-12-01', '2026-12-15'])
     })
 
     it('takes the first days of the months between the dates once days do not fit', () => {
