@@ -1,6 +1,7 @@
 import { Button } from '@rabbitdock/ui'
 import { EyeIcon, EyeOffIcon, PlusIcon } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
+import { EDIT_CELL, EditButton } from './edit-button'
 import { totals, type Entry } from './entries'
 import { formatPeriod } from './format'
 import type { Money } from './money'
@@ -12,7 +13,7 @@ import { SortableHeader } from './sortable-header'
 // rest of the width and the wrapping.
 const CELL = 'fin:px-3 fin:py-2.5'
 const SHORT_CELL = `${CELL} fin:w-36 fin:whitespace-nowrap`
-const LAST_CELL = 'fin:w-36 fin:py-2.5 fin:pr-5 fin:pl-3 fin:whitespace-nowrap'
+const LAST_CELL = 'fin:w-36 fin:py-2.5 fin:pr-3 fin:pl-3 fin:whitespace-nowrap'
 // The eye, a little shorter than the text so the rows keep their height, in a column as narrow as
 // it, which takes none of the spare width.
 const EYE_CELL = 'fin:w-0 fin:py-1.5 fin:pr-0 fin:pl-3'
@@ -31,7 +32,8 @@ interface EntrySectionProps {
 }
 
 // The income or the recurring expenses in a card, by name until the header of another column sorts
-// them by that column. The name of each opens it for editing, and the eye before it leaves it out
+// them by that column. The name of each, and the pencil at the end of its row, open it for editing
+// or deleting, see edit-button.tsx, and the eye before it leaves it out
 // of the totals, greyed out, until it is clicked again. The eye stays faint until the pointer is on
 // its row, except on a row left out.
 export function EntrySection({ title, addLabel, emptyText, entries, money, onOpen, onToggle }: EntrySectionProps) {
@@ -79,6 +81,7 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                 <SortableHeader column="yearly" sort={sort} onSort={sortBy} className={LAST_CELL} alignRight>
                                     Per year
                                 </SortableHeader>
+                                <td aria-hidden className={EDIT_CELL} />
                             </tr>
                         </thead>
                         <tbody>
@@ -106,6 +109,7 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                             <button
                                                 type="button"
                                                 aria-label={`Edit ${row.name}`}
+                                                data-edit
                                                 className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
                                                 onClick={(event) => open(row, event.currentTarget)}
                                             >
@@ -116,6 +120,9 @@ export function EntrySection({ title, addLabel, emptyText, entries, money, onOpe
                                         <td className={`${SHORT_CELL} fin:text-muted-foreground`}>{formatPeriod(row.months)}</td>
                                         <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(monthly)}</td>
                                         <td className={`${LAST_CELL} fin:text-right fin:tabular-nums`}>{money.format(yearly)}</td>
+                                        <td className={EDIT_CELL}>
+                                            <EditButton />
+                                        </td>
                                     </tr>
                                 )
                             })}

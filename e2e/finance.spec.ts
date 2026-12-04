@@ -138,6 +138,16 @@ test('the finance module adds, edits and deletes income and expenses and sums th
         await expect(dialog).toBeHidden()
         await expect(edit).toBeFocused()
         await expect(netflix).toHaveText('NetflixR$ 44,90Every 3 monthsR$ 14,97R$ 179,60')
+        // The pencil at the end of the row, there without the pointer over it, opens the same
+        // dialog, whose closing gives the focus back to the name, and the keyboard goes from the
+        // name to what comes after the row, one stop for the one action.
+        await netflix.getByTitle('Edit or delete').click()
+        await expect(dialog).toHaveAccessibleName('Edit Netflix')
+        await window.keyboard.press('Escape')
+        await expect(edit).toBeFocused()
+        await window.keyboard.press('Tab')
+        await expect(netflix.getByTitle('Edit or delete')).not.toBeFocused()
+        await expect(edit).not.toBeFocused()
         await expectSum(window, 'Expenses', 'R$ 14,97', 'R$ 179,60')
         await expectSum(window, 'Remaining', 'R$ 4.985,03', 'R$ 59.820,40')
 
@@ -287,7 +297,9 @@ test('the finance module follows investments from the balance of each day, typed
         await dialog.getByLabel('Balance').press('Enter')
         await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days(+0,06%)+R$ 6,00(+0,06%)${monthStart}+R$ 6,00(+0,06%)Update balance`)
 
-        // Its own page lists its balances, newest first, which open for editing.
+        // Its own page lists its balances, newest first, which open for editing. The chevron after
+        // the name says that it opens a page.
+        await expect(window.getByRole('button', { name: 'CDB', exact: true }).locator('svg')).toBeVisible()
         await window.getByRole('button', { name: 'CDB', exact: true }).click()
         await expect(window.getByRole('heading', { name: 'CDB' })).toBeFocused()
         const balances = window.getByRole('region', { name: 'Balances' }).getByRole('row')
@@ -303,8 +315,11 @@ test('the finance module follows investments from the balance of each day, typed
         await dialog.getByRole('button', { name: 'Save' }).click()
         await expect(dialog).toBeHidden()
         await expect(balances).toHaveText(['DayBalanceReturn', `${inBrazil(daysAgo(0))}R$ 10.006,00+R$ 16,00 in 2 days`, `${inBrazil(daysAgo(2))}R$ 9.990,00Start`])
-        await window.getByRole('button', { name: `Edit the balance of ${inBrazil(daysAgo(0))}` }).click()
+        // The pencil at the end of its row opens it too, and deleting still asks first.
+        await window.getByRole('region', { name: 'Balances' }).getByRole('row').nth(1).getByTitle('Edit or delete').click()
+        await expect(dialog).toHaveAccessibleName(`Edit the balance of ${inBrazil(daysAgo(0))}`)
         await dialog.getByRole('button', { name: 'Delete' }).click()
+        await expect(dialog).toContainText('Delete this balance for good?')
         await dialog.getByRole('button', { name: 'Delete' }).click()
         await expect(dialog).toBeHidden()
         await expect(balances).toHaveText(['DayBalanceReturn', `${inBrazil(daysAgo(2))}R$ 9.990,00Start`])
@@ -416,7 +431,8 @@ test('the finance module leaves contributions and withdrawals out of what an inv
         await dialog.getByRole('button', { name: 'Save' }).click()
         await expect(lastReturn).toContainText('-R$ 95,00')
         await expect(lastReturn.getByText('-R$ 95,00')).toHaveClass(/fin:text-destructive/)
-        await window.getByRole('button', { name: `Edit the contribution of ${inBrazil(daysAgo(1))}` }).click()
+        await movements.getByRole('row').nth(2).getByTitle('Edit or delete').click()
+        await expect(dialog).toHaveAccessibleName(`Edit the contribution of ${inBrazil(daysAgo(1))}`)
         await dialog.getByRole('button', { name: 'Delete' }).click()
         await expect(dialog).toContainText('Delete this contribution for good?')
         await dialog.getByRole('button', { name: 'Delete' }).click()

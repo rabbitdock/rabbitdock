@@ -1,9 +1,10 @@
 import type { BackendClient } from '@rabbitdock/contract'
 import { Button, Dialog, DialogContent } from '@rabbitdock/ui'
-import { ArrowLeftIcon, CalendarDaysIcon, PlusIcon, TrendingUpIcon, WalletIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeftIcon, CalendarDaysIcon, ChevronRightIcon, PlusIcon, TrendingUpIcon, WalletIcon, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { BalanceChart } from './balance-chart'
 import { BalanceForm } from './balance-form'
+import { EDIT_CELL, EditButton } from './edit-button'
 import { InvestmentForm } from './investment-form'
 import { rangeStart, type ChartRange } from './chart'
 import { afterLastBalance, formatDate, formatSpan, periods, today, type Balance, type Investment, type Movement } from './investments'
@@ -218,12 +219,14 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
                                     return (
                                         <tr key={investment.id} className="fin:border-t fin:border-border fin:align-top fin:transition-colors fin:hover:bg-accent/50">
                                             <td className={FIRST_CELL}>
+                                                {/* The chevron says, without the pointer over it, that the name opens a page. */}
                                                 <button
                                                     type="button"
-                                                    className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                    className="fin:inline-flex fin:items-baseline fin:gap-1 fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
                                                     onClick={() => onSelect(investment.id)}
                                                 >
                                                     {investment.name}
+                                                    <ChevronRightIcon className="fin:size-4 fin:shrink-0 fin:translate-y-0.5 fin:text-muted-foreground" />
                                                 </button>
                                             </td>
                                             <td className={`${LIST_CELL} fin:text-right fin:tabular-nums`}>{latest ? money.format(latest.amount) : <None />}</td>
@@ -493,7 +496,8 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                 <tr>
                                     <th className={`${FIRST_CELL} fin:font-medium`}>Day</th>
                                     <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Balance</th>
-                                    <th className={`${SHORT_CELL} fin:pr-5 fin:text-right fin:font-medium`}>Return</th>
+                                    <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Return</th>
+                                    <td aria-hidden className={EDIT_CELL} />
                                 </tr>
                             </thead>
                             <tbody>
@@ -506,6 +510,7 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                                 <button
                                                     type="button"
                                                     aria-label={`Edit the balance of ${day}`}
+                                                    data-edit
                                                     className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
                                                     onClick={(event) => onBalance(investment, balance, event.currentTarget, updateButton.current)}
                                                 >
@@ -513,8 +518,11 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                                 </button>
                                             </td>
                                             <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(balance.amount)}</td>
-                                            <td className={`${SHORT_CELL} fin:pr-5 fin:text-right`}>
+                                            <td className={`${SHORT_CELL} fin:text-right`}>
                                                 {period ? <Gain period={period} money={money} /> : <span className="fin:text-muted-foreground">Start</span>}
+                                            </td>
+                                            <td className={EDIT_CELL}>
+                                                <EditButton />
                                             </td>
                                         </tr>
                                     )
@@ -537,7 +545,8 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                 <tr>
                                     <th className={`${FIRST_CELL} fin:font-medium`}>Day</th>
                                     <th className={`${SHORT_CELL} fin:font-medium`}>Kind</th>
-                                    <th className={`${SHORT_CELL} fin:pr-5 fin:text-right fin:font-medium`}>Amount</th>
+                                    <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Amount</th>
+                                    <td aria-hidden className={EDIT_CELL} />
                                 </tr>
                             </thead>
                             <tbody>
@@ -550,6 +559,7 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                                 <button
                                                     type="button"
                                                     aria-label={`Edit the ${label.toLowerCase()} of ${day}`}
+                                                    data-edit
                                                     className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
                                                     onClick={(event) => onMovement(investment, movement, event.currentTarget, updateButton.current)}
                                                 >
@@ -557,7 +567,10 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                                                 </button>
                                             </td>
                                             <td className={`${SHORT_CELL} fin:text-muted-foreground`}>{label}</td>
-                                            <td className={`${SHORT_CELL} fin:pr-5 fin:text-right fin:tabular-nums`}>{money.format(movement.amount)}</td>
+                                            <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{money.format(movement.amount)}</td>
+                                            <td className={EDIT_CELL}>
+                                                <EditButton />
+                                            </td>
                                         </tr>
                                     )
                                 })}
