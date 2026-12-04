@@ -217,8 +217,11 @@ function daysAgo(days: number): string {
     return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, '0')).join('-')
 }
 function inBrazil(date: string): string {
-    const [year, month, day] = date.split('-').map(Number) as [number, number, number]
-    return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.UTC(year, month - 1, day))
+    return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.parse(date))
+}
+// The stretch between two days, as the page writes it in Brazil.
+function spanInBrazil(from: string, to: string): string {
+    return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone: 'UTC' }).formatRange(Date.parse(from), Date.parse(to))
 }
 
 test('the finance module follows investments from the balance of each day, typed in', async () => {
@@ -272,21 +275,23 @@ test('the finance module follows investments from the balance of each day, typed
         await update.click()
         await dialog.getByLabel('Balance').fill('10.005,00')
         await dialog.getByLabel('Balance').press('Enter')
-        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days+R$ 5,00+R$ 5,00Update balance`)
+        // Each return with its percent under it, and the month's with the days it measures, for a
+        // screen reader.
+        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days(+0,05%)+R$ 5,00, ${spanInBrazil(daysAgo(3), daysAgo(0))}(+0,05%)+R$ 5,00(+0,05%)Update balance`)
 
         // Another balance for the same day replaces it, which the dialog says.
         await update.click()
         await expect(dialog).toContainText('It replaces the balance of R$ 10.005,00 that this day has.')
         await dialog.getByLabel('Balance').fill('10.006,00')
         await dialog.getByLabel('Balance').press('Enter')
-        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days+R$ 6,00+R$ 6,00Update balance`)
+        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days(+0,06%)+R$ 6,00, ${spanInBrazil(daysAgo(3), daysAgo(0))}(+0,06%)+R$ 6,00(+0,06%)Update balance`)
 
         // Its own page lists its balances, newest first, which open for editing.
         await window.getByRole('button', { name: 'CDB', exact: true }).click()
         await expect(window.getByRole('heading', { name: 'CDB' })).toBeFocused()
         const balances = window.getByRole('region', { name: 'Balances' }).getByRole('row')
         await expect(balances).toHaveText(['DayBalanceReturn', `${inBrazil(daysAgo(0))}R$ 10.006,00+R$ 6,00 in 3 days`, `${inBrazil(daysAgo(3))}R$ 10.000,00Start`])
-        await expect(window.getByRole('group', { name: 'Total return' })).toContainText(`+R$ 6,00since ${inBrazil(daysAgo(3))}`)
+        await expect(window.getByRole('group', { name: 'Total return' })).toContainText(`+R$ 6,00+0,06%${spanInBrazil(daysAgo(3), daysAgo(0))}`)
         await window.getByRole('button', { name: `Edit the balance of ${inBrazil(daysAgo(3))}` }).click()
         await expect(dialog.getByLabel('Balance')).toHaveValue('10000,00')
         await dialog.getByLabel('Day').fill(daysAgo(0))
@@ -483,6 +488,70 @@ test('the finance module draws the balance of an investment at the real distance
         await window.setViewportSize({ width: 700, height: 900 })
         await expect(chart).toHaveText([2, 0].map(tick).join(''))
         expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('the finance module sums up all the investments, and charts their balance together', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        await chooseFirst(window, 'Brazilian Real (BRL)', 'R$ 1.234.567,89')
+        await window.getByRole('tab', { name: 'Investments' }).click()
+        await expect(window.getByRole('heading', { name: 'Summary' })).toHaveCount(0)
+        const dialog = window.getByRole('dialog')
+        const plan = [
+            ['CDB', [[40, '1.000,00'], [0, '1.010,00']]],
+            ['LCI', [[10, '2.000,00'], [3, '2.006,00']]],
+            ['Tesouro', [[1, '3.000,00']]],
+        ] as const
+        for (const [name, balances] of plan) {
+            await window.getByRole('button', { name: 'Add investment' }).click()
+            await dialog.getByLabel('Name').fill(name)
+            await dialog.getByLabel('Name').press('Enter')
+            await expect(dialog).toBeHidden()
+            for (const [days, amount] of balances) {
+                await window.getByRole('button', { name: `Update balance of ${name}` }).click()
+                await dialog.getByLabel('Balance').fill(amount)
+                await dialog.getByLabel('Day').fill(daysAgo(days))
+                await dialog.getByLabel('Balance').press('Enter')
+                await expect(dialog).toBeHidden()
+            }
+        }
+
+        // The balance counts every investment, and the return only those with two balances, which
+        // were last updated on different days, so that its percent is estimated. The CDB had 1.000
+        // for 40 days and the LCI 2.000 for 7, 1.350 on average, which the 16 they gained are 1,19% of.
+        await expect(window.getByRole('group', { name: 'Total balance' })).toHaveText(`Total balanceR$ 6.016,003 investments, updated ${spanInBrazil(daysAgo(3), daysAgo(0))}`)
+        await expect(window.getByRole('group', { name: 'Total return' })).toHaveText(`Total return+R$ 16,00+1,19% estimated${spanInBrazil(daysAgo(40), daysAgo(0))}, 2 of 3 investments`)
+        await expect(window.getByRole('row').first()).toHaveText('NameBalanceLast updateLast returnThis monthTotal returnUpdate')
+        await expect(window.getByRole('row', { name: /^LCI/ }).getByRole('cell').nth(5)).toHaveText('+R$ 6,00(+0,30%)')
+        await expect(window.getByRole('row', { name: /^Tesouro/ }).getByRole('cell').nth(5)).toHaveText('None')
+
+        // The chart adds up the balances of each day with the last known ones of the others, which
+        // it says apart.
+        const chart = window.getByRole('region', { name: 'Balance over time' }).getByRole('img')
+        await expect(chart).toHaveAccessibleName(`Total balance from R$ 1.000,00 on ${inBrazil(daysAgo(40))} to R$ 6.016,00 on ${inBrazil(daysAgo(0))}. The arrow keys go through the balances.`)
+        await chart.focus()
+        await expect(window.getByText(`R$ 6.016,00 on ${inBrazil(daysAgo(0))}, With the last known balances of LCI, from ${inBrazil(daysAgo(3))}; Tesouro, from ${inBrazil(daysAgo(1))}`, { exact: true })).toBeAttached()
+        await window.keyboard.press('Home')
+        await expect(window.getByText(`R$ 1.000,00 on ${inBrazil(daysAgo(40))}, Every balance from this day`, { exact: true })).toBeAttached()
+
+        // A month leaves out the balance of 40 days ago, and the choice outlasts a reload.
+        await window.getByRole('button', { name: '1M' }).click()
+        await expect(window.getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'true')
+        await expect(chart).toHaveAccessibleName(`Total balance from R$ 3.000,00 on ${inBrazil(daysAgo(10))} to R$ 6.016,00 on ${inBrazil(daysAgo(0))}. The arrow keys go through the balances.`)
+        await window.reload()
+        await expect(window.getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'true')
+
+        // In a narrow window the list scrolls on its own, and nothing widens the page.
+        await window.setViewportSize({ width: 700, height: 900 })
+        await expect(window.getByRole('region', { name: 'Balance over time' }).getByRole('img')).toBeVisible()
+        expect(await window.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')).toBe(true)
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()

@@ -1,9 +1,8 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { chartScale, dateTicks, formatTick, nearest, valueTicks } from './chart'
 import { AMOUNT_SCALE } from './entries'
-import { formatDate, type Balance, type Period } from './investments'
+import { formatDate } from './investments'
 import type { Money } from './money'
-import { Gain } from './returns'
 
 const PLOT_HEIGHT = 176
 // The dates go below the plot, inside the chart's height.
@@ -17,18 +16,20 @@ const EDGE = 48
 
 interface BalanceChartProps {
     // By date, two of them at least.
-    balances: Balance[]
-    // What each balance gained, by the balance's id, which the first balance has none of.
-    byBalance: Map<number, Period>
+    points: readonly { date: string; amount: number }[]
+    // What the line is, like Balance, which starts the chart's name.
+    subject: string
+    // More about a point, under its amount and date, like what it gained.
+    detail(index: number): ReactNode
     money: Money
     locale: string
 }
 
-// The balance of an investment over time, a line through its balances, at the real distance
-// between their dates, so that skipped days keep their room without a balance made up for them.
-// Pointing at the chart, or going through it with the arrow keys, shows the balance closest to
-// that day, with what it gained. The list of balances under it has the same numbers.
-export function BalanceChart({ balances, byBalance, money, locale }: BalanceChartProps) {
+// A balance over time, a line through the points, at the real distance between their dates, so
+// that skipped days keep their room without a balance made up for them. Pointing at the chart, or
+// going through it with the arrow keys, shows the point closest to that day, with its detail. The
+// list under the chart has the same numbers.
+export function BalanceChart({ points: balances, subject, detail, money, locale }: BalanceChartProps) {
     const plot = useRef<HTMLDivElement>(null)
     const [width, setWidth] = useState(0)
     // The balance that the chart shows the details of, and the one a screen reader heard of last.
@@ -86,7 +87,7 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
                     ref={plot}
                     role="img"
                     tabIndex={0}
-                    aria-label={`Balance from ${money.format(first.amount)} on ${formatDate(first.date, locale)} to ${money.format(last.amount)} on ${formatDate(last.date, locale)}. The arrow keys go through the balances.`}
+                    aria-label={`${subject} from ${money.format(first.amount)} on ${formatDate(first.date, locale)} to ${money.format(last.amount)} on ${formatDate(last.date, locale)}. The arrow keys go through the balances.`}
                     className="fin:relative fin:rounded-sm fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
                     style={{ height }}
                     onPointerMove={point}
@@ -133,12 +134,12 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
                     )}
                     {shown && (
                         <div
-                            className="fin:pointer-events-none fin:absolute fin:top-0 fin:grid fin:gap-0.5 fin:rounded-md fin:border fin:border-border fin:bg-background fin:px-3 fin:py-2 fin:text-xs fin:whitespace-nowrap fin:shadow-md"
+                            className="fin:pointer-events-none fin:absolute fin:top-0 fin:grid fin:gap-0.5 fin:rounded-md fin:border fin:border-border fin:bg-background fin:px-3 fin:py-2 fin:text-xs fin:whitespace-nowrap"
                             style={{ left: points[active!]!.x, translate: points[active!]!.x > width / 2 ? 'calc(-100% - 12px)' : '12px' }}
                         >
                             <span className="fin:text-sm fin:font-semibold fin:tabular-nums">{money.format(shown.amount)}</span>
                             <span className="fin:text-muted-foreground">{formatDate(shown.date, locale)}</span>
-                            <Return balance={shown} byBalance={byBalance} money={money} />
+                            {detail(active!)}
                         </div>
                     )}
                 </div>
@@ -146,7 +147,7 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
             <p aria-live="polite" className="fin:sr-only">
                 {heard && (
                     <>
-                        {money.format(heard.amount)} on {formatDate(heard.date, locale)}, <Return balance={heard} byBalance={byBalance} money={money} />
+                        {money.format(heard.amount)} on {formatDate(heard.date, locale)}, {detail(spoken!)}
                     </>
                 )}
             </p>
@@ -154,11 +155,6 @@ export function BalanceChart({ balances, byBalance, money, locale }: BalanceChar
     )
 }
 
-// What a balance gained, or that it is where following the investment starts.
-function Return({ balance, byBalance, money }: { balance: Balance; byBalance: Map<number, Period>; money: Money }) {
-    const period = byBalance.get(balance.id)
-    return <span>{period ? <Gain period={period} money={money} /> : <span className="fin:text-muted-foreground">Start</span>}</span>
-}
 
 // A dot on the line, edged in the color of the background, so that it stands out where it crosses
 // the line.

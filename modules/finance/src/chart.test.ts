@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chartScale, dateTicks, formatTick, nearest, valueTicks } from './chart'
+import { chartScale, dateTicks, formatTick, nearest, rangeStart, valueTicks } from './chart'
 
 describe('chartScale', () => {
     const scale = chartScale('2026-11-26', '2026-11-29', 100, 300, { left: 10, right: 110, top: 20, bottom: 100 })
@@ -65,6 +65,16 @@ describe('formatTick', () => {
         expect(formatTick('2026-12-01', true, 'en-US')).toBe('Dec 2026')
         expect(formatTick('2026-11-29', false, 'pt-BR')).toBe('29 de nov.')
         expect(formatTick('2026-01-01', true, 'ar-EG')).toMatch(/2026/)
+    })
+})
+
+describe('rangeStart', () => {
+    it('goes back a month, three months or a year to the same day, or to the end of a shorter month', () => {
+        expect((['1M', '3M', '1Y', 'All'] as const).map((range) => rangeStart(range, '2026-12-03'))).toEqual(['2026-11-03', '2026-09-03', '2025-12-03', undefined])
+        expect(rangeStart('1M', '2026-03-31')).toBe('2026-02-28')
+        expect(rangeStart('1M', '2028-03-31')).toBe('2028-02-29')
+        expect(rangeStart('3M', '2026-01-15')).toBe('2025-10-15')
+        expect(rangeStart('1Y', '1000-01-05')).toBe('0999-01-05')
     })
 })
 

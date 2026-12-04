@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AMOUNT_SCALE } from './entries'
-import { afterLastBalance, daysBetween, formatDate, isDate, monthReturn, periods, today, totalReturn, type Balance, type Movement } from './investments'
+import { afterLastBalance, daysBetween, formatDate, formatSpan, isDate, periods, today, totalReturn, type Balance, type Movement } from './investments'
 
 // An amount in the currency's unit, like 10000 for R$ 10.000,00.
 const units = (value: number) => Math.round(value * AMOUNT_SCALE)
@@ -59,19 +59,6 @@ describe('afterLastBalance', () => {
     })
 })
 
-describe('monthReturn', () => {
-    it('adds up the periods that end in the month, a period over its start going whole to it', () => {
-        const list = periods([balance('2026-10-30', 10_000), balance('2026-11-02', 10_006), balance('2026-11-03', 10_008), balance('2026-12-01', 10_020)], [])
-        expect(monthReturn(list, '2026-11')).toBe(units(8))
-        expect(monthReturn(list, '2026-12')).toBe(units(12))
-        // The first balance starts the following, and a month with no period ending in it has no return.
-        expect(monthReturn(list, '2026-10')).toBeUndefined()
-        expect(monthReturn(list, '2027-01')).toBeUndefined()
-        // Only the month itself, not one whose number starts the same.
-        expect(monthReturn(periods([balance('2026-01-01', 10_000), balance('2026-01-02', 10_001)], []), '2026-1')).toBeUndefined()
-    })
-})
-
 describe('dates', () => {
     it('counts the days between two dates, over the end of a month, a leap day and a change of the clock', () => {
         expect([daysBetween('2026-11-28', '2026-11-29'), daysBetween('2026-01-30', '2026-03-02'), daysBetween('2028-02-28', '2028-03-01')]).toEqual([1, 31, 2])
@@ -92,6 +79,14 @@ describe('dates', () => {
 
     it.each(['2026-02-29', '2026-11-31', '2026-13-01', '2026-00-10', '2026-11-00', '0050-01-01', '26-11-29', '2026-11-29T00:00', '2026-11-29-1', ' 2026-11-29', '+2026-11-29', '2026/11/29', 'today', '', 20261129, null, ['2026-11-29']])('refuses %j as a date', (date) => {
         expect(isDate(date)).toBe(false)
+    })
+
+    it('writes a stretch between two days the way the locale does', () => {
+        // Intl puts thin spaces around the dash, which the test reads as plain ones.
+        const plain = (text: string) => text.replace(/\s/g, ' ')
+        expect(plain(formatSpan('2026-11-28', '2026-12-03', 'en-US'))).toBe('Nov 28 \u2013 Dec 3, 2026')
+        expect(plain(formatSpan('2026-11-28', '2026-12-03', 'pt-BR'))).toBe('28 de nov. \u2013 3 de dez. de 2026')
+        expect(formatSpan('2026-01-01', '2026-01-05', 'ar-EG')).toMatch(/2026/)
     })
 
     it('writes a date the way the locale does', () => {

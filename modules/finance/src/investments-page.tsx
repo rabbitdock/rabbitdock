@@ -1,13 +1,15 @@
 import type { BackendClient } from '@rabbitdock/contract'
 import { Button, Dialog, DialogContent } from '@rabbitdock/ui'
-import { ArrowLeftIcon, PlusIcon } from 'lucide-react'
+import { ArrowLeftIcon, CalendarDaysIcon, PlusIcon, TrendingUpIcon, WalletIcon, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { BalanceChart } from './balance-chart'
 import { BalanceForm } from './balance-form'
 import { InvestmentForm } from './investment-form'
-import { afterLastBalance, formatDate, monthReturn, periods, today, totalReturn, type Balance, type Investment, type Movement } from './investments'
-import type { Money } from './money'
+import { rangeStart, type ChartRange } from './chart'
+import { afterLastBalance, formatDate, formatSpan, periods, today, type Balance, type Investment, type Movement } from './investments'
+import { signedPercent, type Money } from './money'
 import { KIND_ITEMS, MovementForm } from './movement-form'
+import { combine, measure, monthPeriods, portfolioSeries, type Combined, type Measure, type PortfolioPoint } from './performance'
 import { Gain, None, Signed } from './returns'
 
 // Like the lists of the budget, see entry-section.tsx.
@@ -15,6 +17,9 @@ const CELL = 'fin:px-3 fin:py-2.5'
 const FIRST_CELL = 'fin:py-2.5 fin:pr-3 fin:pl-5'
 const SHORT_CELL = `${CELL} fin:w-36 fin:whitespace-nowrap`
 const ACTION_CELL = 'fin:w-0 fin:py-1.5 fin:pr-3 fin:pl-3 fin:whitespace-nowrap'
+// The list of investments has more columns, which take the width of what they hold, so that the
+// name keeps the rest.
+const LIST_CELL = `${CELL} fin:whitespace-nowrap`
 
 // The dialog that is open, with what it works on.
 type OpenDialog =
@@ -147,82 +152,244 @@ interface ViewProps {
 // The month of today, whose return the page shows.
 const thisMonth = () => today().slice(0, 7)
 
-// Every investment, by name, with its balance, the day of it, what it gained in its last period, in
-// this month and since its first balance, and the button that updates its balance.
+// What an investment gained in its last period, in this month and since its first balance, each
+// measured from the balance it starts at to the one it ends at, see performance.ts.
+function returnsOf(investment: Investment) {
+    const gains = periods(investment.balances, investment.movements)
+    return {
+        gains,
+        last: measure(gains.slice(-1), investment.movements),
+        month: measure(monthPeriods(gains, thisMonth()), investment.movements),
+        total: measure(gains, investment.movements),
+    }
+}
+
+// How far back the chart of all the investments goes, kept for the session like the tab.
+const RANGE_KEY = 'rabbitdock.finance.chartRange'
+const RANGES: ChartRange[] = ['1M', '3M', '1Y', 'All']
+
+// What all the investments hold and gained, like the sums of the budget, the chart of their balance
+// together, and every investment, by name, with its balance, the day of it, what it gained in its
+// last period, in this month and since its first balance, and the button that updates its balance.
 function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, onBalance }: ViewProps & { investments: Investment[]; addId: string; onSelect(id: number): void }) {
     const titleId = useId()
     const addButton = useRef<HTMLButtonElement>(null)
     const rows = investments.toSorted((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+    const returns = new Map(rows.map((investment) => [investment.id, returnsOf(investment)]))
     return (
-        <section aria-labelledby={titleId} className="fin:rounded-lg fin:border fin:border-border">
-            <div className="fin:flex fin:items-center fin:justify-between fin:gap-4 fin:py-3 fin:pr-3 fin:pl-5">
-                <h3 id={titleId} className="fin:font-semibold">
-                    Investments
-                </h3>
-                <Button ref={addButton} id={addId} onClick={(event) => onAdd(event.currentTarget)}>
-                    <PlusIcon />
-                    Add investment
-                </Button>
-            </div>
-            {rows.length === 0 ? (
-                <p className="fin:border-t fin:border-border fin:px-5 fin:py-8 fin:text-center fin:text-sm fin:text-muted-foreground">No investments yet.</p>
-            ) : (
-                <div className="fin:overflow-x-auto fin:rounded-b-lg fin:border-t fin:border-border">
-                    <table aria-labelledby={titleId} className="fin:w-full fin:text-sm">
-                        <thead className="fin:bg-sidebar fin:text-left fin:text-xs fin:text-foreground/80">
-                            <tr>
-                                <th className={`${FIRST_CELL} fin:font-medium`}>Name</th>
-                                <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Balance</th>
-                                <th className={`${SHORT_CELL} fin:font-medium`}>Day</th>
-                                <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Last return</th>
-                                <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>This month</th>
-                                <th className={`${SHORT_CELL} fin:text-right fin:font-medium`}>Total return</th>
-                                <th className={ACTION_CELL}>
-                                    <span className="fin:sr-only">Update</span>
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((investment) => {
-                                const latest = investment.balances.at(-1)
-                                const gains = periods(investment.balances, investment.movements)
-                                const month = monthReturn(gains, thisMonth())
-                                return (
-                                    <tr key={investment.id} className="fin:border-t fin:border-border fin:transition-colors fin:hover:bg-accent/50">
-                                        <td className={FIRST_CELL}>
-                                            <button
-                                                type="button"
-                                                className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
-                                                onClick={() => onSelect(investment.id)}
-                                            >
-                                                {investment.name}
-                                            </button>
-                                        </td>
-                                        <td className={`${SHORT_CELL} fin:text-right fin:tabular-nums`}>{latest ? money.format(latest.amount) : <None />}</td>
-                                        <td className={`${SHORT_CELL} fin:text-muted-foreground`}>{latest ? formatDate(latest.date, locale) : 'No balance yet'}</td>
-                                        <td className={`${SHORT_CELL} fin:text-right`}>{gains.length > 0 ? <Gain period={gains.at(-1)!} money={money} /> : <None />}</td>
-                                        <td className={`${SHORT_CELL} fin:text-right`}>{month === undefined ? <None /> : <Signed amount={month} money={money} />}</td>
-                                        <td className={`${SHORT_CELL} fin:text-right`}>{gains.length > 0 ? <Signed amount={totalReturn(gains)} money={money} /> : <None />}</td>
-                                        <td className={ACTION_CELL}>
-                                            <Button
-                                                variant="outline"
-                                                aria-label={`Update balance of ${investment.name}`}
-                                                onClick={(event) => onBalance(investment, null, event.currentTarget, addButton.current)}
-                                            >
-                                                Update balance
-                                            </Button>
-                                        </td>
-                                    </tr>
-                                )
-                            })}
-                        </tbody>
-                    </table>
+        <>
+            <PortfolioSummary investments={rows} returns={[...returns.values()]} money={money} locale={locale} />
+            <PortfolioChart investments={rows} money={money} locale={locale} />
+            <section aria-labelledby={titleId} className="fin:rounded-lg fin:border fin:border-border">
+                <div className="fin:flex fin:items-center fin:justify-between fin:gap-4 fin:py-3 fin:pr-3 fin:pl-5">
+                    <h3 id={titleId} className="fin:font-semibold">
+                        Investments
+                    </h3>
+                    <Button ref={addButton} id={addId} onClick={(event) => onAdd(event.currentTarget)}>
+                        <PlusIcon />
+                        Add investment
+                    </Button>
                 </div>
-            )}
+                {rows.length === 0 ? (
+                    <p className="fin:border-t fin:border-border fin:px-5 fin:py-8 fin:text-center fin:text-sm fin:text-muted-foreground">No investments yet.</p>
+                ) : (
+                    // Positioned, so that the text only a screen reader reads, which is positioned
+                    // too, scrolls with the list instead of widening the page.
+                    <div className="fin:relative fin:overflow-x-auto fin:rounded-b-lg fin:border-t fin:border-border">
+                        <table aria-labelledby={titleId} className="fin:w-full fin:text-sm">
+                            <thead className="fin:bg-sidebar fin:text-left fin:text-xs fin:text-foreground/80">
+                                <tr>
+                                    <th className={`${FIRST_CELL} fin:min-w-36 fin:font-medium`}>Name</th>
+                                    <th className={`${LIST_CELL} fin:text-right fin:font-medium`}>Balance</th>
+                                    <th className={`${LIST_CELL} fin:font-medium`}>Last update</th>
+                                    <th className={`${LIST_CELL} fin:text-right fin:font-medium`}>Last return</th>
+                                    <th className={`${LIST_CELL} fin:text-right fin:font-medium`}>This month</th>
+                                    <th className={`${LIST_CELL} fin:text-right fin:font-medium`}>Total return</th>
+                                    <th className={ACTION_CELL}>
+                                        <span className="fin:sr-only">Update</span>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows.map((investment) => {
+                                    const latest = investment.balances.at(-1)
+                                    const { gains, last, month, total } = returns.get(investment.id)!
+                                    return (
+                                        <tr key={investment.id} className="fin:border-t fin:border-border fin:align-top fin:transition-colors fin:hover:bg-accent/50">
+                                            <td className={FIRST_CELL}>
+                                                <button
+                                                    type="button"
+                                                    className="fin:rounded-sm fin:text-left fin:font-medium fin:underline-offset-2 fin:hover:underline fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden"
+                                                    onClick={() => onSelect(investment.id)}
+                                                >
+                                                    {investment.name}
+                                                </button>
+                                            </td>
+                                            <td className={`${LIST_CELL} fin:text-right fin:tabular-nums`}>{latest ? money.format(latest.amount) : <None />}</td>
+                                            <td className={`${LIST_CELL} fin:text-muted-foreground`}>{latest ? formatDate(latest.date, locale) : 'No balance yet'}</td>
+                                            <ReturnCell measured={last} days={gains.at(-1)?.days} money={money} locale={locale} />
+                                            <ReturnCell measured={month} showSpan money={money} locale={locale} />
+                                            <ReturnCell measured={total} money={money} locale={locale} />
+                                            <td className={`${ACTION_CELL} fin:align-middle`}>
+                                                <Button
+                                                    variant="outline"
+                                                    aria-label={`Update balance of ${investment.name}`}
+                                                    onClick={(event) => onBalance(investment, null, event.currentTarget, addButton.current)}
+                                                >
+                                                    Update balance
+                                                </Button>
+                                            </td>
+                                        </tr>
+                                    )
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+        </>
+    )
+}
+
+// What every investment with a balance holds and gained together, see combine in performance.ts,
+// once one has a balance. A percent is estimated when the investments were last updated on
+// different days, and the notes say which days it measures and when it leaves out investments
+// that cannot be measured yet, like one with a single balance, which still counts in the balance.
+function PortfolioSummary({ investments, returns, money, locale }: { investments: Investment[]; returns: ReturnType<typeof returnsOf>[]; money: Money; locale: string }) {
+    const titleId = useId()
+    const held = investments.filter((investment) => investment.balances.length > 0)
+    if (held.length === 0) return null
+    const updated = held.map((investment) => investment.balances.at(-1)!.date).toSorted()
+    const balance = held.reduce((sum, investment) => sum + investment.balances.at(-1)!.amount, 0)
+    const month = combine(returns.map((item) => item.month))
+    const total = combine(returns.map((item) => item.total))
+    const count = (n: number) => (n === 1 ? '1 investment' : `${n} investments`)
+    const note = (combined: Combined) => `${formatSpan(combined.from, combined.to, locale)}${combined.count < held.length ? `, ${combined.count} of ${count(held.length)}` : ''}`
+    return (
+        <section aria-labelledby={titleId} className="fin:grid fin:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] fin:gap-4">
+            <h3 id={titleId} className="fin:sr-only">
+                Summary
+            </h3>
+            <Figure
+                label="Total balance"
+                Icon={WalletIcon}
+                note={`${count(held.length)}, updated ${updated[0] === updated.at(-1) ? formatDate(updated[0]!, locale) : formatSpan(updated[0]!, updated.at(-1)!, locale)}`}
+            >
+                {money.format(balance)}
+            </Figure>
+            <Figure label="This month" Icon={CalendarDaysIcon} note={month ? note(month) : 'No return this month yet'} rate={month && <Rate combined={month} locale={locale} />}>
+                {month ? <Signed amount={month.return} money={money} /> : <None />}
+            </Figure>
+            <Figure label="Total return" Icon={TrendingUpIcon} note={total ? note(total) : 'Needs two balances of an investment'} rate={total && <Rate combined={total} locale={locale} />}>
+                {total ? <Signed amount={total.return} money={money} /> : <None />}
+            </Figure>
         </section>
     )
 }
 
+// The balance of all the investments together over time, see portfolioSeries in performance.ts,
+// once there are two days to draw, over a month, three months, a year or all of it.
+function PortfolioChart({ investments, money, locale }: { investments: Investment[]; money: Money; locale: string }) {
+    const titleId = useId()
+    const [range, setRange] = useState<ChartRange>(() => {
+        const saved = sessionStorage.getItem(RANGE_KEY)
+        return RANGES.find((item) => item === saved) ?? 'All'
+    })
+    const series = portfolioSeries(investments)
+    if (series.length < 2) return null
+    const start = rangeStart(range, today())
+    const shown = start === undefined ? series : series.filter((point) => point.date >= start)
+
+    function choose(next: ChartRange) {
+        sessionStorage.setItem(RANGE_KEY, next)
+        setRange(next)
+    }
+
+    return (
+        <section aria-labelledby={titleId} className="fin:rounded-lg fin:border fin:border-border">
+            <div className="fin:flex fin:flex-wrap fin:items-center fin:justify-between fin:gap-3 fin:py-2 fin:pr-3 fin:pl-5">
+                <h3 id={titleId} className="fin:font-semibold">
+                    Balance over time
+                </h3>
+                <div role="group" aria-label="Period" className="fin:flex fin:gap-1">
+                    {RANGES.map((item) => (
+                        <button
+                            key={item}
+                            type="button"
+                            aria-pressed={item === range}
+                            onClick={() => choose(item)}
+                            className={`fin:rounded-md fin:px-2 fin:py-1 fin:text-xs fin:font-medium fin:tabular-nums fin:transition-colors fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${item === range ? ' fin:bg-accent fin:text-foreground' : ' fin:text-muted-foreground fin:hover:text-foreground'}`}
+                        >
+                            {item}
+                        </button>
+                    ))}
+                </div>
+            </div>
+            <div className="fin:border-t fin:border-border">
+                {shown.length < 2 ? (
+                    <p className="fin:px-5 fin:py-8 fin:text-center fin:text-sm fin:text-muted-foreground">Fewer than two days with balances in this period.</p>
+                ) : (
+                    <BalanceChart key={range} points={shown} subject="Total balance" detail={(index) => <Carried point={shown[index]!} locale={locale} />} money={money} locale={locale} />
+                )}
+            </div>
+        </section>
+    )
+}
+
+// Which investments a point of the portfolio counts with a balance from an earlier day, the last one
+// they have, or that every one has a balance of that day.
+function Carried({ point, locale }: { point: PortfolioPoint; locale: string }) {
+    if (point.carried.length === 0) return <span className="fin:text-muted-foreground">Every balance from this day</span>
+    const names = point.carried.map((item) => `${item.name}, from ${formatDate(item.date, locale)}`)
+    return (
+        <span className="fin:text-muted-foreground">
+            With the last known {names.length === 1 ? 'balance' : 'balances'} of {names.join('; ')}
+        </span>
+    )
+}
+
+// A cell of what an investment gained, with the percent under it, and how many days it took when
+// the user skipped some. The month's says which days it measures to a screen reader, and on hover.
+function ReturnCell({ measured, days = 0, showSpan = false, money, locale }: { measured: Measure | undefined; days?: number; showSpan?: boolean; money: Money; locale: string }) {
+    const combined = combine([measured])
+    if (!combined) {
+        return (
+            <td className={`${LIST_CELL} fin:text-right`}>
+                <None />
+            </td>
+        )
+    }
+    const span = formatSpan(combined.from, combined.to, locale)
+    return (
+        <td className={`${LIST_CELL} fin:text-right`} title={showSpan ? span : undefined}>
+            <Signed amount={combined.return} money={money} />
+            {days > 1 && <span className="fin:text-muted-foreground"> in {days} days</span>}
+            {showSpan && <span className="fin:sr-only">, {span}</span>}
+            {combined.rate !== undefined && (
+                <span className="fin:block fin:text-xs">
+                    (<Rate combined={combined} locale={locale} />)
+                </span>
+            )}
+        </td>
+    )
+}
+
+// The percent of what was gained, with its sign, a loss in the color of mistakes, and whether it is
+// estimated, or nothing when it has no percent.
+function Rate({ combined, locale }: { combined: Combined; locale: string }) {
+    if (combined.rate === undefined) return null
+    return (
+        <>
+            <span className={`fin:tabular-nums${combined.rate < 0 ? ' fin:text-destructive' : ' fin:text-muted-foreground'}`}>{signedPercent(combined.rate, locale)}</span>
+            {combined.estimated && (
+                <span className="fin:text-muted-foreground" title="The investments were last updated on different days">
+                    {' '}
+                    estimated
+                </span>
+            )}
+        </>
+    )
+}
 // One investment, with what it holds and gained, the chart of its balance once it has two, and its
 // balances and its contributions and withdrawals, newest first, each of which opens for editing.
 function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance, onMovement }: ViewProps & { investment: Investment; onBack(): void }) {
@@ -232,12 +399,10 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
     const movementsId = useId()
     const backButton = useRef<HTMLButtonElement>(null)
     const updateButton = useRef<HTMLButtonElement>(null)
-    const gains = periods(investment.balances, investment.movements)
-    const byBalance = new Map(gains.map((period) => [period.to.id, period]))
-    const first = investment.balances[0]
+    const returns = returnsOf(investment)
+    const byBalance = new Map(returns.gains.map((period) => [period.to.id, period]))
     const latest = investment.balances.at(-1)
-    const last = gains.at(-1)
-    const month = monthReturn(gains, thisMonth())
+    const [last, month, total] = [returns.last, returns.month, returns.total].map((measured) => combine([measured]))
     const pending = afterLastBalance(investment.balances, investment.movements).length
 
     // The heading of the page gets the focus, so that the keyboard starts there and a screen reader
@@ -276,15 +441,19 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                 <Figure label="Balance" note={latest ? `on ${formatDate(latest.date, locale)}` : 'No balance yet'}>
                     {latest ? money.format(latest.amount) : <None />}
                 </Figure>
-                <Figure label="Last return" note={last ? `since ${formatDate(last.from.date, locale)}` : 'Needs two balances'}>
+                <Figure label="Last return" note={last ? formatSpan(last.from, last.to, locale) : 'Needs two balances'} rate={last && <Rate combined={last} locale={locale} />}>
                     {last ? <Signed amount={last.return} money={money} /> : <None />}
                 </Figure>
                 {/* With no period ending this month, its only balance is the first one, or it has none. */}
-                <Figure label="This month" note={month !== undefined ? 'up to the last balance' : latest?.date.startsWith(thisMonth()) ? 'Needs two balances' : 'No balance this month yet'}>
-                    {month === undefined ? <None /> : <Signed amount={month} money={money} />}
+                <Figure
+                    label="This month"
+                    note={month ? formatSpan(month.from, month.to, locale) : latest?.date.startsWith(thisMonth()) ? 'Needs two balances' : 'No balance this month yet'}
+                    rate={month && <Rate combined={month} locale={locale} />}
+                >
+                    {month ? <Signed amount={month.return} money={money} /> : <None />}
                 </Figure>
-                <Figure label="Total return" note={first && last ? `since ${formatDate(first.date, locale)}` : 'Needs two balances'}>
-                    {last ? <Signed amount={totalReturn(gains)} money={money} /> : <None />}
+                <Figure label="Total return" note={total ? formatSpan(total.from, total.to, locale) : 'Needs two balances'} rate={total && <Rate combined={total} locale={locale} />}>
+                    {total ? <Signed amount={total.return} money={money} /> : <None />}
                 </Figure>
             </div>
             {last && (
@@ -293,7 +462,16 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                         Balance over time
                     </h4>
                     <div className="fin:border-t fin:border-border">
-                        <BalanceChart balances={investment.balances} byBalance={byBalance} money={money} locale={locale} />
+                        <BalanceChart
+                            points={investment.balances}
+                            subject="Balance"
+                            detail={(index) => {
+                                const period = byBalance.get(investment.balances[index]!.id)
+                                return period ? <Gain period={period} money={money} /> : <span className="fin:text-muted-foreground">Start</span>
+                            }}
+                            money={money}
+                            locale={locale}
+                        />
                     </div>
                 </section>
             )}
@@ -387,16 +565,19 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
     )
 }
 
-// A figure in a card, like the sums of the budget, see summary.tsx.
-function Figure({ label, note, children }: { label: string; note: string; children: ReactNode }) {
+// A figure in a card, like the sums of the budget, see summary.tsx, with its percent under it when
+// it has one.
+function Figure({ label, note, Icon, rate, children }: { label: string; note: string; Icon?: LucideIcon; rate?: ReactNode; children: ReactNode }) {
     const id = useId()
     return (
-        <div role="group" aria-labelledby={id} className="fin:grid fin:gap-2 fin:rounded-lg fin:border fin:border-border fin:p-4">
-            <p id={id} className="fin:text-sm fin:font-medium fin:text-muted-foreground">
+        <div role="group" aria-labelledby={id} className="fin:grid fin:content-start fin:gap-2 fin:rounded-lg fin:border fin:border-border fin:p-4">
+            <p id={id} className="fin:flex fin:items-center fin:gap-1.5 fin:text-sm fin:font-medium fin:text-muted-foreground">
+                {Icon && <Icon className="fin:size-4 fin:shrink-0" />}
                 {label}
             </p>
             <div className="fin:grid fin:gap-0.5">
                 <p className="fin:text-2xl fin:font-semibold fin:tracking-tight fin:tabular-nums">{children}</p>
+                {rate && <p className="fin:text-sm">{rate}</p>}
                 <p className="fin:text-sm fin:text-muted-foreground">{note}</p>
             </div>
         </div>

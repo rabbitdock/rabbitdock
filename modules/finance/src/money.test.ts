@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AMOUNT_SCALE, SCALE_DIGITS } from './entries'
-import { currencyChoices, FORMAT_LOCALES, formatChoices, money, percent, SYSTEM_FORMAT } from './money'
+import { currencyChoices, FORMAT_LOCALES, formatChoices, money, percent, signedPercent, SYSTEM_FORMAT } from './money'
 
 // An amount in the currency's unit, like 44.9 for R$ 44,90.
 const units = (value: number) => Math.round(value * AMOUNT_SCALE)
@@ -126,6 +126,14 @@ describe('money', () => {
             const values = format.digits > 0 ? [44, 1234567, 0.5] : [44, 1234567]
             expect(values.map((value) => format.parse(format.text(units(value))))).toEqual(values.map(units))
         }
+    })
+})
+
+describe('signedPercent', () => {
+    it('writes a change with two decimals and its sign, and none when it rounds to zero', () => {
+        expect([0.0009, 0.21, -0.00041, 0.00001, 0].map((fraction) => signedPercent(fraction, 'pt-BR'))).toEqual(['+0,09%', '+21,00%', '-0,04%', '0,00%', '0,00%'])
+        expect(signedPercent(0.0009, 'en-US')).toBe('+0.09%')
+        expect(signedPercent(0.5, 'ar-EG')).toMatch(/50/)
     })
 })
 

@@ -7,6 +7,22 @@ const DAY_STEPS = [1, 2, 7, 14]
 // Whole months, and then whole years.
 const MONTH_STEPS = [1, 2, 3, 6, 12, 24, 60, 120]
 
+// How far back the chart goes, a month, three months, a year or all the way.
+export type ChartRange = '1M' | '3M' | '1Y' | 'All'
+const RANGE_MONTHS: Record<ChartRange, number | undefined> = { '1M': 1, '3M': 3, '1Y': 12, All: undefined }
+
+// The first day a range shows, as many months before today on the same day of the month, or on the
+// last day of a month too short for it, or undefined for all of them.
+export function rangeStart(range: ChartRange, today: string): string | undefined {
+    const months = RANGE_MONTHS[range]
+    if (months === undefined) return undefined
+    const index = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - 1 - months
+    const year = Math.floor(index / 12)
+    const month = (index % 12) + 1
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(Number(today.slice(8)), lastDay)).padStart(2, '0')}`
+}
+
 // The room the line has, in pixels from the top left corner.
 export interface Box {
     left: number
