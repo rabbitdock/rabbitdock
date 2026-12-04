@@ -167,6 +167,7 @@ function returnsOf(investment: Investment) {
 // How far back the chart of all the investments goes, kept for the session like the tab.
 const RANGE_KEY = 'rabbitdock.finance.chartRange'
 const RANGES: ChartRange[] = ['1M', '3M', '1Y', 'All']
+const RANGE_NAMES: Record<ChartRange, string> = { '1M': 'last month', '3M': 'last 3 months', '1Y': 'last year', All: 'all time' }
 
 // What all the investments hold and gained, like the sums of the budget, the chart of their balance
 // together, and every investment, by name, with its balance, the day of it, what it gained in its
@@ -228,7 +229,7 @@ function InvestmentList({ investments, addId, onSelect, money, locale, onAdd, on
                                             <td className={`${LIST_CELL} fin:text-right fin:tabular-nums`}>{latest ? money.format(latest.amount) : <None />}</td>
                                             <td className={`${LIST_CELL} fin:text-muted-foreground`}>{latest ? formatDate(latest.date, locale) : 'No balance yet'}</td>
                                             <ReturnCell measured={last} days={gains.at(-1)?.days} money={money} locale={locale} />
-                                            <ReturnCell measured={month} showSpan money={money} locale={locale} />
+                                            <ReturnCell measured={month} month={thisMonth()} money={money} locale={locale} />
                                             <ReturnCell measured={total} money={money} locale={locale} />
                                             <td className={`${ACTION_CELL} fin:align-middle`}>
                                                 <Button
@@ -317,6 +318,7 @@ function PortfolioChart({ investments, money, locale }: { investments: Investmen
                             key={item}
                             type="button"
                             aria-pressed={item === range}
+                            aria-label={`${item} (${RANGE_NAMES[item]})`}
                             onClick={() => choose(item)}
                             className={`fin:rounded-md fin:px-2 fin:py-1 fin:text-xs fin:font-medium fin:tabular-nums fin:transition-colors fin:focus-visible:ring-2 fin:focus-visible:ring-ring fin:focus-visible:outline-hidden${item === range ? ' fin:bg-accent fin:text-foreground' : ' fin:text-muted-foreground fin:hover:text-foreground'}`}
                         >
@@ -338,19 +340,26 @@ function PortfolioChart({ investments, money, locale }: { investments: Investmen
 
 // Which investments a point of the portfolio counts with a balance from an earlier day, the last one
 // they have, or that every one has a balance of that day.
+// One investment a line, so that the details stay narrow with many of them or long names.
 function Carried({ point, locale }: { point: PortfolioPoint; locale: string }) {
     if (point.carried.length === 0) return <span className="fin:text-muted-foreground">Every balance from this day</span>
-    const names = point.carried.map((item) => `${item.name}, from ${formatDate(item.date, locale)}`)
     return (
-        <span className="fin:text-muted-foreground">
-            With the last known {names.length === 1 ? 'balance' : 'balances'} of {names.join('; ')}
+        <span className="fin:grid fin:text-muted-foreground">
+            <span>With the last known {point.carried.length === 1 ? 'balance' : 'balances'} of </span>
+            {point.carried.map((item, index) => (
+                <span key={item.name + item.date} className="fin:break-words">
+                    {item.name}, from {formatDate(item.date, locale)}
+                    {index < point.carried.length - 1 && '; '}
+                </span>
+            ))}
         </span>
     )
 }
 
 // A cell of what an investment gained, with the percent under it, and how many days it took when
-// the user skipped some. The month's says which days it measures to a screen reader, and on hover.
-function ReturnCell({ measured, days = 0, showSpan = false, money, locale }: { measured: Measure | undefined; days?: number; showSpan?: boolean; money: Money; locale: string }) {
+// the user skipped some. The month's also says which days it measures when they start in the month
+// before, see monthPeriods in performance.ts.
+function ReturnCell({ measured, days = 0, month, money, locale }: { measured: Measure | undefined; days?: number; month?: string; money: Money; locale: string }) {
     const combined = combine([measured])
     if (!combined) {
         return (
@@ -359,37 +368,33 @@ function ReturnCell({ measured, days = 0, showSpan = false, money, locale }: { m
             </td>
         )
     }
-    const span = formatSpan(combined.from, combined.to, locale)
     return (
-        <td className={`${LIST_CELL} fin:text-right`} title={showSpan ? span : undefined}>
+        <td className={`${LIST_CELL} fin:text-right`}>
             <Signed amount={combined.return} money={money} />
             {days > 1 && <span className="fin:text-muted-foreground"> in {days} days</span>}
-            {showSpan && <span className="fin:sr-only">, {span}</span>}
-            {combined.rate !== undefined && (
-                <span className="fin:block fin:text-xs">
-                    (<Rate combined={combined} locale={locale} />)
-                </span>
-            )}
+            <span className="fin:block fin:text-xs">
+                (<Rate combined={combined} locale={locale} compact />)
+            </span>
+            {month && combined.from < `${month}-01` && <span className="fin:block fin:text-xs fin:text-muted-foreground">{formatSpan(combined.from, combined.to, locale)}</span>}
         </td>
     )
 }
 
 // The percent of what was gained, with its sign, a loss in the color of mistakes, and whether it is
-// estimated, or nothing when it has no percent.
-function Rate({ combined, locale }: { combined: Combined; locale: string }) {
-    if (combined.rate === undefined) return null
+// estimated. Without capital above zero there is no percent, which it says, apart from having no
+// return at all, which the figures say with None.
+function Rate({ combined, locale, compact = false }: { combined: Combined; locale: string; compact?: boolean }) {
+    if (combined.rate === undefined) return <span className="fin:text-muted-foreground">{compact ? 'no capital' : 'No percent without capital above zero'}</span>
+    // By the percent as written, so that a loss that rounds to 0,00% is not in red.
+    const loss = Math.round(combined.rate * 10_000) < 0
     return (
         <>
-            <span className={`fin:tabular-nums${combined.rate < 0 ? ' fin:text-destructive' : ' fin:text-muted-foreground'}`}>{signedPercent(combined.rate, locale)}</span>
-            {combined.estimated && (
-                <span className="fin:text-muted-foreground" title="The investments were last updated on different days">
-                    {' '}
-                    estimated
-                </span>
-            )}
+            <span className={`fin:tabular-nums${loss ? ' fin:text-destructive' : ' fin:text-muted-foreground'}`}>{signedPercent(combined.rate, locale)}</span>
+            {combined.estimated && <span className="fin:block fin:text-muted-foreground">Estimated · updated on different days</span>}
         </>
     )
 }
+
 // One investment, with what it holds and gained, the chart of its balance once it has two, and its
 // balances and its contributions and withdrawals, newest first, each of which opens for editing.
 function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance, onMovement }: ViewProps & { investment: Investment; onBack(): void }) {
@@ -417,7 +422,7 @@ function InvestmentDetail({ investment, onBack, money, locale, onEdit, onBalance
                     <Button ref={backButton} size="icon" aria-label="All investments" onClick={onBack}>
                         <ArrowLeftIcon />
                     </Button>
-                    <h3 ref={heading} id={titleId} tabIndex={-1} className="fin:truncate fin:text-lg fin:font-semibold fin:focus-visible:outline-hidden">
+                    <h3 ref={heading} id={titleId} tabIndex={-1} title={investment.name} className="fin:truncate fin:text-lg fin:font-semibold fin:focus-visible:outline-hidden">
                         {investment.name}
                     </h3>
                 </div>

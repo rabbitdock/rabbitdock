@@ -133,7 +133,8 @@ describe('signedPercent', () => {
     it('writes a change with two decimals and its sign, and none when it rounds to zero', () => {
         expect([0.0009, 0.21, -0.00041, 0.00001, 0].map((fraction) => signedPercent(fraction, 'pt-BR'))).toEqual(['+0,09%', '+21,00%', '-0,04%', '0,00%', '0,00%'])
         expect(signedPercent(0.0009, 'en-US')).toBe('+0.09%')
-        expect(signedPercent(0.5, 'ar-EG')).toMatch(/50/)
+        // In Arabic too, with the digits 0 to 9.
+        expect(signedPercent(0.5, 'ar-EG')).toMatch(/50[.,\u066b]00/)
     })
 })
 

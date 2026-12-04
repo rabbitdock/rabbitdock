@@ -65,7 +65,6 @@ export function totalReturn(list: readonly Period[]): number {
     return list.reduce((sum, period) => sum + period.return, 0)
 }
 
-
 export function daysBetween(from: string, to: string): number {
     return (dayNumber(to) - dayNumber(from)) / 86_400_000
 }

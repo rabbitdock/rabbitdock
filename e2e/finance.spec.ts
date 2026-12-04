@@ -275,16 +275,17 @@ test('the finance module follows investments from the balance of each day, typed
         await update.click()
         await dialog.getByLabel('Balance').fill('10.005,00')
         await dialog.getByLabel('Balance').press('Enter')
-        // Each return with its percent under it, and the month's with the days it measures, for a
-        // screen reader.
-        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days(+0,05%)+R$ 5,00, ${spanInBrazil(daysAgo(3), daysAgo(0))}(+0,05%)+R$ 5,00(+0,05%)Update balance`)
+        // Each return with its percent under it, and the month's with the days it measures when
+        // they start in the month before.
+        const monthStart = daysAgo(3).slice(0, 7) === daysAgo(0).slice(0, 7) ? '' : spanInBrazil(daysAgo(3), daysAgo(0))
+        await expect(row).toHaveText(`CDBR$ 10.005,00${inBrazil(daysAgo(0))}+R$ 5,00 in 3 days(+0,05%)+R$ 5,00(+0,05%)${monthStart}+R$ 5,00(+0,05%)Update balance`)
 
         // Another balance for the same day replaces it, which the dialog says.
         await update.click()
         await expect(dialog).toContainText('It replaces the balance of R$ 10.005,00 that this day has.')
         await dialog.getByLabel('Balance').fill('10.006,00')
         await dialog.getByLabel('Balance').press('Enter')
-        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days(+0,06%)+R$ 6,00, ${spanInBrazil(daysAgo(3), daysAgo(0))}(+0,06%)+R$ 6,00(+0,06%)Update balance`)
+        await expect(row).toHaveText(`CDBR$ 10.006,00${inBrazil(daysAgo(0))}+R$ 6,00 in 3 days(+0,06%)+R$ 6,00(+0,06%)${monthStart}+R$ 6,00(+0,06%)Update balance`)
 
         // Its own page lists its balances, newest first, which open for editing.
         await window.getByRole('button', { name: 'CDB', exact: true }).click()
@@ -326,6 +327,16 @@ test('the finance module follows investments from the balance of each day, typed
         await dialog.getByLabel('Name').fill('A long name for an investment, to fill its column')
         await dialog.getByLabel('Name').press('Enter')
         await expect(dialog).toBeHidden()
+        // From a balance of zero it gained money but has no percent, which says why.
+        for (const [days, amount] of [[1, '0'], [0, '5,00']] as const) {
+            await window.getByRole('button', { name: 'Update balance of A long name' }).click()
+            await dialog.getByLabel('Balance').fill(amount)
+            await dialog.getByLabel('Day').fill(daysAgo(days))
+            await dialog.getByLabel('Balance').press('Enter')
+            await expect(dialog).toBeHidden()
+        }
+        await expect(window.getByRole('row', { name: /^A long name/ }).getByRole('cell').nth(5)).toHaveText('+R$ 5,00(no capital)')
+        await expect(window.getByRole('group', { name: 'Total return' })).toContainText('+R$ 5,00No percent without capital above zero')
         await window.setViewportSize({ width: 700, height: 900 })
         expect(await window.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth')).toBe(true)
         expect(await window.pageErrors()).toEqual([])
@@ -527,7 +538,16 @@ test('the finance module sums up all the investments, and charts their balance t
         // were last updated on different days, so that its percent is estimated. The CDB had 1.000
         // for 40 days and the LCI 2.000 for 7, 1.350 on average, which the 16 they gained are 1,19% of.
         await expect(window.getByRole('group', { name: 'Total balance' })).toHaveText(`Total balanceR$ 6.016,003 investments, updated ${spanInBrazil(daysAgo(3), daysAgo(0))}`)
-        await expect(window.getByRole('group', { name: 'Total return' })).toHaveText(`Total return+R$ 16,00+1,19% estimated${spanInBrazil(daysAgo(40), daysAgo(0))}, 2 of 3 investments`)
+        await expect(window.getByRole('group', { name: 'Total return' })).toHaveText(`Total return+R$ 16,00+1,19%Estimated · updated on different days${spanInBrazil(daysAgo(40), daysAgo(0))}, 2 of 3 investments`)
+        // This month has the CDB's last period, which started in the month before, and the LCI's
+        // when it ended this month. The list says which days the CDB's measures.
+        const lciThisMonth = daysAgo(3).slice(0, 7) === daysAgo(0).slice(0, 7)
+        await expect(window.getByRole('group', { name: 'This month' })).toHaveText(
+            lciThisMonth
+                ? `This month+R$ 16,00+1,19%Estimated · updated on different days${spanInBrazil(daysAgo(40), daysAgo(0))}, 2 of 3 investments`
+                : `This month+R$ 10,00+1,00%${spanInBrazil(daysAgo(40), daysAgo(0))}, 1 of 3 investments`,
+        )
+        await expect(window.getByRole('row', { name: /^CDB/ }).getByRole('cell').nth(4)).toHaveText(`+R$ 10,00(+1,00%)${spanInBrazil(daysAgo(40), daysAgo(0))}`)
         await expect(window.getByRole('row').first()).toHaveText('NameBalanceLast updateLast returnThis monthTotal returnUpdate')
         await expect(window.getByRole('row', { name: /^LCI/ }).getByRole('cell').nth(5)).toHaveText('+R$ 6,00(+0,30%)')
         await expect(window.getByRole('row', { name: /^Tesouro/ }).getByRole('cell').nth(5)).toHaveText('None')
@@ -542,11 +562,11 @@ test('the finance module sums up all the investments, and charts their balance t
         await expect(window.getByText(`R$ 1.000,00 on ${inBrazil(daysAgo(40))}, Every balance from this day`, { exact: true })).toBeAttached()
 
         // A month leaves out the balance of 40 days ago, and the choice outlasts a reload.
-        await window.getByRole('button', { name: '1M' }).click()
-        await expect(window.getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'true')
+        await window.getByRole('button', { name: '1M (last month)' }).click()
+        await expect(window.getByRole('button', { name: '1M (last month)' })).toHaveAttribute('aria-pressed', 'true')
         await expect(chart).toHaveAccessibleName(`Total balance from R$ 3.000,00 on ${inBrazil(daysAgo(10))} to R$ 6.016,00 on ${inBrazil(daysAgo(0))}. The arrow keys go through the balances.`)
         await window.reload()
-        await expect(window.getByRole('button', { name: '1M' })).toHaveAttribute('aria-pressed', 'true')
+        await expect(window.getByRole('button', { name: '1M (last month)' })).toHaveAttribute('aria-pressed', 'true')
 
         // In a narrow window the list scrolls on its own, and nothing widens the page.
         await window.setViewportSize({ width: 700, height: 900 })

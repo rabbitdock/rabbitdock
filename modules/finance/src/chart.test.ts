@@ -74,6 +74,8 @@ describe('rangeStart', () => {
         expect(rangeStart('1M', '2026-03-31')).toBe('2026-02-28')
         expect(rangeStart('1M', '2028-03-31')).toBe('2028-02-29')
         expect(rangeStart('3M', '2026-01-15')).toBe('2025-10-15')
+        expect(rangeStart('1M', '2026-01-31')).toBe('2025-12-31')
+        expect(rangeStart('1Y', '2028-02-29')).toBe('2027-02-28')
         expect(rangeStart('1Y', '1000-01-05')).toBe('0999-01-05')
     })
 })

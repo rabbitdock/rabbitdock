@@ -86,7 +86,8 @@ describe('dates', () => {
         const plain = (text: string) => text.replace(/\s/g, ' ')
         expect(plain(formatSpan('2026-11-28', '2026-12-03', 'en-US'))).toBe('Nov 28 \u2013 Dec 3, 2026')
         expect(plain(formatSpan('2026-11-28', '2026-12-03', 'pt-BR'))).toBe('28 de nov. \u2013 3 de dez. de 2026')
-        expect(formatSpan('2026-01-01', '2026-01-05', 'ar-EG')).toMatch(/2026/)
+        expect(formatSpan('2026-01-01', '2026-01-05', 'ar-EG')).toMatch(/1.*5.*2026/)
+        expect(formatSpan('2026-01-01', '2026-01-05', 'ar-EG')).not.toMatch(/[\u0660-\u0669]/)
     })
 
     it('writes a date the way the locale does', () => {

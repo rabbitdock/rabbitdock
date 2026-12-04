@@ -77,7 +77,9 @@ describe('combine, for a portfolio', () => {
 
     it('is estimated when the investments were last updated on different days', () => {
         const result = combine([whole([balance('2026-11-01', 1000), balance('2026-11-30', 1010)]), whole([balance('2026-11-01', 1000), balance('2026-12-01', 1012)])])!
-        expect(result).toMatchObject({ from: '2026-11-01', to: '2026-12-01', estimated: true, count: 2 })
+        expect(result).toMatchObject({ from: '2026-11-01', to: '2026-12-01', return: units(22), estimated: true, count: 2 })
+        // 1.000 for 29 days and 1.000 for 30, over the 30 days from the start to the latest end.
+        expect(result.rate).toBeCloseTo(22 / ((1000 * 29 + 1000 * 30) / 30), 12)
     })
 
     it('leaves out an investment with a single balance, which it says by how many it counts', () => {

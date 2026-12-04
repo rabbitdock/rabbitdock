@@ -134,7 +134,7 @@ export function BalanceChart({ points: balances, subject, detail, money, locale 
                     )}
                     {shown && (
                         <div
-                            className="fin:pointer-events-none fin:absolute fin:top-0 fin:grid fin:gap-0.5 fin:rounded-md fin:border fin:border-border fin:bg-background fin:px-3 fin:py-2 fin:text-xs fin:whitespace-nowrap"
+                            className="fin:pointer-events-none fin:absolute fin:top-0 fin:grid fin:gap-0.5 fin:rounded-md fin:border fin:border-border fin:bg-background fin:px-3 fin:py-2 fin:text-xs fin:w-max fin:max-w-64"
                             style={{ left: points[active!]!.x, translate: points[active!]!.x > width / 2 ? 'calc(-100% - 12px)' : '12px' }}
                         >
                             <span className="fin:text-sm fin:font-semibold fin:tabular-nums">{money.format(shown.amount)}</span>
@@ -154,7 +154,6 @@ export function BalanceChart({ points: balances, subject, detail, money, locale 
         </>
     )
 }
-
 
 // A dot on the line, edged in the color of the background, so that it stands out where it crosses
 // the line.
