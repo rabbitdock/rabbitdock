@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { isModuleId, isNewerVersion, MODULE_CONTRACT, parseManifest } from './module-manifest.mts'
+import { isModuleId, isNewerVersion, MODULE_CONTRACTS, parseManifest } from './module-manifest.mts'
 
-const valid = { id: 'hello', name: 'Hello', description: 'Says hello.', version: '0.1.0', contract: MODULE_CONTRACT, cssPrefix: 'hello' }
+const valid = { id: 'hello', name: 'Hello', description: 'Says hello.', version: '0.1.0', contract: 1, cssPrefix: 'hello' }
 
 describe('parseManifest', () => {
     it('returns a valid manifest', () => {
@@ -53,8 +53,19 @@ describe('parseManifest', () => {
         expect(() => parseManifest({ ...valid, version })).toThrow('version')
     })
 
-    it.each([0, MODULE_CONTRACT + 1, String(MODULE_CONTRACT), undefined])('refuses the contract %j', (contract) => {
-        expect(() => parseManifest({ ...valid, contract })).toThrow('contract')
+    it('takes a module of either contract that the app supports, so that a module of the first runs beside one of the second', () => {
+        expect(MODULE_CONTRACTS).toEqual([1, 2])
+        expect(parseManifest({ ...valid, contract: 1 }).contract).toBe(1)
+        expect(parseManifest({ ...valid, contract: 2 }).contract).toBe(2)
+    })
+
+    it.each([0, 3, '2', 1.5, undefined])('refuses the contract %j', (contract) => {
+        expect(() => parseManifest({ ...valid, contract })).toThrow('the contract must be 1 or 2')
+    })
+
+    it('refuses a module of the second contract in an app that only knows the first, like the apps before it', () => {
+        expect(() => parseManifest({ ...valid, contract: 2 }, [1])).toThrow('the contract must be 1')
+        expect(parseManifest({ ...valid, contract: 1 }, [1]).contract).toBe(1)
     })
 
     // Tailwind only takes lowercase letters as a prefix.

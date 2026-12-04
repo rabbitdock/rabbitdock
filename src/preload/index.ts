@@ -8,6 +8,7 @@ import {
     LIST_CATALOG_CHANNEL,
     LIST_MODULES_CHANNEL,
     MODULE_EVENT_CHANNEL,
+    PICK_FOLDER_CHANNEL,
     SET_THEME_CHANNEL,
     UNINSTALL_MODULE_CHANNEL,
     type RabbitdockApi,
@@ -36,6 +37,7 @@ const api: RabbitdockApi = {
     uninstallModule: (moduleId) => ipcRenderer.invoke(UNINSTALL_MODULE_CHANNEL, moduleId),
     listCatalog: () => ipcRenderer.invoke(LIST_CATALOG_CHANNEL),
     installModule: (moduleId) => ipcRenderer.invoke(INSTALL_MODULE_CHANNEL, moduleId),
+    pickFolder: (options) => ipcRenderer.invoke(PICK_FOLDER_CHANNEL, options),
 }
 
 contextBridge.exposeInMainWorld('rabbitdock', api)

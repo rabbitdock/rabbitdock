@@ -176,7 +176,7 @@ describe('keys and entries', () => {
 })
 
 describe('modulesFor', () => {
-    it('keeps the newest version of each module for the contract, by name', () => {
+    it('keeps the newest version of each module for the contracts that the app supports, by name', () => {
         const list: Catalog = {
             format: 1,
             modules: [
@@ -189,8 +189,11 @@ describe('modulesFor', () => {
                 entry({ id: 'agenda', name: 'Agenda', version: '0.1.0', contract: 2 }),
             ],
         }
-        expect(modulesFor(list).map(({ id, version, file }) => `${id} ${version} ${file}`)).toEqual(['finance 0.2.0 first', 'notes 1.0.0 finance-0.2.0.rabbitdock-module'])
-        expect(modulesFor(list, 2).map(({ id, version }) => `${id} ${version}`)).toEqual(['agenda 0.1.0', 'finance 0.3.0'])
+        // This app supports both contracts, so it takes the newest version of each module in either.
+        expect(modulesFor(list).map(({ id, version }) => `${id} ${version}`)).toEqual(['agenda 0.1.0', 'finance 0.3.0', 'notes 1.0.0'])
+        // An app that only knows the first contract never sees a module written for the second.
+        expect(modulesFor(list, [1]).map(({ id, version, file }) => `${id} ${version} ${file}`)).toEqual(['finance 0.2.0 first', 'notes 1.0.0 finance-0.2.0.rabbitdock-module'])
+        expect(modulesFor(list, [2]).map(({ id, version }) => `${id} ${version}`)).toEqual(['agenda 0.1.0', 'finance 0.3.0'])
     })
 })
 
@@ -262,19 +265,26 @@ describe('fetchPublishedCatalog and carryOver', () => {
         await expect(fetchPublishedCatalog(vi.fn<Fetch>(async () => Promise.reject(offline)), url, key)).rejects.toBe(offline)
     })
 
-    it('keeps the versions of the published list for other contracts, after those of this release', () => {
-        const whole = (version: string, contract: number) => entry({ version, contract, file: `https://example.test/v${version}/finance-${version}.rabbitdock-module` })
+    it('keeps the versions of the published list for the contracts this release gives nothing for in a module, after those of this release', () => {
+        const whole = (version: string, contract: number, id = 'finance') => entry({ id, version, contract, file: `https://example.test/v${version}/${id}-${version}.rabbitdock-module` })
         const published: Catalog = { format: 1, modules: [whole('0.3.0', 2), whole('0.2.0', 1), whole('0.1.0', 1)] }
         const current = [whole('0.4.0', 2), entry({ id: 'notes', name: 'Notes', contract: 2 })]
-        expect(carryOver(published, current, 2)).toEqual([...current, whole('0.2.0', 1), whole('0.1.0', 1)])
-        expect(carryOver(undefined, current, 2)).toEqual(current)
+        expect(carryOver(published, current)).toEqual([...current, whole('0.2.0', 1), whole('0.1.0', 1)])
+        expect(carryOver(undefined, current)).toEqual(current)
         expect(carryOver({ format: 1, modules: [whole('0.1.0', 1)] }, [whole('0.2.0', 1)])).toEqual([whole('0.2.0', 1)])
+        // A release with modules for both contracts, like Finance for the first and Media for the
+        // second, replaces only what it gives for each.
+        const media = whole('0.2.0', 2, 'media')
+        expect(carryOver({ format: 1, modules: [whole('0.1.0', 2, 'media'), whole('0.2.0', 1)] }, [whole('0.3.0', 1), media])).toEqual([whole('0.3.0', 1), media])
+        expect(carryOver({ format: 1, modules: [whole('0.1.0', 2, 'media'), whole('0.2.0', 1)] }, [media])).toEqual([media, whole('0.2.0', 1)])
+        // Another module for the same contract replaces nothing.
+        expect(carryOver({ format: 1, modules: [whole('0.2.0', 1)] }, [whole('0.1.0', 1, 'notes')])).toEqual([whole('0.1.0', 1, 'notes'), whole('0.2.0', 1)])
     })
 
     it('refuses to keep a version whose package is at an address relative to the old list', () => {
         const published: Catalog = { format: 1, modules: [entry({ version: '0.1.0', contract: 1, file: 'finance-0.1.0.rabbitdock-module' })] }
-        expect(() => carryOver(published, [], 2)).toThrow(new CatalogError('Finance 0.1.0 in the published list is at finance-0.1.0.rabbitdock-module, which is not a whole address'))
-        expect(carryOver(published, [], 1)).toEqual([])
+        expect(() => carryOver(published, [])).toThrow(new CatalogError('Finance 0.1.0 in the published list is at finance-0.1.0.rabbitdock-module, which is not a whole address'))
+        expect(carryOver(published, [entry({ version: '0.2.0', contract: 1 })])).toEqual([entry({ version: '0.2.0', contract: 1 })])
     })
 })
 

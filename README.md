@@ -32,7 +32,7 @@ npm run dev
 | `npm run lint` | Checks the code with Oxlint |
 | `npm run test:unit` | Runs the unit tests with Vitest |
 | `npm run test:mutation` | Changes the code the unit tests cover in small ways with Stryker and reports each change the tests miss, in `reports/mutation/mutation.html`. Later runs only test what changed, so add `-- --force` after adding a test for code that did not change or after updating Tailwind or the app's CSS |
-| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, that a second start with the same profile only brings the first window forward, and that the app stays locked down. Run `npm run build` first |
+| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that a module of each version of the contract runs beside the other, that Media keeps its library folder through an import of its data and its uninstall, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, that a second start with the same profile only brings the first window forward, and that the app stays locked down. Run `npm run build` first |
 | `npm run dist` | Builds and packages the app for the current system into `dist/`, as an installer on Windows and an AppImage on Linux |
 | `npm run brand` | Regenerates the logo and icon files in `brand/` |
 
@@ -47,11 +47,14 @@ The app opens with no modules, and each one is built and installed on its own. T
 modules live in `modules/`. For now there is `finance`, which keeps track of income and recurring
 expenses, like a salary, subscriptions or a checkup every six months, and of what remains, in any
 currency, and follows investments, like CDBs, from the balance that the bank shows, typed in each
-day or whenever there is time. To try it, run `npm run install:module -- modules/finance` and start the app with
+day or whenever there is time. There is also `media`, which will download videos into a library
+folder of the user's choice, and so far asks for that folder. To try one, run
+`npm run install:module -- modules/finance` and start the app with
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
 manifest, whose shape the sidebar shows in its own text color, and its manifest has a one-sentence
-`description`.
+`description` and the version of the module contract it was written for. The app runs modules of
+every version in `MODULE_CONTRACTS`, in `src/main/module-manifest.mts`, which says what each adds.
 
 The app installs modules from a list that each release publishes as `catalog.json`, beside the
 packages that `npm run pack:module` makes. While no module is installed, the app offers the list in
@@ -79,15 +82,18 @@ do with their own.
 
 The signing job takes the private key from the repository's `CATALOG_SIGNING_KEY` secret, and stops
 when that key does not pair with the public key in the app. The new list keeps the versions of the
-published one that were written for another contract, so an app that is not up to date still finds
-the modules it can run after the contract changes. Their packages stay in the releases that
+published one for each module and contract that the release gives no version for, so an app that
+is not up to date still finds the modules it can run after the contract changes, and never sees a
+module written for a contract it does not know. Their packages stay in the releases that
 published them, so old releases are never deleted.
 
 ## Data
 
 The app's settings, at the foot of the sidebar, export all of the app's data, or one module's, into
 a `.rabbitdock` file, which replaces a file of the same name only once it is written whole. It is a zip with an index, the data folder of each module it holds and, for
-all of the app's data, its preferences, like the theme. Importing a file replaces the data it holds
+all of the app's data, its preferences, like the theme. A module's cache folder, in the profile's
+`module-cache`, holds what the module can download again, so no file holds it, and it goes away
+when the module is uninstalled. Importing a file replaces the data it holds
 after a confirmation. All of the app's data replaces every module's, so a module that is not in the
 file loses its data, and a file with one module's data only imports from that module's row. Before it replaces anything, the import keeps a backup of what it replaces in
 the profile's `backups` folder, as does an uninstall that deletes a module's data. The folder holds

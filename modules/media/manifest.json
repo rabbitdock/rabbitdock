@@ -1,0 +1,8 @@
+{
+    "id": "media",
+    "name": "Media",
+    "description": "Download videos and keep them in a library of your own.",
+    "version": "0.1.0",
+    "contract": 2,
+    "cssPrefix": "med"
+}

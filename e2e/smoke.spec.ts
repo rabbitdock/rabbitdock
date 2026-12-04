@@ -21,7 +21,7 @@ async function installTestModules() {
     }
     const manifest = (id: string, name: string, contract = 1, cssPrefix = id) => ({ id, name, description: `The ${name} module.`, version: '0.1.0', contract, cssPrefix })
     await fake('broken', manifest('broken', 'Broken'), 'throw new Error("broken on purpose")')
-    await fake('future', manifest('future', 'Future', 2), 'export default () => null')
+    await fake('future', manifest('future', 'Future', 3), 'export default () => null')
     await fake('misnamed', manifest('other', 'Misnamed'), 'export default () => null')
     // The folder name sorts after hello, so this is the second module with the hello prefix.
     await fake('twin', manifest('twin', 'Twin', 1, 'hello'), 'export default () => null')

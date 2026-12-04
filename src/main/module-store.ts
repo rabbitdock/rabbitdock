@@ -19,6 +19,7 @@ export interface ModuleStore {
     userData: string
     modulesDir: string
     moduleDataDir: string
+    moduleCacheDir: string
     modules(): Map<string, InstalledModule>
     // Reads the installed modules again, after one was installed or uninstalled.
     reloadModules(): Promise<void>
@@ -107,6 +108,9 @@ export function handleModuleStore(store: ModuleStore): { catalogIcon(id: string)
                 : ''
             await replaceFolder(store.modulesDir, id, null)
             await store.reloadModules()
+            // What the module can download or make again goes with it, data or not. A failure leaves
+            // the folder for the next uninstall or start to remove, like the code's.
+            await replaceFolder(store.moduleCacheDir, id, null).catch((error: unknown) => console.warn(`Could not remove the cache of ${id}:`, error))
             if (!deleteData) return
             try {
                 await replaceFolder(store.moduleDataDir, id, null)

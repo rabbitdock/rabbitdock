@@ -79,6 +79,6 @@ describe('unpackModule', () => {
         expect(() => unpackModule(strToU8('not a zip'))).toThrow('invalid zip data')
         expect(() => unpackModule(zipped({ 'manifest.json': JSON.stringify(manifest), 'index.js': '' }))).toThrow('The package lacks index.css')
         expect(() => unpackModule(zipped({ ...valid, 'assets/logo.png': '' }))).toThrow("The package holds assets/logo.png, which a module's package cannot have")
-        expect(() => unpackModule(zipped({ ...valid, 'manifest.json': JSON.stringify({ ...manifest, contract: 2 }) }))).toThrow('the contract must be 1')
+        expect(() => unpackModule(zipped({ ...valid, 'manifest.json': JSON.stringify({ ...manifest, contract: 3 }) }))).toThrow('the contract must be 1 or 2')
     })
 })

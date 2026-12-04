@@ -43,7 +43,9 @@ export class ModuleBackends {
 
     constructor(
         private readonly hostPath: string,
+        // Where each module's data folder and cache folder go, see BackendContext.
         private readonly dataRoot: string,
+        private readonly cacheRoot: string,
         private readonly onEvent: (moduleId: string, event: string, data: unknown) => void,
     ) {}
 
@@ -139,10 +141,12 @@ export class ModuleBackends {
 
     private start(moduleId: string, backendPath: string): RunningBackend {
         const dataDir = join(this.dataRoot, moduleId)
+        const cacheDir = join(this.cacheRoot, moduleId)
         mkdirSync(dataDir, { recursive: true })
+        mkdirSync(cacheDir, { recursive: true })
         const child = utilityProcess.fork(this.hostPath, [], { serviceName: `RabbitDock module ${moduleId}` })
         const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-        const backend: RunningBackend = { moduleId, child, exited, pending: new Map(), queue: [{ type: 'start', backendPath, dataDir }] }
+        const backend: RunningBackend = { moduleId, child, exited, pending: new Map(), queue: [{ type: 'start', backendPath, dataDir, cacheDir }] }
         child.once('spawn', () => {
             for (const message of backend.queue ?? []) child.postMessage(message)
             backend.queue = undefined

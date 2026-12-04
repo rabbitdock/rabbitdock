@@ -1,13 +1,17 @@
 // This file is .mts so that scripts/build-module.mts can import it with Node, which would otherwise
 // treat a .ts file in this package as CommonJS and warn when it finds ES module syntax.
 
-// The version of the module contract this app supports. Each module declares the one it was
-// written for, and a module written for another version is not loaded. The contract covers the
-// host object (React, cn and the components in src/renderer/src/host-ui.ts), the tokens in
-// src/renderer/src/tokens.css and the Tailwind version, whose @property registrations and keyframes
-// every stylesheet on the page shares. A change to any of them that breaks a module built before it
-// needs a new version, so that a module updated on its own never runs against an app it does not fit.
-export const MODULE_CONTRACT = 1
+// The versions of the module contract this app supports, oldest first. Each module declares the one
+// it was written for, and a module written for another version is not loaded. The contract covers
+// the host object (React, cn and the components in src/renderer/src/host-ui.ts), the tokens in
+// src/renderer/src/tokens.css, the Tailwind version, whose @property registrations and keyframes
+// every stylesheet on the page shares, and the types in src/shared/module-contract.ts. A change to
+// any of them that breaks a module built before it needs a new version that the app no longer
+// supports the old one beside, so that a module updated on its own never runs against an app it
+// does not fit. A change that only adds, like 2, which gives the page a folder picker and the
+// backend a cache folder, keeps the older version, whose modules run unchanged, while an app that
+// only knows the older one refuses a module written for the new.
+export const MODULE_CONTRACTS: readonly number[] = [1, 2]
 
 export interface ModuleManifest {
     id: string
@@ -68,12 +72,14 @@ export function parseModuleFields(value: Record<string, unknown>): ModuleFields 
     return { id, name, description, version }
 }
 
-// Checks the parsed manifest.json of a module and throws with the reason when it is not valid.
-export function parseManifest(value: unknown): ModuleManifest {
+// Checks the parsed manifest.json of a module, against the versions of the contract that an app
+// supports, and throws with the reason when it is not valid.
+export function parseManifest(value: unknown, contracts = MODULE_CONTRACTS): ModuleManifest {
     if (typeof value !== 'object' || value === null) throw new Error('the manifest is not an object')
     const fields = parseModuleFields(value as Record<string, unknown>)
-    const { contract, cssPrefix } = value as Record<string, unknown>
-    if (contract !== MODULE_CONTRACT) throw new Error(`the contract must be ${MODULE_CONTRACT}`)
+    const { cssPrefix } = value as Record<string, unknown>
+    const contract = contracts.find((item) => item === (value as Record<string, unknown>)['contract'])
+    if (contract === undefined) throw new Error(`the contract must be ${contracts.join(' or ')}`)
     if (typeof cssPrefix !== 'string' || !CSS_PREFIX_PATTERN.test(cssPrefix)) {
         throw new Error('the cssPrefix must be lowercase letters only')
     }

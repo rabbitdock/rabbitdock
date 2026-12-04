@@ -20,7 +20,7 @@ function send(message: FromBackendHost): void {
 
 process.parentPort.on('message', ({ data }: { data: ToBackendHost }) => {
     if (data.type === 'start') {
-        methods = start(data.backendPath, data.dataDir)
+        methods = start(data.backendPath, data.dataDir, data.cacheDir)
         // A backend that fails to start fails each call with the reason, and says so to the main
         // process, which ends this process, since a failure like a busy database may not last.
         methods.catch((error: unknown) => send({ type: 'failed', error: error instanceof Error ? error.message : String(error) }))
@@ -29,13 +29,14 @@ process.parentPort.on('message', ({ data }: { data: ToBackendHost }) => {
     }
 })
 
-async function start(backendPath: string, dataDir: string): Promise<BackendMethods> {
+async function start(backendPath: string, dataDir: string, cacheDir: string): Promise<BackendMethods> {
     // A CommonJS bundle whose only export is the default one puts it in module.exports itself.
     const loaded: unknown = require(backendPath)
     const backend = typeof loaded === 'function' ? loaded : (loaded as { default?: unknown } | null)?.default
     if (typeof backend !== 'function') throw new Error('The backend does not export a function')
     return (backend as Backend)({
         dataDir,
+        cacheDir,
         emit: (event, data) => send({ type: 'event', event, data }),
         database: (migrations) => (database ??= openModuleDatabase(join(dataDir, 'data.sqlite'), migrations)),
     })

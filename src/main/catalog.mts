@@ -2,7 +2,7 @@
 // module-manifest.mts.
 import { createHash, type KeyObject } from 'node:crypto'
 import { signCatalogText, signedText } from './catalog-signature.mts'
-import { isNewerVersion, MODULE_CONTRACT, parseModuleFields, type ModuleManifest } from './module-manifest.mts'
+import { isNewerVersion, MODULE_CONTRACTS, parseModuleFields, type ModuleManifest } from './module-manifest.mts'
 import { unpackModule, type UnpackedModule } from './module-package.mts'
 
 // The list of the modules the app can install, which each release publishes as catalog.json beside
@@ -134,11 +134,12 @@ function isWholeFrom(value: unknown, least: number): value is number {
     return Number.isInteger(value) && (value as number) >= least
 }
 
-// The newest version of each module in the list that an app on this contract can run, by name.
-export function modulesFor(catalog: Catalog, contract = MODULE_CONTRACT): CatalogModule[] {
+// The newest version of each module in the list that an app supporting these contracts can run, by
+// name.
+export function modulesFor(catalog: Catalog, contracts = MODULE_CONTRACTS): CatalogModule[] {
     const newest = new Map<string, CatalogModule>()
     for (const module of catalog.modules) {
-        if (module.contract !== contract) continue
+        if (!contracts.includes(module.contract)) continue
         const known = newest.get(module.id)
         if (!known || isNewerVersion(module.version, known.version)) newest.set(module.id, module)
     }
@@ -161,12 +162,13 @@ export async function fetchPublishedCatalog(fetch: Fetch, url: string, key: KeyO
     }
 }
 
-// The modules of a new list, which the packages of this release give for the app's contract, and
-// the versions of the published list for other contracts. An app keeps reading the latest list
-// after a newer app moves to another contract, and finds the newest versions it can run in it.
-// Their packages stay in the releases that published them, so their addresses have to be whole.
-export function carryOver(published: Catalog | undefined, current: CatalogModule[], contract = MODULE_CONTRACT): CatalogModule[] {
-    const kept = (published?.modules ?? []).filter((module) => module.contract !== contract)
+// The modules of a new list, which the packages of this release give, each for the contract it was
+// written for, and the versions of the published list for the contracts that this release gives
+// nothing for a module in. An app keeps reading the latest list after a newer app moves to another
+// contract, and finds the newest versions it can run in it. Their packages stay in the releases
+// that published them, so their addresses have to be whole.
+export function carryOver(published: Catalog | undefined, current: CatalogModule[]): CatalogModule[] {
+    const kept = (published?.modules ?? []).filter((module) => !current.some((item) => item.id === module.id && item.contract === module.contract))
     const relative = kept.find((module) => !URL.canParse(module.file))
     if (relative) throw new CatalogError(`${relative.name} ${relative.version} in the published list is at ${relative.file}, which is not a whole address`)
     return [...current, ...kept]

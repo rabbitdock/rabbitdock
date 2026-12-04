@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, nativeTheme, type MessageBoxOptions } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
+import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, PICK_FOLDER_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
 import { handleDataTransfer } from './data-transfer'
@@ -18,6 +18,7 @@ import { watchModules } from './module-watch'
 import { readPreferences, writePreferences } from './preferences'
 import { taskQueue } from './task-queue'
 import moduleHostPath from './module-host?modulePath'
+import { showOpenDialog } from './dialogs'
 
 // A backend method name, which the page sends and the backend looks up as a property.
 const METHOD_NAME = /^[A-Za-z_$][\w$]*$/
@@ -91,8 +92,12 @@ void app.whenReady().then(async () => {
     // preferences are read, a swap or an import that a crash stopped halfway is finished or undone,
     // see folders.ts and import-journal.ts.
     const moduleDataDir = join(app.getPath('userData'), 'module-data')
+    // What modules can download or make again, apart from their data so that no backup holds it, see
+    // BackendContext.cacheDir in module-contract.ts.
+    const moduleCacheDir = join(app.getPath('userData'), 'module-cache')
     const journalFile = join(app.getPath('userData'), IMPORT_JOURNAL)
     await recoverFolders(moduleDataDir)
+    await recoverFolders(moduleCacheDir)
     // An import whose data could not come back holds back the modules it touched until a start puts
     // it back, unless the user leaves the data as it is.
     let pendingImport: PendingImport | undefined
@@ -150,7 +155,7 @@ void app.whenReady().then(async () => {
     )
 
 
-    const backends = new ModuleBackends(moduleHostPath, moduleDataDir, (moduleId, event, data) => {
+    const backends = new ModuleBackends(moduleHostPath, moduleDataDir, moduleCacheDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
     handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {
@@ -161,6 +166,15 @@ void app.whenReady().then(async () => {
         }
         if (typeof method !== 'string' || !METHOD_NAME.test(method)) throw new Error(`${String(method)} is not a method name`)
         return backends.call(module.manifest.id, module.backend, method, params)
+    })
+
+    // A module's page asks for a folder, see ModulePageProps.pickFolder. The options come from the
+    // page, so only text of a sensible length goes to the dialog.
+    handleFromApp(PICK_FOLDER_CHANNEL, isAppUrl, async (options) => {
+        const { title, defaultPath } = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>
+        const text = (value: unknown) => (typeof value === 'string' && value.length > 0 && value.length <= 1000 ? value : undefined)
+        const result = await showOpenDialog({ title: text(title), defaultPath: text(defaultPath), properties: ['openDirectory', 'createDirectory'] })
+        return result.canceled ? null : (result.filePaths[0] ?? null)
     })
 
     const oneAtATime = taskQueue()
@@ -177,6 +191,7 @@ void app.whenReady().then(async () => {
         userData: app.getPath('userData'),
         modulesDir,
         moduleDataDir,
+        moduleCacheDir,
         modules: () => modules,
         reloadModules: async () => {
             modules = await readInstalledModules(modulesDir)

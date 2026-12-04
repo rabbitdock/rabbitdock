@@ -11,11 +11,14 @@ export function ModuleView({ module }: { module: ModuleInfo }) {
     return (
         <ModuleBoundary name={module.name}>
             <Suspense fallback={<p className={statusClass}>Loading {module.name}...</p>}>
-                <Page backend={backend} locale={window.rabbitdock.systemLocale} />
+                <Page backend={backend} locale={window.rabbitdock.systemLocale} pickFolder={pickFolder} />
             </Suspense>
         </ModuleBoundary>
     )
 }
+
+// The same for every module, which the app's dialog serves, see PICK_FOLDER_CHANNEL.
+const pickFolder = async (options?: { title?: string; defaultPath?: string }) => (await window.rabbitdock.pickFolder(options ?? {})) ?? undefined
 
 // React only catches render errors in a class component.
 class ModuleBoundary extends Component<{ name: string; children: ReactNode }, { failed: boolean }> {

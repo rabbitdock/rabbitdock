@@ -9,19 +9,28 @@ export interface BackendClient {
     on(event: string, listener: (data: unknown) => void): () => void
 }
 
-// The props of the page a module's src/index.tsx default-exports.
+// The props of the page a module's src/index.tsx default-exports. The comments say which version of
+// the contract, see MODULE_CONTRACTS in src/main/module-manifest.mts, added what came after 1.
 export interface ModulePageProps {
     backend: BackendClient
     // The system's regional format, a BCP 47 tag like en-US or pt-BR, for writing numbers and dates
     // the way the rest of the system does. On Windows it follows the regional format, which can
     // differ from the language of the system.
     locale: string
+    // Shows the system's dialog to choose a folder, which can also make one, starting in defaultPath
+    // when it is given, and resolves with the chosen folder's path, or undefined when the dialog was
+    // closed. Since 2.
+    pickFolder(options?: { title?: string; defaultPath?: string }): Promise<string | undefined>
 }
 
 // What the app gives a module's backend, which runs in a process of its own.
 export interface BackendContext {
-    // A folder of the module's own for its data, kept when the module is updated.
+    // A folder of the module's own for its data, kept when the module is updated. A backup of the
+    // module's data holds this folder whole.
     dataDir: string
+    // A folder of the module's own for files it can download or make again, like tools, kept when the
+    // module is updated and removed when it is uninstalled, but never in a backup. Since 2.
+    cacheDir: string
     // Sends an event to the module's page.
     emit(event: string, data?: unknown): void
     // Opens the module's SQLite database in dataDir and applies the migrations it has not applied

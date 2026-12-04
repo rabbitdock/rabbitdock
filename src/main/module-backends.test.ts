@@ -46,9 +46,17 @@ function answer(child: FakeProcess, result: unknown): void {
 }
 
 describe('ModuleBackends', () => {
+    it('starts a backend with a data folder and a cache folder of its own, made when they are missing', () => {
+        const root = dataRoot()
+        const backends = new ModuleBackends('host.js', join(root, 'data'), join(root, 'cache'), () => {})
+        void backends.call('media', 'backend.cjs', 'list', {}).catch(() => {})
+        expect(spawned().postMessage).toHaveBeenCalledWith({ type: 'start', backendPath: 'backend.cjs', dataDir: join(root, 'data', 'media'), cacheDir: join(root, 'cache', 'media') })
+        expect([existsSync(join(root, 'data', 'media')), existsSync(join(root, 'cache', 'media'))]).toEqual([true, true])
+    })
+
     it('refuses a call while the module is stopped, without starting it, and takes calls again afterwards', async () => {
         const root = dataRoot()
-        const backends = new ModuleBackends('host.js', root, () => {})
+        const backends = new ModuleBackends('host.js', root, join(root, 'cache'), () => {})
         let finish = () => {}
         const task = backends.whileStopped(['finance'], 'because its data was imported', () => new Promise<void>((resolve) => (finish = resolve)))
         await expect(backends.call('finance', 'backend.cjs', 'list', {})).rejects.toThrow('The backend of finance is stopped because its data was imported')
@@ -66,7 +74,7 @@ describe('ModuleBackends', () => {
     })
 
     it('ends a call in flight with the reason, and runs the task once the process is gone', async () => {
-        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), () => {})
         const call = backends.call('finance', 'backend.cjs', 'list', {})
         const child = spawned()
         const task = vi.fn(async () => 'done')
@@ -78,7 +86,7 @@ describe('ModuleBackends', () => {
     })
 
     it('ends a backend that could not start, with the reason, and starts it again at the next call', async () => {
-        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), () => {})
         const call = backends.call('finance', 'backend.cjs', 'list', {})
         const child = spawned()
         child.emit('message', { type: 'failed', error: 'database is locked' })
@@ -92,7 +100,7 @@ describe('ModuleBackends', () => {
 
     it('ends a backend whose call took too long, also before its process spawned', async () => {
         vi.useFakeTimers()
-        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), () => {})
         const failure = backends.call('finance', 'backend.cjs', 'list', {}).catch((error: unknown) => error)
         const child = fork.mock.results[0]!.value as unknown as FakeProcess
         await vi.advanceTimersByTimeAsync(30_000)
@@ -106,7 +114,7 @@ describe('ModuleBackends', () => {
 
     it('waits for a backend that was ended for taking too long before the task touches its files', async () => {
         vi.useFakeTimers()
-        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), () => {})
         const failure = backends.call('finance', 'backend.cjs', 'list', {}).catch((error: unknown) => error)
         const child = spawned()
         // A process that takes its time to exit once killed.
@@ -124,7 +132,7 @@ describe('ModuleBackends', () => {
     it('goes on after a while when an ended backend never exits, with a warning', async () => {
         vi.useFakeTimers()
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), () => {})
         void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
         spawned().kill.mockImplementation(() => true)
         const stopped = backends.whileStopped(['finance'], 'because its data was imported', async () => 'done')
@@ -137,7 +145,7 @@ describe('ModuleBackends', () => {
     })
 
     it('leaves the other modules running while one is stopped', async () => {
-        const backends = new ModuleBackends('host.js', dataRoot(), () => {})
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), () => {})
         let finish = () => {}
         const task = backends.whileStopped(['finance'], 'because its data was imported', () => new Promise<void>((resolve) => (finish = resolve)))
         const call = backends.call('notes', 'backend.cjs', 'list', {})

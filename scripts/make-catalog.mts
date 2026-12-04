@@ -2,8 +2,8 @@
 // the list of them into out/release/catalog.unsigned.json, for a release whose files will be at the
 // base URL given. scripts/sign-catalog.mts signs the list afterwards, apart from this build, which
 // runs the code of many packages, see release.yml. The list also keeps the versions of the
-// published list that were written for another contract, see carryOver in src/main/catalog.mts, so
-// the releases that hold their packages have to stay. Usage:
+// published list for each module and contract that this release gives no version for, see carryOver
+// in src/main/catalog.mts, so the releases that hold their packages have to stay. Usage:
 //     node scripts/make-catalog.mts <base URL>
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

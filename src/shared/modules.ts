@@ -55,6 +55,9 @@ export interface RabbitdockApi {
     listCatalog(): Promise<CatalogEntry[]>
     // Installs a module that the list offers, or updates it, after which the page reloads too.
     installModule(moduleId: string): Promise<void>
+    // Asks for a folder, see ModulePageProps.pickFolder in module-contract.ts. Resolves with its path,
+    // or null when the dialog was closed.
+    pickFolder(options: { title?: string; defaultPath?: string }): Promise<string | null>
 }
 
 export interface ImportResult {
@@ -75,3 +78,4 @@ export const IMPORT_DATA_CHANNEL = 'data:import'
 export const UNINSTALL_MODULE_CHANNEL = 'modules:uninstall'
 export const LIST_CATALOG_CHANNEL = 'modules:catalog'
 export const INSTALL_MODULE_CHANNEL = 'modules:install'
+export const PICK_FOLDER_CHANNEL = 'dialogs:pickFolder'
