@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process'
 import { parseInspection, type Inspection } from '../formats'
+import { capture, type Spawn } from './processes'
 
 // Where the tools that Media manages are, so that yt-dlp runs with them alone and with no
 // configuration of its own, see paths in createTools in tools.ts.
@@ -16,16 +16,15 @@ export interface ToolPaths {
 // failed, see failureOf.
 export type Run = (file: string, args: string[], options: { timeoutMs: number; maxBuffer: number }) => Promise<string>
 
-export const runExecutable: Run = (file, args, { timeoutMs, maxBuffer }) =>
-    new Promise((resolve, reject) => {
-        // Stryker disable next-line BooleanLiteral
-        execFile(file, args, { timeout: timeoutMs, maxBuffer, windowsHide: true }, (error, stdout, stderr) => {
-            if (!error) return resolve(String(stdout))
-            // Node also ends a process that writes more than maxBuffer, and says so by its code.
-            const ended = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output' : error.killed ? 'time' : undefined
-            reject(new Error(failureOf(String(stderr), ended, timeoutMs)))
-        })
-    })
+// Runs yt-dlp through the app's spawn, see processes.ts.
+export function runWith(spawn: Spawn): Run {
+    return async (file, args, options) => {
+        const { code, stdout, stderr, ended } = await capture(spawn, file, args, options)
+        // A tool that was ended has no exit code.
+        if (code !== 0) throw new Error(failureOf(stderr, ended, options.timeoutMs))
+        return stdout
+    }
+}
 
 // Less than a call to the backend may take, see CALL_TIMEOUT_SECONDS in the app, so that a slow
 // answer never ends the backend.

@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { spawnContained } from '../../../../src/main/module-process'
+import { ProcessRecords } from '../../../../src/main/process-records'
 import { createTools, defaultDependencies } from './tools'
 
 // Installs the real tools from each project, the way Media does, which reaches the internet and takes
@@ -11,7 +13,9 @@ describe.runIf(process.env['RABBITDOCK_REAL_TOOLS'])('the real tools of Media', 
     it('installs each tool, and yt-dlp finds FFmpeg, FFprobe and Deno where Media keeps them', { timeout: 900_000 }, async () => {
         const cache = mkdtempSync(join(tmpdir(), 'rabbitdock-real-tools-'))
         try {
-            const tools = await createTools(cache, () => {}, defaultDependencies())
+            // Through the app's own spawn, as the module host gives it.
+            const dependencies = defaultDependencies((file, args, output) => spawnContained(file, args, output ?? {}, new ProcessRecords(join(cache, 'processes'))))
+            const tools = await createTools(cache, () => {}, dependencies)
             tools.update()
             await vi.waitFor(() => expect(tools.state().working).toBeNull(), { timeout: 900_000, interval: 1000 })
             console.log(JSON.stringify(tools.state(), null, 4))

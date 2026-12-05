@@ -92,6 +92,8 @@ each download against the SHA-256 that the release publishes, writes each execut
 what the archive holds under the name it expects, so that no path or link in an archive reaches
 the disk, with a limit on the size of each, and runs each executable for its version, for at most
 a minute, before it swaps it in place of the version before, which stays when anything fails.
+It runs every tool with the contract's `spawn`, so that none, and nothing a tool starts, outlives
+Media's backend.
 The checksums come from the same release, over HTTPS, so they catch a download that is damaged or
 changed on the way, but not a release that is itself compromised. yt-dlp also signs its
 checksums, which Media does not check yet.

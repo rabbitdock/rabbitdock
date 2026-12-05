@@ -8,7 +8,7 @@ import type { Run } from './inspect'
 
 // yt-dlp, which the tests answer for.
 const runYtDlp = vi.hoisted(() => vi.fn<Run>())
-vi.mock(import('./inspect'), async (importOriginal) => ({ ...(await importOriginal()), runExecutable: runYtDlp }))
+vi.mock(import('./inspect'), async (importOriginal) => ({ ...(await importOriginal()), runWith: () => runYtDlp }))
 
 // No test reaches the internet, which these tests only need to fail to reach, see tools.test.ts.
 vi.mock(import('./tools'), async (importOriginal) => ({
@@ -39,7 +39,8 @@ async function start(dataDir = folder(), emit: (event: string, data?: unknown) =
         cacheDir: join(dataDir, 'cache'),
         // The app's own check also follows links, see isAppFolder in src/main/folders.ts.
         isAppFolder: (path) => profile !== undefined && path.startsWith(profile),
-        spawn: () => Promise.reject(new Error('Media starts its processes through runExecutable')),
+        // The tests answer for yt-dlp and the tools, see runYtDlp and defaultDependencies above.
+        spawn: () => Promise.reject(new Error('Media starts no process in these tests')),
         moveNew: () => Promise.reject(new Error('Media moves no file yet')),
         emit,
         database: (migrations) => {

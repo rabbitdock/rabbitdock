@@ -5,8 +5,21 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { strToU8, zipSync, type ZipOptions, type Zippable } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { spawnContained } from '../../../../src/main/module-process'
+import { ProcessRecords } from '../../../../src/main/process-records'
 import type { ToolsState } from '../tools'
+import type { Spawn } from './processes'
 import { createTools, defaultDependencies, retrying, type ToolDependencies } from './tools'
+
+// The app's own spawn, as the module host gives it.
+const appSpawn: Spawn = (file, args, output) => spawnContained(file, args, output ?? {}, new ProcessRecords(join(tmpdir(), 'rabbitdock-media-processes')))
+
+// A spawn whose process runs until it is stopped.
+const hangingSpawn: Spawn = async () => {
+    let end = () => {}
+    const exited = new Promise<number | null>((resolve) => (end = () => resolve(null)))
+    return { pid: 1, exited, stop: async () => end() }
+}
 
 // rename, rm and chmod pass through, unless a test makes the next renames to a path, or the next
 // removals of one, fail, each with the next error given for it.
@@ -144,13 +157,34 @@ describe('the tools of the media backend', () => {
     })
 
     it("uses GitHub's API, fetch, the system and the processor it runs on, and runs a tool for what it writes", async () => {
-        const dependencies = defaultDependencies()
+        const dependencies = defaultDependencies(appSpawn)
         expect([dependencies.api, dependencies.fetch, dependencies.platform, dependencies.arch]).toEqual(['https://api.github.com', fetch, process.platform, process.arch])
         vi.stubEnv('RABBITDOCK_GITHUB_API', 'http://127.0.0.1:9')
-        expect(defaultDependencies().api).toBe('http://127.0.0.1:9')
+        expect(defaultDependencies(appSpawn).api).toBe('http://127.0.0.1:9')
         vi.unstubAllEnvs()
         await expect(dependencies.run(process.execPath, ['-e', 'process.stdout.write("2.9.8")'])).resolves.toBe('2.9.8')
-        await expect(dependencies.run(process.execPath, ['-e', 'process.exit(3)'])).rejects.toThrow('Command failed')
+        await expect(dependencies.run(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(3)'])).rejects.toThrow(`${basename(process.execPath)} failed: broken`)
+        await expect(dependencies.run(process.execPath, ['-e', 'process.stdout.write("x".repeat(2 ** 20 + 1)); setInterval(() => {}, 1000)'])).rejects.toThrow(`${basename(process.execPath)} wrote more than Media reads`)
+        await expect(dependencies.run(process.execPath, ['-e', 'process.stdout.write("x".repeat(2 ** 20))'])).resolves.toHaveLength(2 ** 20)
+    })
+
+    it('ends a tool that hangs, after a minute for one that says something and half an hour for one that extracts', async () => {
+        vi.useFakeTimers()
+        try {
+            const { run, stream } = defaultDependencies(hangingSpawn)
+            const ran = run('/tools/deno', ['--version']).then(() => undefined, (error: unknown) => error as Error)
+            const streamed = stream('/usr/bin/tar', ['-xJOf'], () => {}).then(() => undefined, (error: unknown) => error as Error)
+            await vi.advanceTimersByTimeAsync(59_999)
+            expect(await Promise.race([ran, Promise.resolve('running')])).toBe('running')
+            await vi.advanceTimersByTimeAsync(1)
+            expect((await ran)?.message).toBe('deno took longer than 60 seconds')
+            await vi.advanceTimersByTimeAsync(30 * 60_000 - 60_000 - 1)
+            expect(await Promise.race([streamed, Promise.resolve('running')])).toBe('running')
+            await vi.advanceTimersByTimeAsync(1)
+            expect((await streamed)?.message).toBe('tar took longer than 30 minutes')
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it('downloads nothing for a tool whose latest release is the one installed, and swaps in a newer one', async () => {
@@ -492,17 +526,17 @@ describe('the tools of the media backend', () => {
 
 describe('the dependencies of the tools', () => {
     it('hands what a tool writes out as it comes, and says why one failed', async () => {
-        const { stream } = defaultDependencies()
+        const { stream } = defaultDependencies(appSpawn)
         const chunks: string[] = []
         await stream(process.execPath, ['-e', 'process.stdout.write("deno 2.9.8")'], (chunk) => chunks.push(Buffer.from(chunk).toString()))
         expect(chunks.join('')).toBe('deno 2.9.8')
         await expect(stream(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(2)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed: broken` })
         await expect(stream(process.execPath, ['-e', 'process.exit(3)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed: it ended with 3` })
-        await expect(stream(join(tmpdir(), 'no-such-tool'), [], () => {})).rejects.toThrow('ENOENT')
+        await expect(stream(join(tmpdir(), 'no-such-tool'), [], () => {})).rejects.toThrow(expect.objectContaining({ code: 'ENOENT' }))
     })
 
     it('ends a tool when what it writes out is refused, and says why', async () => {
-        const { stream } = defaultDependencies()
+        const { stream } = defaultDependencies(appSpawn)
         const seen = vi.fn(() => {
             throw new Error('too large')
         })

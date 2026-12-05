@@ -1,5 +1,9 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { checkUrl, failureOf, inspect, inspectArgs, INSPECT_TIMEOUT_MS, runExecutable, type Run, type ToolPaths } from './inspect'
+import { spawnContained } from '../../../../src/main/module-process'
+import { ProcessRecords } from '../../../../src/main/process-records'
+import { checkUrl, failureOf, inspect, inspectArgs, INSPECT_TIMEOUT_MS, runWith, type Run, type ToolPaths } from './inspect'
 
 const paths: ToolPaths = { ytDlp: 'C:/tools/yt-dlp/yt-dlp.exe', ffmpeg: 'C:/tools/ffmpeg', deno: 'C:/tools/deno/deno.exe', cache: 'C:/cache/yt-dlp' }
 const URL = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
@@ -64,16 +68,18 @@ describe('failureOf', () => {
     })
 })
 
-describe('runExecutable', () => {
+describe('runWith', () => {
+    // Through the app's own spawn, as the module host gives it.
+    const run = runWith((file, args, output) => spawnContained(file, args, output ?? {}, new ProcessRecords(join(tmpdir(), 'rabbitdock-media-processes'))))
     const node = (code: string): [string, string[]] => [process.execPath, ['-e', code]]
 
     it('resolves with what the executable writes', async () => {
-        await expect(runExecutable(...node('process.stdout.write("{}")'), { timeoutMs: 10_000, maxBuffer: 1000 })).resolves.toBe('{}')
+        await expect(run(...node('process.stdout.write("{}")'), { timeoutMs: 10_000, maxBuffer: 1000 })).resolves.toBe('{}')
     })
 
     it('rejects with what it says when it fails, when it takes too long, and when it writes too much', async () => {
-        await expect(runExecutable(...node('console.error("ERROR: Video unavailable"); process.exit(1)'), { timeoutMs: 10_000, maxBuffer: 1000 })).rejects.toThrow(/^Video unavailable$/)
-        await expect(runExecutable(...node('setTimeout(() => {}, 10_000)'), { timeoutMs: 300, maxBuffer: 1000 })).rejects.toThrow('yt-dlp took longer than 0.3 seconds to answer')
-        await expect(runExecutable(...node('process.stdout.write("x".repeat(5000)); setTimeout(() => {}, 10_000)'), { timeoutMs: 10_000, maxBuffer: 1000 })).rejects.toThrow('yt-dlp said more about this URL than Media reads')
+        await expect(run(...node('console.error("ERROR: Video unavailable"); process.exit(1)'), { timeoutMs: 10_000, maxBuffer: 1000 })).rejects.toThrow(/^Video unavailable$/)
+        await expect(run(...node('setTimeout(() => {}, 10_000)'), { timeoutMs: 300, maxBuffer: 1000 })).rejects.toThrow('yt-dlp took longer than 0.3 seconds to answer')
+        await expect(run(...node('process.stdout.write("x".repeat(5000)); setTimeout(() => {}, 10_000)'), { timeoutMs: 10_000, maxBuffer: 1000 })).rejects.toThrow('yt-dlp said more about this URL than Media reads')
     })
 })

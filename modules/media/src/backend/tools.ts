@@ -1,4 +1,3 @@
-import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, createReadStream, existsSync, openSync, writeSync } from 'node:fs'
 import { chmod, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -6,6 +5,7 @@ import { basename, join } from 'node:path'
 import { Unzip, UnzipInflate } from 'fflate'
 import { checksumOf, TOOLS, toolSource, type InstalledTool, type ToolId, type ToolSource, type ToolsState } from '../tools'
 import type { ToolPaths } from './inspect'
+import { capture, runTool, type Spawn } from './processes'
 
 // What the tools need from outside, which the tests replace.
 export interface ToolDependencies {
@@ -25,50 +25,40 @@ export interface ToolDependencies {
     maxFile: number
 }
 
-export function defaultDependencies(): ToolDependencies {
+// The tools run through the app's spawn, see processes.ts.
+export function defaultDependencies(spawn: Spawn): ToolDependencies {
     return {
         // RABBITDOCK_GITHUB_API, which the end-to-end tests set, takes the place of GitHub's API, which
         // trusts nothing more than before, since whoever sets the app's environment can as well put
         // anything in the tools' folder.
         api: process.env['RABBITDOCK_GITHUB_API'] || 'https://api.github.com',
         fetch,
-        run: (file, args) =>
-            new Promise((resolve, reject) => {
-                // No console window on Windows, and no tool that hangs forever, neither of which a
-                // test sees.
-                // Stryker disable next-line ObjectLiteral,BooleanLiteral
-                execFile(file, args, { timeout: 60_000, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
-            }),
-        stream: (file, args, onData) =>
-            new Promise((resolve, reject) => {
-                // Stryker disable next-line ObjectLiteral,BooleanLiteral
-                const child = spawn(file, args, { timeout: TIMEOUT_MS, windowsHide: true })
-                let failure: unknown
-                let errors = ''
-                child.stdout.on('data', (chunk: Buffer) => {
-                    // What the tool wrote before it was ended may still come, which no test times.
-                    // Stryker disable next-line ConditionalExpression
-                    if (failure !== undefined) return
-                    try {
-                        onData(chunk)
-                    } catch (error) {
-                        failure = error
-                        child.kill()
-                    }
-                })
-                child.stderr.on('data', (chunk: Buffer) => (errors += chunk))
-                child.on('error', reject)
-                child.on('close', (code) => {
-                    if (failure !== undefined) reject(failure as Error)
-                    else if (code === 0) resolve()
-                    else reject(new Error(`${basename(file)} failed: ${errors.trim() || `it ended with ${code}`}`))
-                })
-            }),
+        run: async (file, args) => {
+            const { code, stdout, stderr, ended } = await capture(spawn, file, args, { timeoutMs: RUN_TIMEOUT_MS, maxBuffer: RUN_MAX_BUFFER })
+            if (ended === 'time') throw new Error(`${basename(file)} took longer than ${RUN_TIMEOUT_MS / 1000} seconds`)
+            if (ended === 'output') throw new Error(`${basename(file)} wrote more than Media reads`)
+            failIfNotWell(file, code, stderr)
+            return stdout
+        },
+        stream: async (file, args, onData) => {
+            const { code, stderr, timedOut } = await runTool(spawn, file, args, TIMEOUT_MS, onData)
+            if (timedOut) throw new Error(`${basename(file)} took longer than ${TIMEOUT_MS / 60_000} minutes`)
+            failIfNotWell(file, code, stderr)
+        },
         platform: process.platform,
         arch: process.arch,
         maxDownload: 2 ** 29,
         maxFile: 2 ** 30,
     }
+}
+
+// What run starts, like tar listing an archive or a tool saying its version, answers in moments and
+// writes a few kilobytes, so one that takes a minute is stuck.
+const RUN_TIMEOUT_MS = 60_000
+const RUN_MAX_BUFFER = 2 ** 20
+
+function failIfNotWell(file: string, code: number | null, stderr: string): void {
+    if (code !== 0) throw new Error(`${basename(file)} failed: ${stderr.trim() || `it ended with ${code}`}`)
 }
 
 // GitHub answers its API only to a request that says who makes it.
