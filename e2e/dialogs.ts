@@ -10,7 +10,8 @@ interface Answers {
 }
 
 // Replaces the dialogs, which then count how many times each one showed, and keep the message of
-// each message box.
+// each message box. The message that the app shows as it starts waits for these, since the tests
+// set RABBITDOCK_HOLD_NOTICES, see src/main/index.ts.
 export async function answerDialogs(app: ElectronApplication, answers: Answers) {
     await app.evaluate(({ dialog }, { save, open, message }) => {
         const shown = { save: 0, open: 0, message: 0, messages: [] as string[] }
@@ -30,6 +31,7 @@ export async function answerDialogs(app: ElectronApplication, answers: Answers) 
                 return { response: message![shown.message++], checkboxChecked: false }
             },
         })
+        ;(globalThis as { releaseNotices?: () => void }).releaseNotices?.()
     }, { save: answers.save ?? [], open: answers.open ?? [], message: answers.message ?? [] })
 }
 

@@ -27,8 +27,10 @@ export function appCommand({ catalog = NO_CATALOG, env = {} }: { catalog?: TestC
     return {
         args: [...(packagedApp ? [] : ['.']), `--user-data-dir=${userDataDir()}`],
         // The app loads ELECTRON_RENDERER_URL when it is set, so clear it to test the built files.
-        // An empty key counts as unset, so the app's own key checks the list.
-        env: { ...process.env, ELECTRON_RENDERER_URL: '', RABBITDOCK_CATALOG: catalog.url, RABBITDOCK_CATALOG_KEY: catalog.key ?? '', ...env } as Record<string, string>,
+        // An empty key counts as unset, so the app's own key checks the list. The message the app shows
+        // as it starts waits for answerDialogs, which a packaged app could otherwise show first, see
+        // dialogs.ts.
+        env: { ...process.env, ELECTRON_RENDERER_URL: '', RABBITDOCK_CATALOG: catalog.url, RABBITDOCK_CATALOG_KEY: catalog.key ?? '', RABBITDOCK_HOLD_NOTICES: '1', ...env } as Record<string, string>,
     }
 }
 

@@ -85,6 +85,13 @@ function createWindow(): BrowserWindow {
     return window
 }
 
+// The end-to-end tests answer the dialogs in place of a person, which they can only start to do once
+// the app runs, so with RABBITDOCK_HOLD_NOTICES set the message the app shows as it starts waits
+// until they say they do, see answerDialogs in e2e/dialogs.ts. It is set up here, before the tests
+// can reach the app, and it only delays a dialog, like the other variables the tests set, and runs
+// no code of theirs.
+const noticesHeld = process.env['RABBITDOCK_HOLD_NOTICES'] ? new Promise((resolve) => Object.assign(globalThis, { releaseNotices: resolve })) : Promise.resolve()
+
 void app.whenReady().then(async () => {
     if (!isFirstInstance) return
     // Each module's data goes in module-data/<id>, apart from its code in modules/<id>, so that an
@@ -244,11 +251,13 @@ void app.whenReady().then(async () => {
         })
     }
     const window = createWindow()
-    // Once the page shows, so that the message has the window to belong to. Leaving the data as it
-    // is drops the journal, and the page loads again with the modules open.
+    // Once the page shows, so that the message has the window to belong to, and the tests can answer
+    // it, see noticesHeld. Leaving the data as it is drops the journal, and the page loads again with
+    // the modules open.
     if (importNotice) {
         const notice = importNotice
-        window.webContents.once('did-finish-load', () => {
+        window.webContents.once('did-finish-load', async () => {
+            await noticesHeld
             void dialog.showMessageBox(window, { type: 'warning', title: 'Import data', noLink: true, ...notice }).then(async ({ response }) => {
                 if (response !== 1) return
                 try {
