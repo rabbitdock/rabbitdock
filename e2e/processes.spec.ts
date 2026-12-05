@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
-import { cp } from 'node:fs/promises'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cp, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { launchApp, userDataDir } from './app'
@@ -121,6 +121,24 @@ test('a main process that is killed leaves nothing a backend started running', a
     // Not app.process(), which can be a cmd.exe that starts Electron.
     process.kill(await app.evaluate(() => process.pid), 'SIGKILL')
     await expect.poll(() => pids.map(alive)).toEqual([false, false])
+})
+
+test('a backend moves a file only to a name that nothing has', async () => {
+    const { app, window } = await start()
+    try {
+        await answerDialogs(app, {})
+        const folder = test.info().outputPath('files')
+        await mkdir(folder, { recursive: true })
+        writeFileSync(join(folder, 'new'), 'new')
+        writeFileSync(join(folder, 'old'), 'old')
+        const move = (from: string, to: string) => window.evaluate(([from, to]) => (globalThis as unknown as { rabbitdock: { callModule: (...args: unknown[]) => Promise<unknown> } }).rabbitdock.callModule('processes', 'moveNew', { from, to }), [join(folder, from), join(folder, to)])
+        await expect(move('new', 'old')).rejects.toThrow(`${join(folder, 'old')} exists already`)
+        expect([readFileSync(join(folder, 'new'), 'utf8'), readFileSync(join(folder, 'old'), 'utf8')]).toEqual(['new', 'old'])
+        await move('new', 'newer')
+        expect(readdirSync(folder).sort()).toEqual(['newer', 'old'])
+    } finally {
+        await app.close()
+    }
 })
 
 test('on Windows, the job of a backend ends also what it started without the app', async () => {

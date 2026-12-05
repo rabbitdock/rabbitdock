@@ -1,7 +1,7 @@
 {
     "id": "processes",
     "name": "Processes",
-    "description": "A module whose backend starts processes, which the smoke tests check end with it.",
+    "description": "A module whose backend starts processes and moves files, which the smoke tests check.",
     "version": "0.1.0",
     "contract": 2,
     "cssPrefix": "processes"

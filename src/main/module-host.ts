@@ -8,6 +8,7 @@ import { endLeftovers } from './backend-containment'
 import { isAppFolder } from './folders'
 import { openModuleDatabase, type ModuleDatabase } from './module-database'
 import { PROCESS_TIMEOUT_MS, spawnContained } from './module-process'
+import { moveNew } from './move-new'
 import { ProcessRecords } from './process-records'
 
 const require = createRequire(__filename)
@@ -47,6 +48,7 @@ async function start(backendPath: string, appDir: string, dataDir: string, cache
         cacheDir,
         isAppFolder: (path) => isAppFolder(path, appDir),
         spawn: (file, args, output) => spawnContained(file, args, output ?? {}, records),
+        moveNew: (from, to) => moveNew(from, to),
         emit: (event, data) => send({ type: 'event', event, data }),
         database: (migrations) => (database ??= openModuleDatabase(join(dataDir, 'data.sqlite'), migrations)),
     })

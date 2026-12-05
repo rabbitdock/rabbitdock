@@ -41,6 +41,12 @@ export interface BackendContext {
     // ends in any way. The executable runs only once that holds, and the call rejects otherwise,
     // before it runs. A name without a folder is looked up in the PATH. Since 2.
     spawn(file: string, args: readonly string[], output?: ProcessOutput): Promise<ModuleProcess>
+    // Renames a file or folder to a name that nothing has, and never replaces what is there, also
+    // what appears there in the meantime. It rejects with the code EEXIST when the name is taken,
+    // EXDEV when it is on another volume, since it copies nothing, ENOENT when from or the folder of
+    // to is not there, and EINVAL when the file system cannot rename without that risk, like some
+    // that FUSE mounts on Linux. Since 2.
+    moveNew(from: string, to: string): Promise<void>
     // Sends an event to the module's page.
     emit(event: string, data?: unknown): void
     // Opens the module's SQLite database in dataDir and applies the migrations it has not applied

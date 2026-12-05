@@ -9,8 +9,9 @@
 // any of them that breaks a module built before it needs a new version that the app no longer
 // supports the old one beside, so that a module updated on its own never runs against an app it
 // does not fit. A change that only adds, like 2, which gives the page a folder picker and the
-// backend a cache folder and processes that end with it, keeps the older version, whose modules run
-// unchanged, while an app that only knows the older one refuses a module written for the new.
+// backend a cache folder, processes that end with it and a rename that never replaces, keeps the
+// older version, whose modules run unchanged, while an app that only knows the older one refuses a
+// module written for the new.
 export const MODULE_CONTRACTS: readonly number[] = [1, 2]
 
 export interface ModuleManifest {

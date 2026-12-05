@@ -86,6 +86,7 @@ function bind() {
         CreateNamedPipeW: kernel32.func('HANDLE __stdcall CreateNamedPipeW(const char16_t *name, uint32_t openMode, uint32_t pipeMode, uint32_t maxInstances, uint32_t outBufferSize, uint32_t inBufferSize, uint32_t defaultTimeout, void *attributes)'),
         CreateFileW: kernel32.func('HANDLE __stdcall CreateFileW(const char16_t *name, uint32_t access, uint32_t share, void *attributes, uint32_t disposition, uint32_t flags, void *template)'),
         SetHandleInformation: kernel32.func('int __stdcall SetHandleInformation(HANDLE handle, uint32_t mask, uint32_t flags)'),
+        MoveFileExW: kernel32.func('int __stdcall MoveFileExW(const char16_t *from, const char16_t *to, uint32_t flags)'),
         CloseHandle: kernel32.func('int __stdcall CloseHandle(HANDLE handle)'),
         GetLastError: kernel32.func('uint32_t __stdcall GetLastError()'),
     }

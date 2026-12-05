@@ -8,7 +8,9 @@ import type { Backend, ModuleProcess } from '@rabbitdock/contract'
 // which on Windows the backend's job still ends.
 const [file, args] = process.platform === 'win32' ? ['cmd.exe', ['/d', '/c', 'ping', '-n', '3600', '127.0.0.1']] : ['sh', ['-c', 'sleep 3600 & wait']]
 
-const backend: Backend = ({ spawn }) => {
+// moveNew calls the app's, which koffi gives on both systems, so that the smoke tests of the packaged
+// app check that koffi loads there.
+const backend: Backend = ({ spawn, moveNew: moveFile }) => {
     const started = new Map<number, ModuleProcess>()
     return {
         async startTree() {
@@ -23,6 +25,11 @@ const backend: Backend = ({ spawn }) => {
         startUnmanaged() {
             const child = spawnUnmanaged(file, args, { stdio: 'ignore', windowsHide: true })
             return { pid: child.pid }
+        },
+        async moveNew(params) {
+            const { from, to } = params as { from: string; to: string }
+            await moveFile(from, to)
+            return null
         },
         crash() {
             process.exit(1)
