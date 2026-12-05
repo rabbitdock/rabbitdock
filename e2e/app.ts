@@ -22,16 +22,17 @@ const NO_CATALOG: TestCatalog = { url: 'http://127.0.0.1:9/catalog.json' }
 
 // The arguments and environment of the app, which launchApp gives Playwright, and which a test can
 // start the app with by itself, as a person would a second time.
-export function appCommand({ catalog = NO_CATALOG }: { catalog?: TestCatalog } = {}) {
+// A test can add to the environment, like RABBITDOCK_GITHUB_API for Media's tools.
+export function appCommand({ catalog = NO_CATALOG, env = {} }: { catalog?: TestCatalog; env?: Record<string, string> } = {}) {
     return {
         args: [...(packagedApp ? [] : ['.']), `--user-data-dir=${userDataDir()}`],
         // The app loads ELECTRON_RENDERER_URL when it is set, so clear it to test the built files.
         // An empty key counts as unset, so the app's own key checks the list.
-        env: { ...process.env, ELECTRON_RENDERER_URL: '', RABBITDOCK_CATALOG: catalog.url, RABBITDOCK_CATALOG_KEY: catalog.key ?? '' } as Record<string, string>,
+        env: { ...process.env, ELECTRON_RENDERER_URL: '', RABBITDOCK_CATALOG: catalog.url, RABBITDOCK_CATALOG_KEY: catalog.key ?? '', ...env } as Record<string, string>,
     }
 }
 
-export function launchApp(options: { catalog?: TestCatalog } = {}) {
+export function launchApp(options: { catalog?: TestCatalog; env?: Record<string, string> } = {}) {
     return electron.launch({
         ...(packagedApp ? { executablePath: packagedApp } : {}),
         ...appCommand(options),

@@ -2,6 +2,7 @@ import type { Backend } from '@rabbitdock/contract'
 import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { LibrarySettings } from '../library'
+import { createTools, defaultDependencies } from './tools'
 
 // Only ever appended, see BackendContext.database in the module contract. The settings are one row,
 // which does not exist until the library is chosen.
@@ -12,7 +13,7 @@ const MIGRATIONS = [
     ) STRICT`,
 ]
 
-const backend: Backend = ({ database }) => {
+const backend: Backend = async ({ database, cacheDir, emit }) => {
     const db = database(MIGRATIONS)
     const readSettings = db.prepare('SELECT library FROM settings WHERE id = 1')
     const writeLibrary = db.prepare('INSERT INTO settings (id, library) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET library = excluded.library')
@@ -23,6 +24,8 @@ const backend: Backend = ({ database }) => {
         // Stryker disable next-line ConditionalExpression
         return { library, libraryFound: library !== null && isFolder(library) }
     }
+
+    const tools = await createTools(cacheDir, (state) => emit('tools', state), defaultDependencies())
 
     return {
         settings,
@@ -35,6 +38,9 @@ const backend: Backend = ({ database }) => {
             writeLibrary.run(path)
             return settings()
         },
+        // The tools' versions, and whether one is being updated, see tools.ts.
+        tools: () => tools.state(),
+        updateTools: () => tools.update(),
     }
 }
 

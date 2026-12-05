@@ -1,9 +1,15 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openModuleDatabase, type ModuleDatabase } from '../../../../src/main/module-database'
 import backend from './index'
+
+// No test reaches the internet, which these tests only need to fail to reach, see tools.test.ts.
+vi.mock(import('./tools'), async (importOriginal) => ({
+    ...(await importOriginal()),
+    defaultDependencies: () => ({ api: 'https://api.github.com', fetch: async () => Promise.reject(new Error('offline')), run: async () => '', platform: 'win32', arch: 'x64' }),
+}))
 
 const folders = new Set<string>()
 const opened: ModuleDatabase[] = []
@@ -21,11 +27,11 @@ function folder(): string {
 }
 
 // Starts the backend the way the app's module host does, with its database in the given folder.
-async function start(dataDir = folder()) {
+async function start(dataDir = folder(), emit: (event: string, data?: unknown) => void = () => {}) {
     const methods = await backend({
         dataDir,
         cacheDir: join(dataDir, 'cache'),
-        emit: () => {},
+        emit,
         database: (migrations) => {
             const db = openModuleDatabase(join(dataDir, 'data.sqlite'), migrations)
             opened.push(db)
@@ -35,6 +41,17 @@ async function start(dataDir = folder()) {
     // Async like the host, which answers a method that throws with a rejected call.
     return { dataDir, call: async (method: string, params?: unknown) => methods[method]!(params) }
 }
+
+describe('the tools of the media backend', () => {
+    it('says what tools it has, and updates them in the background, telling the page each step', async () => {
+        const heard: unknown[] = []
+        const { call } = await start(folder(), (event, data) => heard.push([event, structuredClone(data)]))
+        expect(await call('tools')).toStrictEqual({ installed: {}, working: null, failures: {} })
+        expect(await call('updateTools')).toMatchObject({ working: 'yt-dlp' })
+        await vi.waitFor(() => expect(heard.at(-1)).toStrictEqual(['tools', { installed: {}, working: null, failures: { 'yt-dlp': 'offline', ffmpeg: 'offline', deno: 'offline' } }]))
+        expect(heard[0]).toStrictEqual(['tools', { installed: {}, working: 'yt-dlp', failures: {} }])
+    })
+})
 
 describe('the library of the media backend', () => {
     it('has no library until one is chosen, and keeps the one chosen', async () => {

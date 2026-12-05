@@ -32,7 +32,7 @@ npm run dev
 | `npm run lint` | Checks the code with Oxlint |
 | `npm run test:unit` | Runs the unit tests with Vitest |
 | `npm run test:mutation` | Changes the code the unit tests cover in small ways with Stryker and reports each change the tests miss, in `reports/mutation/mutation.html`. Later runs only test what changed, so add `-- --force` after adding a test for code that did not change or after updating Tailwind or the app's CSS |
-| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that a module of each version of the contract runs beside the other, that Media keeps its library folder through an import of its data and its uninstall, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, that a second start with the same profile only brings the first window forward, and that the app stays locked down. Run `npm run build` first |
+| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that a module of each version of the contract runs beside the other, that Media keeps its library folder through an import of its data and its uninstall and shows its tools, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, that a second start with the same profile only brings the first window forward, and that the app stays locked down. Run `npm run build` first |
 | `npm run dist` | Builds and packages the app for the current system into `dist/`, as an installer on Windows and an AppImage on Linux |
 | `npm run brand` | Regenerates the logo and icon files in `brand/` |
 
@@ -48,7 +48,8 @@ modules live in `modules/`. For now there is `finance`, which keeps track of inc
 expenses, like a salary, subscriptions or a checkup every six months, and of what remains, in any
 currency, and follows investments, like CDBs, from the balance that the bank shows, typed in each
 day or whenever there is time. There is also `media`, which will download videos into a library
-folder of the user's choice, and so far asks for that folder. To try one, run
+folder of the user's choice, and so far asks for that folder and installs the tools it will run,
+see [Media's tools](#medias-tools). To try one, run
 `npm run install:module -- modules/finance` and start the app with
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
@@ -66,6 +67,24 @@ installs only a package whose SHA-256 is the one the list gives. The public key 
 `node scripts/make-catalog-key.mts <file>` makes a new pair. `RABBITDOCK_CATALOG` and
 `RABBITDOCK_CATALOG_KEY` point the app to another list and another public key, as the smoke tests
 do with their own.
+
+### Media's tools
+
+Media runs tools that it downloads, when the user asks, from the releases of each project into
+its cache folder, so that no backup and no package of RabbitDock holds an executable. It checks
+each download against the SHA-256 that the release publishes, and runs each executable for its
+version, before it swaps it in place of the version before, which stays when anything fails.
+The checksums come from the same release, over HTTPS, so they catch a download that is damaged or
+changed on the way, but not a release that is itself compromised. yt-dlp also signs its
+checksums, which Media does not check yet.
+
+| Tool | From | License |
+| --- | --- | --- |
+| yt-dlp, which downloads | [yt-dlp's releases](https://github.com/yt-dlp/yt-dlp/releases) | [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
+| FFmpeg and FFprobe, which join, convert and read what it downloads | [The builds that yt-dlp recommends](https://github.com/yt-dlp/FFmpeg-Builds/releases), the GPL ones, with their `LICENSE.txt`, which Media keeps beside them | GPL 3.0 or later |
+| Deno, which runs the JavaScript that YouTube needs | [Deno's releases](https://github.com/denoland/deno/releases) | [MIT](https://github.com/denoland/deno/blob/main/LICENSE.md) |
+
+Each is in a version for Windows and for Linux, on x64 and on ARM64.
 
 ## Releases
 

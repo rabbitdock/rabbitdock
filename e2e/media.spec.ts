@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchApp, userDataDir } from './app'
@@ -56,6 +58,8 @@ test('a module of the first contract runs beside Media, of the second, which ask
         await expect(library).toContainText(first)
         await expect(refused).toHaveCount(0)
         await expect(library.getByRole('button', { name: 'Change folder' })).toBeFocused()
+        // Without any tool yet, the button installs them.
+        await expect(window.getByRole('region', { name: 'Tools' }).getByRole('button', { name: 'Install tools' })).toBeVisible()
         await window.reload()
         await openMedia(window)
         await expect(library).toContainText(first)
@@ -74,6 +78,47 @@ test('a module of the first contract runs beside Media, of the second, which ask
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()
+    }
+})
+
+test("Media's tools say their versions, and an update that fails keeps them, saying why", async () => {
+    await install('media')
+    const folder = await libraryFolder('library')
+    // A tool installed before, whose version the page reads.
+    const deno = join(userDataDir(), 'module-cache', 'media', 'tools', 'deno')
+    await mkdir(deno, { recursive: true })
+    await writeFile(join(deno, 'tool.json'), JSON.stringify({ version: '2.9.8', sha256: 'a'.repeat(64) }))
+    // GitHub's API, which answers that it is busy.
+    const server = createServer((_request, response) => {
+        response.writeHead(503)
+        response.end('busy')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const app = await launchApp({ env: { RABBITDOCK_GITHUB_API: api } })
+    try {
+        const window = await app.firstWindow()
+        await openMedia(window)
+        await answerDialogs(app, { open: [folder] })
+        await window.getByRole('button', { name: 'Choose a folder' }).click()
+        const tools = window.getByRole('region', { name: 'Tools' })
+        await expect(tools.getByRole('row')).toHaveText(['ToolVersionLicense', 'yt-dlpNot installedUnlicense', 'FFmpeg and FFprobeNot installedGPL 3.0 or later', 'Deno2.9.8MIT'])
+        await expect(tools.getByRole('status')).toHaveText("Downloaded from each project's own releases, checked against the checksums they publish, and kept out of backups.")
+
+        await tools.getByRole('button', { name: 'Update tools' }).click()
+        await expect(tools.getByRole('alert')).toHaveText(
+            // Deno, installed before, keeps its version, and the others are not installed yet.
+            [
+                ...['yt-dlp/yt-dlp', 'yt-dlp/FFmpeg-Builds'].map((repo, index) => `Could not install ${['yt-dlp', 'FFmpeg and FFprobe'][index]}. ${api}/repos/${repo}/releases/latest answered 503`),
+                `Could not update Deno, so the version before stays. ${api}/repos/denoland/deno/releases/latest answered 503`,
+            ],
+        )
+        await expect(tools.getByRole('button', { name: 'Update tools' })).toBeEnabled()
+        await expect(tools.getByRole('row').nth(3)).toHaveText('Deno2.9.8MIT')
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+        server.close()
     }
 })
 

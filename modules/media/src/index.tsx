@@ -4,6 +4,7 @@ import { FolderIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import './index.css'
 import type { LibrarySettings } from './library'
+import { ToolsSection } from './tools-section'
 
 // Media's page. Before anything else it asks where the videos go, see library.ts.
 export default function Media({ backend, pickFolder }: ModulePageProps) {
@@ -100,6 +101,7 @@ export default function Media({ backend, pickFolder }: ModulePageProps) {
                     </div>
                 </section>
             )}
+            {settings?.library && <ToolsSection backend={backend} />}
         </div>
     )
 }
