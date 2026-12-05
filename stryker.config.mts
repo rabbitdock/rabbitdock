@@ -20,5 +20,8 @@ export default {
     // It does not see a new test for code that did not change, nor changes in what the code reads,
     // like Tailwind or the app's CSS, so run with --force after those.
     incremental: true,
+    // A test runner for each of four cores, which runs every mutant still, in the memory of a machine
+    // of 16 GB that other programs use too.
+    concurrency: 4,
     reporters: ['clear-text', 'progress', 'html'],
 } satisfies PartialStrykerOptions
