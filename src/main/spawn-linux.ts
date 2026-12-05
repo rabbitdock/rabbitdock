@@ -33,6 +33,7 @@ export async function spawnLinux(file: string, args: readonly string[], output: 
         throw error
     }
     const group = child.pid!
+    records.setGroup(token, group)
     const watcher = child.stdio[3] as Socket
     watcher.on('error', () => {})
     let stopped = false

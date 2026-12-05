@@ -32,24 +32,35 @@ function addProcess(proc: string, pid: number, environ: string, group: number) {
     writeFileSync(join(proc, String(pid), 'stat'), `${pid} (a (b) c) S 1 ${group} ${group} 0 -1`)
 }
 
-// Kills nothing, but takes the killed groups out of proc, as the kernel would.
+// Kills nothing, but takes the killed processes out of proc, or the groups, as the kernel would.
 function killInto(proc: string) {
     return vi.spyOn(process, 'kill').mockImplementation((target: number) => {
         for (const entry of readdirSync(proc)) {
             if (!/^\d+$/.test(entry)) continue
-            if (groupOf(readFileSync(join(proc, entry, 'stat'), 'utf8')) === -target) rmSync(join(proc, entry), { recursive: true })
+            const killed = target < 0 ? groupOf(readFileSync(join(proc, entry, 'stat'), 'utf8')) === -target : Number(entry) === target
+            if (killed) rmSync(join(proc, entry), { recursive: true })
         }
         return true
     })
 }
 
+// A note written by hand.
+function note(notes: string, name: string, content: unknown) {
+    mkdirSync(notes, { recursive: true })
+    writeFileSync(join(notes, name), typeof content === 'string' ? content : JSON.stringify(content))
+}
+
+const pids = (proc: string) => readdirSync(proc).filter((entry) => /^\d+$/.test(entry))
+
 describe('ProcessRecords', () => {
-    it('notes a group with the boot it started in, and forgets it', () => {
+    it('notes a group with the boot it started in and then its group, and forgets it', () => {
         const { proc, notes } = system()
         const records = new ProcessRecords(notes, proc)
         const token = records.add()
-        expect(token).toMatch(/^[0-9a-f-]{36}$/)
-        expect(JSON.parse(readFileSync(join(notes, `${token}.json`), 'utf8'))).toEqual({ boot: 'boot-1' })
+        expect(token).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+        expect(JSON.parse(readFileSync(join(notes, `${token}.json`), 'utf8'))).toEqual({ boot: 'boot-1', token })
+        records.setGroup(token, 4321)
+        expect(JSON.parse(readFileSync(join(notes, `${token}.json`), 'utf8'))).toEqual({ boot: 'boot-1', token, group: 4321 })
         expect(records.add()).not.toBe(token)
         records.remove(token)
         records.remove(token)
@@ -58,7 +69,7 @@ describe('ProcessRecords', () => {
 })
 
 describe('endRecorded', () => {
-    it('ends the whole group of each process that holds a noted token, and forgets the notes', async () => {
+    it('ends the whole noted group through a process with the token that is still in it, and forgets the note', async () => {
         const { proc, notes } = system({
             101: { environ: 'HOME=/home/a\0RABBITDOCK_PROCESS=noted\0', group: 100 },
             // Its own environment cleared, but in the same group.
@@ -67,6 +78,7 @@ describe('endRecorded', () => {
         })
         const records = new ProcessRecords(notes, proc)
         const token = records.add()
+        records.setGroup(token, 100)
         // A variable of another name, as long, and folders that are not processes.
         addProcess(proc, 202, `ABCDEFGHIJKLMNOPQR=${token}\0`, 200)
         for (const entry of ['self', 'abc123', '123abc']) {
@@ -79,21 +91,62 @@ describe('endRecorded', () => {
         const killed = killInto(proc)
         await endRecorded(notes, 1000, proc)
         expect(killed.mock.calls).toEqual([[-100, 'SIGKILL']])
-        expect(readdirSync(proc).filter((entry) => /^\d+$/.test(entry))).toEqual(['201', '202'])
+        expect(pids(proc)).toEqual(['201', '202'])
         expect(readdirSync(notes)).toEqual([])
     })
 
-    it('forgets the notes of another boot without ending anything', async () => {
+    it('ends alone a process with the token in another group, or in a group not noted yet', async () => {
         const { proc, notes } = system()
-        const token = new ProcessRecords(notes, proc).add()
-        addProcess(proc, 101, `RABBITDOCK_PROCESS=${token}\0`, 100)
-        writeFileSync(join(proc, 'sys', 'kernel', 'random', 'boot_id'), 'boot-2\n')
-        writeFileSync(join(notes, 'broken.json'), '{')
-        writeFileSync(join(notes, 'other.txt'), '')
+        const records = new ProcessRecords(notes, proc)
+        const [moved, early] = [records.add(), records.add()]
+        records.setGroup(moved, 300)
+        addProcess(proc, 301, `RABBITDOCK_PROCESS=${moved}\0`, 310)
+        addProcess(proc, 311, '', 310)
+        addProcess(proc, 401, `RABBITDOCK_PROCESS=${early}\0`, 400)
+        addProcess(proc, 402, '', 400)
         const killed = killInto(proc)
         await endRecorded(notes, 1000, proc)
-        expect(killed).not.toHaveBeenCalled()
-        expect(readdirSync(notes)).toEqual(['other.txt'])
+        expect(killed.mock.calls).toEqual([
+            [301, 'SIGKILL'],
+            [401, 'SIGKILL'],
+        ])
+        expect(pids(proc)).toEqual(['311', '402'])
+        expect(readdirSync(notes)).toEqual([])
+    })
+
+    it("ends no group that a note says is init's or not a group at all", async () => {
+        const { proc, notes } = system()
+        const records = new ProcessRecords(notes, proc)
+        const tokens = [records.add(), records.add(), records.add(), records.add()]
+        ;[1, 0, -5].forEach((group, index) => records.setGroup(tokens[index]!, group))
+        note(notes, `${tokens[3]}.json`, { boot: 'boot-1', token: tokens[3], group: '600' })
+        tokens.forEach((token, index) => addProcess(proc, 501 + index, `RABBITDOCK_PROCESS=${token}\0`, [1, 0, -5, 600][index]!))
+        const killed = killInto(proc)
+        await endRecorded(notes, 1000, proc)
+        expect(killed.mock.calls.map(([target]) => target)).toEqual([501, 502, 503, 504])
+    })
+
+    it('forgets a note of another boot, or whose token is not its name, without ending anything, and leaves other files', async () => {
+        const { proc, notes } = system()
+        const records = new ProcessRecords(notes, proc)
+        const [earlier, renamed, broken] = [records.add(), records.add(), records.add()]
+        records.setGroup(earlier, 100)
+        addProcess(proc, 101, `RABBITDOCK_PROCESS=${earlier}\0`, 100)
+        note(notes, `${earlier}.json`, { boot: 'boot-0', token: earlier, group: 100 })
+        const other = 'abcdef00-0000-4000-8000-000000000000'
+        note(notes, `${renamed}.json`, { boot: 'boot-1', token: other })
+        addProcess(proc, 201, `RABBITDOCK_PROCESS=${renamed}\0`, 200)
+        addProcess(proc, 202, `RABBITDOCK_PROCESS=${other}\0`, 200)
+        note(notes, `${broken}.json`, '{')
+        note(notes, 'broken.json', '{')
+        note(notes, `${other.toUpperCase()}.json`, { boot: 'boot-1', token: other.toUpperCase() })
+        note(notes, `${other}.json.tmp`, { boot: 'boot-1', token: other })
+        note(notes, `old-${other}.json`, { boot: 'boot-1', token: other })
+        note(notes, 'other.txt', '')
+        const killed = killInto(proc)
+        await endRecorded(notes, 1000, proc)
+        expect(killed.mock.calls).toEqual([])
+        expect(readdirSync(notes).sort()).toEqual([`${other.toUpperCase()}.json`, `${other}.json.tmp`, `old-${other}.json`, 'broken.json', 'other.txt'].sort())
     })
 
     it('keeps trying until the time runs out, and keeps the notes', async () => {
@@ -121,7 +174,10 @@ describe('processesWith', () => {
     it('reads past what is not a process it can read, and what has ended', () => {
         const { proc } = system({ 101: { environ: 'RABBITDOCK_PROCESS=a\0', group: 100 }, 102: { environ: '', group: 100 } })
         mkdirSync(join(proc, '103'))
-        expect(processesWith(new Set(['a']), proc)).toEqual([{ pid: 101, group: 100 }])
+        // One that ended between the two reads.
+        mkdirSync(join(proc, '104'))
+        writeFileSync(join(proc, '104', 'environ'), 'RABBITDOCK_PROCESS=a\0')
+        expect(processesWith(new Set(['a']), proc)).toEqual([{ pid: 101, group: 100, token: 'a' }])
         expect(processesWith(new Set(), proc)).toEqual([])
     })
 })

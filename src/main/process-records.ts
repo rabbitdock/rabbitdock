@@ -7,13 +7,17 @@
 // executable. So each group gets a random token in the environment of its leader, which every
 // process the group starts inherits, and the note, a file named after the token, exists before the
 // leader does. A process whose environment holds the token belongs to the group, and a process
-// that is not of the group cannot hold it by chance.
+// that is not of the group cannot hold it by chance. The note also says the boot it was written in,
+// since a note from an earlier one names processes that are gone, and the group, once the leader
+// started, so that what ends a whole group is a process with the token that is still in that group.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 // The variable of the environment that holds a group's token.
 export const PROCESS_TOKEN = 'RABBITDOCK_PROCESS'
+// The name of a note, its token, which randomUUID gives, and .json.
+const NOTE_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
 // How often endRecorded checks whether the processes are gone.
 const POLL_MS = 20
 
@@ -29,32 +33,47 @@ export class ProcessRecords {
     add(): string {
         mkdirSync(this.dir, { recursive: true })
         const token = randomUUID()
-        writeFileSync(join(this.dir, `${token}.json`), JSON.stringify({ boot: bootId(this.proc) }))
+        this.write(token, {})
         return token
+    }
+
+    // Notes the group of the token, once its leader started, whose pid it is.
+    setGroup(token: string, group: number): void {
+        this.write(token, { group })
     }
 
     // Forgets a group once none of its processes is left.
     remove(token: string): void {
         rmSync(join(this.dir, `${token}.json`), { force: true })
     }
+
+    private write(token: string, fields: { group?: number }): void {
+        writeFileSync(join(this.dir, `${token}.json`), JSON.stringify({ boot: bootId(this.proc), token, ...fields }))
+    }
 }
 
 // Ends every process of the groups noted in dir and removes their notes, and rejects when some are
-// still running after timeoutMs, keeping the notes. A note from before the system last started
-// names processes that are gone.
+// still running after timeoutMs, keeping the notes. A process with a group's token that is still in
+// the noted group ends with the whole group, since another process of it can have a cleared
+// environment, and one that is in another group ends alone. A note of an earlier boot, or whose token
+// is not its name, is removed without ending anything, and a file not named like a note is left.
 // Stryker disable next-line StringLiteral: only the tests on Linux read the real /proc
 export async function endRecorded(dir: string, timeoutMs: number, proc = '/proc'): Promise<void> {
     let names: string[]
     try {
-        names = readdirSync(dir).filter((name) => name.endsWith('.json'))
+        names = readdirSync(dir)
     } catch {
         return
     }
     const boot = bootId(proc)
-    const tokens = new Set<string>()
+    const groups = new Map<string, number | undefined>()
     for (const name of names) {
-        if (noteOf(join(dir, name))?.boot === boot) {
-            tokens.add(name.slice(0, -'.json'.length))
+        const token = NOTE_NAME.exec(name)?.[1]
+        if (token === undefined) continue
+        const note = noteOf(join(dir, name))
+        if (note?.boot === boot && note.token === token) {
+            // Only a group that can be a process's other than init's.
+            groups.set(token, Number.isSafeInteger(note.group) && (note.group as number) > 1 ? (note.group as number) : undefined)
             continue
         }
         // A note that its backend removes in the meantime is gone already, which no test times.
@@ -63,46 +82,57 @@ export async function endRecorded(dir: string, timeoutMs: number, proc = '/proc'
     }
     const deadline = Date.now() + timeoutMs
     for (;;) {
-        const running = processesWith(tokens, proc)
+        const running = processesWith(new Set(groups.keys()), proc)
         if (running.length === 0) break
         if (Date.now() >= deadline) throw new Error(`${running.length} processes that the backend started were still running after ${timeoutMs} ms`)
-        // The whole group, since a process of it can have a cleared environment.
-        for (const { group } of running) kill(-group)
+        for (const { pid, group, token } of running) kill(groups.get(token) === group ? -group : pid)
         await new Promise((resolve) => setTimeout(resolve, POLL_MS))
     }
     // Like above.
     // Stryker disable next-line ObjectLiteral,BooleanLiteral
-    for (const token of tokens) rmSync(join(dir, `${token}.json`), { force: true })
+    for (const token of groups.keys()) rmSync(join(dir, `${token}.json`), { force: true })
 }
 
-function noteOf(path: string): { boot?: unknown } | undefined {
+function noteOf(path: string): { boot?: unknown; token?: unknown; group?: unknown } | undefined {
     // Stryker disable BlockStatement: a function that returns nothing returns undefined
     try {
-        return JSON.parse(readFileSync(path, 'utf8')) as { boot?: unknown }
+        return JSON.parse(readFileSync(path, 'utf8')) as { boot?: unknown; token?: unknown; group?: unknown }
     } catch {
         return undefined
     }
     // Stryker restore BlockStatement
 }
 
-// The processes whose environment holds one of the tokens, with their groups. A process that ended
-// and waits to be reaped has an empty environment.
+// The processes whose environment holds one of the tokens, with their groups and the token. A
+// process that ended and waits to be reaped has an empty environment.
 // Only the processes, whose folders are named after their pids, and not self, which is the process
 // that reads.
 // Stryker disable next-line StringLiteral: only the tests on Linux read the real /proc
-export function processesWith(tokens: ReadonlySet<string>, proc = '/proc'): { pid: number; group: number }[] {
-    const found: { pid: number; group: number }[] = []
+export function processesWith(tokens: ReadonlySet<string>, proc = '/proc'): { pid: number; group: number; token: string }[] {
+    const variables = new Set([...tokens].map((token) => `${PROCESS_TOKEN}=${token}`))
+    const found: { pid: number; group: number; token: string }[] = []
     for (const entry of readdirSync(proc)) {
         if (!/^\d+$/.test(entry)) continue
-        try {
-            const variables = readFileSync(join(proc, entry, 'environ'), 'latin1').split('\0')
-            if (!variables.some((variable) => variable.startsWith(`${PROCESS_TOKEN}=`) && tokens.has(variable.slice(PROCESS_TOKEN.length + 1)))) continue
-            found.push({ pid: Number(entry), group: groupOf(readFileSync(join(proc, entry, 'stat'), 'latin1')) })
-        } catch {
-            // A process of another user, or one that ended while this read it.
-        }
+        const environ = readProc(join(proc, entry, 'environ'))
+        const variable = environ?.split('\0').find((line) => variables.has(line))
+        if (variable === undefined) continue
+        const stat = readProc(join(proc, entry, 'stat'))
+        if (stat === undefined) continue
+        found.push({ pid: Number(entry), group: groupOf(stat), token: variable.slice(PROCESS_TOKEN.length + 1) })
     }
     return found
+}
+
+// A file of a process in /proc, or nothing for a process of another user, or one that ended while
+// this read it.
+function readProc(path: string): string | undefined {
+    // Stryker disable BlockStatement: a function that returns nothing returns undefined
+    try {
+        return readFileSync(path, 'latin1')
+    } catch {
+        return undefined
+    }
+    // Stryker restore BlockStatement
 }
 
 // The process group in /proc/<pid>/stat, the third field after the name, which is in parentheses

@@ -39,7 +39,8 @@ export interface BackendContext {
     // Starts an executable, with the arguments as they are and through no shell, so that it and every
     // process it starts end when stop is called, when the executable exits and when the backend
     // ends in any way. The executable runs only once that holds, and the call rejects otherwise,
-    // before it runs. A name without a folder is looked up in the PATH. Since 2.
+    // before it runs. A name without a folder is looked up in the PATH. On Linux nothing else keeps
+    // a process with the backend, so a module starts every process with this. Since 2.
     spawn(file: string, args: readonly string[], output?: ProcessOutput): Promise<ModuleProcess>
     // Renames a file or folder to a name that nothing has, and never replaces what is there, also
     // what appears there in the meantime. It rejects with the code EEXIST when the name is taken,
