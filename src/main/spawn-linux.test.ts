@@ -18,12 +18,15 @@ const SCRIPTS = {
     'loud.ts': "process.stdout.write('x'.repeat(2 ** 20))\nprocess.stderr.write('y'.repeat(2 ** 20))\n",
     'forever.ts': "process.stdout.write('started')\nsetInterval(() => {}, 1000)\n",
     // Starts sleep, which the program does not wait for, and writes its pid. With wait, it keeps
-    // running afterwards.
+    // running afterwards, and with a path, it exits once there is a file there.
     'tree.ts': `import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 const sleep = spawn('sleep', ['600'], { stdio: 'ignore' })
 process.stdout.write(String(sleep.pid))
-if (process.argv[2] === 'wait') setInterval(() => {}, 1000)
-else sleep.unref()
+sleep.unref()
+const timer = setInterval(() => {
+    if (process.argv[2] !== 'wait' && existsSync(process.argv[2]!)) clearInterval(timer)
+}, 20)
 `,
 }
 
@@ -72,12 +75,15 @@ function membersOf(group: number): number[] {
         .map(Number)
 }
 
-// What the file descriptors of a process point to, its pipes and sockets among them.
-function descriptorsOf(pid: number | 'self'): string[] {
+// What the file descriptors of a process point to, like pipe:[1234], and whether each may write,
+// from the flags in /proc/<pid>/fdinfo, whose lowest two bits are O_RDONLY, O_WRONLY or O_RDWR.
+function descriptorsOf(pid: number | 'self'): { target: string; write: boolean }[] {
     try {
         return readdirSync(join('/proc', String(pid), 'fd')).flatMap((fd) => {
             try {
-                return [readlinkSync(join('/proc', String(pid), 'fd', fd))]
+                const target = readlinkSync(join('/proc', String(pid), 'fd', fd))
+                const flags = /^flags:\s+([0-7]+)$/m.exec(readFileSync(join('/proc', String(pid), 'fdinfo', fd), 'utf8'))![1]!
+                return [{ target, write: (parseInt(flags, 8) & 3) !== 0 }]
             } catch {
                 return []
             }
@@ -119,10 +125,12 @@ describe.runIf(process.platform === 'linux')('spawnLinux', () => {
     })
 
     it('ends what the process left running once it exits, the watcher included, and forgets the group', async () => {
-        const { child, written } = await run('tree.ts')
+        const signal = join(scripts, 'exit-now')
+        const { child, written } = await run('tree.ts', [signal])
         const leaf = await leafOf(written)
         expect(readdirSync(join(scripts, 'notes'))).toHaveLength(1)
         expect(membersOf(child.pid).length).toBeGreaterThanOrEqual(3)
+        writeFileSync(signal, '')
         expect(await child.exited).toBe(0)
         expect(alive(leaf)).toBe(false)
         expect(groupExists(child.pid)).toBe(false)
@@ -141,15 +149,17 @@ describe.runIf(process.platform === 'linux')('spawnLinux', () => {
         expect([groupExists(second.child.pid), alive(secondLeaf)]).toEqual([false, false])
     })
 
-    it('gives no process of a group the backend end of any of its pipes', async () => {
+    it('gives no process of a group the write end of a pipe that the backend writes, like the one the watcher reads', async () => {
         const first = await run('tree.ts', ['wait'])
         const second = await run('tree.ts', ['wait'])
         await leafOf(first.written)
         await leafOf(second.written)
-        const own = new Set(descriptorsOf('self').filter((target) => /^(socket|pipe):/.test(target)))
+        const written = new Set(descriptorsOf('self').flatMap(({ target, write }) => (write && target.startsWith('pipe:') ? [target] : [])))
         const members = [...membersOf(first.child.pid), ...membersOf(second.child.pid)]
         expect(members.length).toBeGreaterThanOrEqual(6)
-        for (const member of members) expect(descriptorsOf(member).filter((target) => own.has(target))).toEqual([])
+        // Each watcher reads one of them, which shows that the check sees those pipes.
+        expect(members.filter((member) => descriptorsOf(member).some(({ target, write }) => !write && written.has(target)))).toHaveLength(2)
+        for (const member of members) expect(descriptorsOf(member).filter(({ target, write }) => write && written.has(target))).toEqual([])
         await first.child.stop()
         await second.child.stop()
     })
