@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8 } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { recoverFolders, replaceFolder, retrying } from './folders'
+import { isInside, recoverFolders, replaceFolder, retrying } from './folders'
 
 // The real functions, which a test can make fail for one path, like Windows does for a file that
 // another program holds.
@@ -32,6 +32,23 @@ function folder(): string {
     folders.push(path)
     return path
 }
+describe('isInside', () => {
+    const root = join(tmpdir(), 'RabbitDock')
+
+    it('takes the folder itself and every folder inside it, also one whose name starts or ends with two dots', () => {
+        expect([root, join(root, 'module-data'), join(root, 'module-data', 'media', 'videos'), join(root, '..videos'), join(root, 'videos..')].map((path) => isInside(path, root))).toEqual([true, true, true, true, true])
+    })
+
+    it('leaves out the folders around it, also one whose name starts with its own', () => {
+        expect([join(root, '..'), `${root}-videos`, join(tmpdir(), 'videos')].map((path) => isInside(path, root))).toEqual([false, false, false])
+    })
+
+    it.runIf(process.platform === 'win32')('minds neither the case of the letters on Windows nor takes a folder on another drive', () => {
+        expect(isInside(join(root.toUpperCase(), 'Module-Data'), root.toLowerCase())).toBe(true)
+        expect(isInside('D:\\RabbitDock', 'C:\\RabbitDock')).toBe(false)
+    })
+})
+
 describe('replaceFolder', () => {
     const tree = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).toSorted() : [])
     const withOldData = () => {

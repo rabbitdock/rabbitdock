@@ -19,7 +19,8 @@ export interface ModulePageProps {
     locale: string
     // Shows the system's dialog to choose a folder, which can also make one, starting in defaultPath
     // when it is given, and resolves with the chosen folder's path, or undefined when the dialog was
-    // closed. Since 2.
+    // closed. A folder in the app's profile, where the app replaces and deletes folders, is refused
+    // with the reason. Since 2.
     pickFolder(options?: { title?: string; defaultPath?: string }): Promise<string | undefined>
 }
 

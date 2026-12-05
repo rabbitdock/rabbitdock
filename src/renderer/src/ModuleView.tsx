@@ -1,6 +1,6 @@
 import { Component, Suspense, type ReactNode } from 'react'
 import type { ModuleInfo } from '../../shared/modules'
-import { loadModule } from './modules'
+import { invokeErrorMessage, loadModule } from './modules'
 
 const statusClass = 'p-6 text-muted-foreground'
 
@@ -17,8 +17,15 @@ export function ModuleView({ module }: { module: ModuleInfo }) {
     )
 }
 
-// The same for every module, which the app's dialog serves, see PICK_FOLDER_CHANNEL.
-const pickFolder = async (options?: { title?: string; defaultPath?: string }) => (await window.rabbitdock.pickFolder(options ?? {})) ?? undefined
+// The same for every module, which the app's dialog serves, see PICK_FOLDER_CHANNEL, and which
+// fails with the main process's own message, like for a folder of the app's profile.
+const pickFolder = async (options?: { title?: string; defaultPath?: string }) => {
+    try {
+        return (await window.rabbitdock.pickFolder(options ?? {})) ?? undefined
+    } catch (error) {
+        throw new Error(invokeErrorMessage(error))
+    }
+}
 
 // React only catches render errors in a class component.
 class ModuleBoundary extends Component<{ name: string; children: ReactNode }, { failed: boolean }> {

@@ -33,15 +33,15 @@ export default function Media({ backend, pickFolder }: ModulePageProps) {
 
     async function choose() {
         const first = !settings?.library
-        const path = await pickFolder({ title: 'Choose the folder for the videos', defaultPath: settings?.library ?? undefined })
-        if (path === undefined) return
         try {
+            const path = await pickFolder({ title: 'Choose the folder for the videos', defaultPath: settings?.library ?? undefined })
+            if (path === undefined) return
             const saved = (await backend.call('setLibrary', path)) as LibrarySettings
             firstChoice.current = first
             setSettings(saved)
             setError('')
         } catch (reason) {
-            setError(`Could not use ${path}: ${(reason as Error).message}`)
+            setError(`Could not use that folder: ${(reason as Error).message}`)
         }
     }
 

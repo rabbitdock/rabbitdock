@@ -1,11 +1,12 @@
 import { app, BrowserWindow, dialog, nativeTheme, type MessageBoxOptions } from 'electron'
 import { mkdirSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, PICK_FOLDER_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
 import { handleDataTransfer } from './data-transfer'
-import { recoverFolders } from './folders'
+import { isInside, recoverFolders } from './folders'
 import { endImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport, type PendingImport } from './import-journal'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
@@ -169,12 +170,20 @@ void app.whenReady().then(async () => {
     })
 
     // A module's page asks for a folder, see ModulePageProps.pickFolder. The options come from the
-    // page, so only text of a sensible length goes to the dialog.
+    // page, so only text of a sensible length goes to the dialog. A folder in the app's profile, also
+    // through a link, is refused, since an uninstall, an import or a module's update replaces or
+    // deletes folders there, along with whatever a module kept in them, like Media's videos.
     handleFromApp(PICK_FOLDER_CHANNEL, isAppUrl, async (options) => {
         const { title, defaultPath } = (typeof options === 'object' && options !== null ? options : {}) as Record<string, unknown>
         const text = (value: unknown) => (typeof value === 'string' && value.length > 0 && value.length <= 1000 ? value : undefined)
         const result = await showOpenDialog({ title: text(title), defaultPath: text(defaultPath), properties: ['openDirectory', 'createDirectory'] })
-        return result.canceled ? null : (result.filePaths[0] ?? null)
+        const chosen = result.canceled ? undefined : result.filePaths[0]
+        if (chosen === undefined) return null
+        const profile = app.getPath('userData')
+        if (isInside(await realpath(chosen), await realpath(profile))) {
+            throw new Error(`${chosen} is in the folder where RabbitDock keeps its own files, ${profile}, so choose a folder outside it`)
+        }
+        return chosen
     })
 
     const oneAtATime = taskQueue()

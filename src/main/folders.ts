@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { isModuleId } from './module-manifest.mts'
 
 // Replaces the folder name in dir, like a module's code in modules or its data in module-data, with
@@ -66,6 +66,16 @@ export async function recoverFolders(dir: string): Promise<void> {
             await removeFolder(join(dir, name))
         }
     }
+}
+
+// Whether path is root or a folder inside it, both whole paths, which relative compares without
+// minding case on Windows. The caller resolves links first, so that a link to a folder inside root
+// counts as inside it.
+export function isInside(path: string, root: string): boolean {
+    // From root to path, which goes up first when path is outside, or is whole when it is on another
+    // drive.
+    const way = relative(root, path)
+    return !/^\.\.(?:[\\/]|$)/.test(way) && !isAbsolute(way)
 }
 
 // Windows refuses for a moment to move or delete a file that another program has open, like an

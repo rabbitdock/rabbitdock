@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchApp, userDataDir } from './app'
 import { answerDialogs, dialogsShown } from './dialogs'
@@ -35,15 +35,26 @@ test('a module of the first contract runs beside Media, of the second, which ask
         const welcome = window.getByRole('region', { name: 'Where should the videos go?' })
         await expect(welcome).toContainText('Media keeps them in a folder of your choice, which it never deletes, not even when it is uninstalled.')
 
-        // Closing the dialog changes nothing, and a folder chosen becomes the library, whose button
-        // gets the focus that the welcome's had.
-        await answerDialogs(app, { open: [null, first, second] })
+        // Closing the dialog changes nothing, and a folder of the app's profile, which an uninstall
+        // or an import may delete, is refused, also through a link to it.
+        const inProfile = join(userDataDir(), 'module-data', 'media')
+        const link = test.info().outputPath('link-to-profile')
+        await symlink(join(userDataDir(), 'module-data'), link, 'junction')
+        await answerDialogs(app, { open: [null, inProfile, link, first, second] })
         await welcome.getByRole('button', { name: 'Choose a folder' }).click()
         await expect.poll(async () => (await dialogsShown(app)).open).toBe(1)
         await expect(welcome).toBeVisible()
+        const refused = window.getByRole('alert')
+        for (const path of [inProfile, link]) {
+            await welcome.getByRole('button', { name: 'Choose a folder' }).click()
+            await expect(refused).toHaveText(`Could not use that folder: ${path} is in the folder where RabbitDock keeps its own files, ${userDataDir()}, so choose a folder outside it`)
+        }
+
+        // A folder chosen becomes the library, whose button gets the focus that the welcome's had.
         await welcome.getByRole('button', { name: 'Choose a folder' }).click()
         const library = window.getByRole('region', { name: 'Library' })
         await expect(library).toContainText(first)
+        await expect(refused).toHaveCount(0)
         await expect(library.getByRole('button', { name: 'Change folder' })).toBeFocused()
         await window.reload()
         await openMedia(window)
