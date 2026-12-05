@@ -4,7 +4,8 @@ import type { PartialStrykerOptions } from '@stryker-mutator/api/core'
 // and CI does not, because it takes minutes. Code that only runs inside Electron, like the module
 // backends' processes, is left to the smoke tests. windows-api.ts only declares to koffi the Win32
 // types and functions, whose names and fields only koffi reads, and the tests of process-job.ts call
-// each of them. spawn-linux.ts runs only on Linux, whose tests run in CI, while this runs on Windows.
+// each of them, and libc.ts does the same for Linux, whose tests run in CI, like those of
+// spawn-linux.ts, which runs only on Linux, while this runs on Windows.
 export default {
     testRunner: 'vitest',
     vitest: { configFile: 'vitest.config.mts' },

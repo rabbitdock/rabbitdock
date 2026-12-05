@@ -123,6 +123,19 @@ test('a main process that is killed leaves nothing a backend started running', a
     await expect.poll(() => pids.map(alive)).toEqual([false, false])
 })
 
+test("on Linux, a process that a backend starts gets none of the app's descriptors", async () => {
+    test.skip(process.platform !== 'linux', 'Windows gives a process only the handles it makes inheritable')
+    const { app, window } = await start()
+    try {
+        await answerDialogs(app, {})
+        const [, sleep] = await startTree(window)
+        // sleep opens nothing, so it holds only its standard streams, from the shell that started it.
+        expect(readdirSync(`/proc/${sleep}/fd`).sort()).toEqual(['0', '1', '2'])
+    } finally {
+        await app.close()
+    }
+})
+
 test('a backend moves a file only to a name that nothing has', async () => {
     const { app, window } = await start()
     try {

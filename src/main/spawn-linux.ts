@@ -6,21 +6,39 @@
 // kills the whole group, itself included. Both happen before the executable runs, so nothing it
 // starts is outside the group or unwatched. The subshell writes nowhere, so that it never keeps the
 // executable's output open, and the executable does not get the pipe. Node opens the backend's end
-// with close-on-exec, so no other process gets it either.
+// with close-on-exec, so no other process gets it either, and so does every other descriptor of the
+// backend's process before each start, see closeOnExec.
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { readdirSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import type { ModuleProcess, ProcessOutput } from '../shared/module-contract'
+import { libc } from './libc'
 import { relayOutput } from './process-output'
 import { kill, PROCESS_TOKEN, type ProcessRecords } from './process-records'
 
 export const WATCHER = '(read -r _ <&3; kill -s KILL 0) >/dev/null 2>&1 &\nexec "$@" 3<&-'
 // How often stop checks whether the group is gone.
 const POLL_MS = 20
+const F_SETFD = 2
+const FD_CLOEXEC = 1
+
+// Gives close-on-exec to every descriptor of this process past the standard three, so that a
+// process started here gets only what it is given. Node opens its own with it, but the process can
+// hold others from whoever started it, like Electron or a test runner, which a tool would get and
+// could keep open. Only an exec reads the flag, so this process keeps using them.
+export function closeOnExec(): void {
+    for (const entry of readdirSync('/proc/self/fd')) {
+        const fd = Number(entry)
+        // The folder that readdirSync lists through is closed by now, and fcntl fails on it.
+        if (fd > 2) libc().fcntl(fd, F_SETFD, 'int', FD_CLOEXEC)
+    }
+}
 
 export async function spawnLinux(file: string, args: readonly string[], output: ProcessOutput, records: ProcessRecords, timeoutMs: number): Promise<ModuleProcess> {
     // Noted before the group exists, so that the main process never misses it, see ProcessRecords.
     const token = records.add()
+    closeOnExec()
     const child = spawn('/bin/sh', ['-c', WATCHER, 'rabbitdock', file, ...args], {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe', 'pipe'],

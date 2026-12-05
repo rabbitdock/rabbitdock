@@ -6,6 +6,7 @@
 // that FUSE mounts, refuses. Node's rename replaces what is there on both, which is why this calls
 // the system itself, on a thread of its own, so that concurrent calls do run at the same time.
 import koffi from 'koffi'
+import { libc } from './libc'
 import { kernel32 } from './windows-api'
 
 export function moveNew(from: string, to: string, platform: NodeJS.Platform = process.platform): Promise<void> {
@@ -42,16 +43,9 @@ export function windowsMoveError(code: number, from: string, to: string): Error 
 const AT_FDCWD = -100
 const RENAME_NOREPLACE = 1
 
-function bindRenameat2() {
-    return koffi.load('libc.so.6').func('int renameat2(int fromDir, const char *from, int toDir, const char *to, unsigned int flags)')
-}
-
-let renameat2: ReturnType<typeof bindRenameat2> | undefined
-
 function moveNewLinux(from: string, to: string): Promise<void> {
-    const rename = (renameat2 ??= bindRenameat2())
     return new Promise((resolve, reject) => {
-        rename.async(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE, (error: Error | null, result: number) => {
+        libc().renameat2.async(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE, (error: Error | null, result: number) => {
             if (error) reject(error)
             else if (result === 0) resolve()
             else reject(linuxMoveError(koffi.errno(), from, to))

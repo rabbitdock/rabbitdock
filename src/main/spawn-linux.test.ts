@@ -75,22 +75,21 @@ function membersOf(group: number): number[] {
         .map(Number)
 }
 
-// What the file descriptors of a process point to, like pipe:[1234], and whether each may write,
-// from the flags in /proc/<pid>/fdinfo, whose lowest two bits are O_RDONLY, O_WRONLY or O_RDWR.
-function descriptorsOf(pid: number | 'self'): { target: string; write: boolean }[] {
-    try {
-        return readdirSync(join('/proc', String(pid), 'fd')).flatMap((fd) => {
-            try {
-                const target = readlinkSync(join('/proc', String(pid), 'fd', fd))
-                const flags = /^flags:\s+([0-7]+)$/m.exec(readFileSync(join('/proc', String(pid), 'fdinfo', fd), 'utf8'))![1]!
-                return [{ target, write: (parseInt(flags, 8) & 3) !== 0 }]
-            } catch {
-                return []
-            }
-        })
-    } catch {
-        return []
+// The descriptors of a process, by number, with what each points to, like socket:[1234].
+function descriptorsOf(pid: number | 'self'): Map<string, string> {
+    const descriptors = new Map<string, string>()
+    for (const fd of readdirSync(join('/proc', String(pid), 'fd'))) {
+        try {
+            descriptors.set(fd, readlinkSync(join('/proc', String(pid), 'fd', fd)))
+        } catch {
+            // The descriptor that listing the folder opened, closed by now.
+        }
     }
+    return descriptors
+}
+
+function nameOf(pid: number): string {
+    return readFileSync(join('/proc', String(pid), 'comm'), 'utf8').trim()
 }
 
 async function run(script: string, args: string[] = [], timeoutMs = 5000) {
@@ -149,17 +148,26 @@ describe.runIf(process.platform === 'linux')('spawnLinux', () => {
         expect([groupExists(second.child.pid), alive(secondLeaf)]).toEqual([false, false])
     })
 
-    it('gives no process of a group the write end of a pipe that the backend writes, like the one the watcher reads', async () => {
+    it('gives a process of a group none of the descriptors of the backend, only those it is given', async () => {
         const first = await run('tree.ts', ['wait'])
         const second = await run('tree.ts', ['wait'])
         await leafOf(first.written)
         await leafOf(second.written)
-        const written = new Set(descriptorsOf('self').flatMap(({ target, write }) => (write && target.startsWith('pipe:') ? [target] : [])))
+        // Node makes each end of a child's pipe a socket of its own, so a process that shares one
+        // with the backend got the backend's end.
+        const own = new Set([...descriptorsOf('self').values()].filter((target) => /^(socket|pipe):/.test(target)))
         const members = [...membersOf(first.child.pid), ...membersOf(second.child.pid)]
         expect(members.length).toBeGreaterThanOrEqual(6)
-        // Each watcher reads one of them, which shows that the check sees those pipes.
-        expect(members.filter((member) => descriptorsOf(member).some(({ target, write }) => !write && written.has(target)))).toHaveLength(2)
-        for (const member of members) expect(descriptorsOf(member).filter(({ target, write }) => write && written.has(target))).toEqual([])
+        for (const member of members) expect([...descriptorsOf(member).values()].filter((target) => own.has(target))).toEqual([])
+        // Each watcher holds the other end of the pipe it watches.
+        const watchers = members.filter((member) => nameOf(member) === 'sh')
+        expect(watchers.map((watcher) => descriptorsOf(watcher).get('3'))).toEqual([expect.stringMatching(/^socket:/), expect.stringMatching(/^socket:/)])
+        // sleep opens nothing, so it holds what it was given and nothing it got from the backend.
+        const sleeps = members.filter((member) => nameOf(member) === 'sleep')
+        expect(sleeps.map((sleep) => [...descriptorsOf(sleep).keys()].sort())).toEqual([
+            ['0', '1', '2'],
+            ['0', '1', '2'],
+        ])
         await first.child.stop()
         await second.child.stop()
     })
