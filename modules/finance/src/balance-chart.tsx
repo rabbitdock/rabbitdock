@@ -104,7 +104,9 @@ export function BalanceChart({ points: balances, subject, detail, money, locale 
                     onKeyDown={move}
                 >
                     {width > 0 && (
-                        <svg aria-hidden width={width} height={height} className="fin:block fin:overflow-visible">
+                        // The line keeps inside the chart, so that it never widens the page, also between
+                        // the moment the window narrows and the one the chart learns its new width.
+                        <svg aria-hidden width={width} height={height} className="fin:block fin:max-w-full">
                             {values.map((value) => {
                                 // On a whole pixel, so that the line stays a hairline.
                                 const y = Math.round(scale.y(value)) + 0.5
@@ -134,8 +136,8 @@ export function BalanceChart({ points: balances, subject, detail, money, locale 
                     )}
                     {shown && (
                         <div
-                            className="fin:pointer-events-none fin:absolute fin:top-0 fin:grid fin:gap-0.5 fin:rounded-md fin:border fin:border-border fin:bg-background fin:px-3 fin:py-2 fin:text-xs fin:w-max fin:max-w-64"
-                            style={{ left: points[active!]!.x, translate: points[active!]!.x > width / 2 ? 'calc(-100% - 12px)' : '12px' }}
+                            className="fin:pointer-events-none fin:absolute fin:top-0 fin:grid fin:gap-0.5 fin:rounded-md fin:border fin:border-border fin:bg-background fin:px-3 fin:py-2 fin:text-xs fin:w-max"
+                            style={detailsPlace(points[active!]!.x, width)}
                         >
                             <span className="fin:text-sm fin:font-semibold fin:tabular-nums">{money.format(shown.amount)}</span>
                             <span className="fin:text-muted-foreground">{formatDate(shown.date, locale)}</span>
@@ -153,6 +155,14 @@ export function BalanceChart({ points: balances, subject, detail, money, locale 
             </p>
         </>
     )
+}
+
+// Where the details of a point go, beside it on the side with more room, which they never pass, so
+// that they never widen the page either.
+function detailsPlace(x: number, width: number) {
+    const gap = 12
+    const room = (side: number) => ({ maxWidth: Math.min(256, side - gap) })
+    return x > width / 2 ? { right: width - x + gap, ...room(x) } : { left: x + gap, ...room(width - x) }
 }
 
 // A dot on the line, edged in the color of the background, so that it stands out where it crosses

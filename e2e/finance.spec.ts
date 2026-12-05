@@ -511,6 +511,17 @@ test('the finance module draws the balance of an investment at the real distance
         await window.getByRole('button', { name: 'Update balance' }).focus()
         await expect(chart).not.toContainText('R$')
 
+        // Narrowed and measured in the same task, before the chart can learn its new width, the chart
+        // still keeps inside its card, so that it never widens the page.
+        const keptInside = await chart.evaluate((element) => {
+            const card = element.closest('section')!
+            card.style.width = '320px'
+            const inside = card.scrollWidth <= card.clientWidth
+            card.style.width = ''
+            return inside
+        })
+        expect(keptInside).toBe(true)
+
         // In a narrow window the chart fits, with every other day on the axis, back from the latest.
         await window.setViewportSize({ width: 700, height: 900 })
         await expect(chart).toHaveText([2, 0].map(tick).join(''))
