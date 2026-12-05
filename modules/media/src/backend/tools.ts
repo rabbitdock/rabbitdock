@@ -287,14 +287,18 @@ async function check(source: ToolSource, folder: string, dependencies: ToolDepen
 }
 
 // Moves the checked folder in place of the tool's, and the tool's back when that fails. A tool whose
-// folder could not come back either stays in .old-<id>, which the next start puts back, see
-// recover, and the error says what failed first. Once the new folder is in, an old one that will not
-// go away is left for the next update or start to remove, since the update worked.
+// folder could not come back either stays in .old-<id>, the only version that works, which this
+// puts back first the next time, or the next start does, see recover, and which stays as long as
+// no version is in its place. The error says what failed first. Once the new folder is in, an old
+// one that will not go away is left for the next update or start to remove, since the update worked.
 async function swap(dir: string, id: ToolId): Promise<void> {
     const current = join(dir, id)
     const old = join(dir, `.old-${id}`)
-    await rm(old, { recursive: true, force: true })
-    if (existsSync(current)) await retrying(() => rename(current, old))
+    await putBack(current, old)
+    if (existsSync(current)) {
+        await rm(old, { recursive: true, force: true })
+        await retrying(() => rename(current, old))
+    }
     try {
         await retrying(() => rename(join(dir, `.new-${id}`), current))
     } catch (error) {
@@ -313,9 +317,15 @@ async function recover(dir: string): Promise<void> {
         const current = join(dir, id)
         const old = join(dir, `.old-${id}`)
         await rm(join(dir, `.new-${id}`), { recursive: true }).catch(() => {})
-        if (!existsSync(current) && existsSync(old)) await retrying(() => rename(old, current)).catch(() => {})
+        await putBack(current, old)
         if (existsSync(current)) await rm(old, { recursive: true }).catch(() => {})
     }
+}
+
+// Moves a tool's folder back from old when it is not in its place, which a stopped update or a
+// rollback that failed left there, or leaves it there when it still will not move.
+async function putBack(current: string, old: string): Promise<void> {
+    if (!existsSync(current) && existsSync(old)) await retrying(() => rename(old, current)).catch(() => {})
 }
 
 // What each tool.json says, leaving out one that cannot be read, like a damaged one, whose tool an

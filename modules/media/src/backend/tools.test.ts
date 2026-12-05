@@ -397,6 +397,31 @@ describe('the tools of the media backend', () => {
         expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'ffmpeg', 'yt-dlp'])
     })
 
+    it('keeps the version before through another update in the same session, after it could not come back', async () => {
+        const dir = cacheDir()
+        await updated(dir, windows(github(windowsReleases())))
+        const tools = await createTools(dir, () => {}, windows(github(windowsReleases('2'))))
+        const update = async () => {
+            tools.update()
+            await vi.waitFor(() => expect(tools.state().working).toBeNull())
+        }
+        // The new version cannot move in, and the version before cannot come back from .old-deno.
+        renameFailures.set(join(dir, 'tools', 'deno'), [error('ENOTDIR', 'denied'), error('EIO', 'stuck')])
+        await update()
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['.old-deno', 'ffmpeg', 'yt-dlp'])
+        // Again, with the version before still stuck there, it stays where it is.
+        renameFailures.set(join(dir, 'tools', 'deno'), [error('EIO', 'stuck'), error('ENOTDIR', 'denied'), error('EIO', 'stuck')])
+        await update()
+        expect(tools.state().failures).toStrictEqual({ deno: 'denied' })
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['.old-deno', 'ffmpeg', 'yt-dlp'])
+        expect(readFileSync(join(dir, 'tools', '.old-deno', 'deno.exe'), 'utf8')).toBe('deno 2.9.1 (stable)')
+        // Once the version before can come back, the next update puts it back first, and then swaps
+        // the new one in.
+        await update()
+        expect(tools.state()).toMatchObject({ installed: { deno: { version: '2.9.2' } }, failures: {} })
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'ffmpeg', 'yt-dlp'])
+    })
+
     it('counts an update as done when the version before will not go away, which the next start removes', async () => {
         const dir = cacheDir()
         await updated(dir, windows(github(windowsReleases())))
