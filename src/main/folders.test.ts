@@ -60,6 +60,13 @@ describe('isAppFolder', () => {
         // Also from a profile that is itself reached through a link.
         symlinkSync(profile, join(outside, 'profile'), 'junction')
         expect(isAppFolder(join(profile, 'module-data'), join(outside, 'profile'))).toBe(true)
+        // A folder not there yet counts from the folders before it that are, also through a link, or
+        // a short name on Windows, like C:\Users\RUNNER~1, which the profile's own path spells out.
+        expect([join(outside, 'link', 'new'), join(outside, 'link', 'new', 'folder'), join(outside, 'profile', 'new')].map((path) => isAppFolder(path, profile))).toEqual([true, true, true])
+    })
+
+    it.runIf(process.platform === 'win32')('takes a path on a drive that is not there as not in the profile', () => {
+        expect(isAppFolder('Q:\\missing\\folder', folder())).toBe(false)
     })
 })
 
