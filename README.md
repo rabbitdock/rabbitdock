@@ -48,8 +48,9 @@ modules live in `modules/`. For now there is `finance`, which keeps track of inc
 expenses, like a salary, subscriptions or a checkup every six months, and of what remains, in any
 currency, and follows investments, like CDBs, from the balance that the bank shows, typed in each
 day or whenever there is time. There is also `media`, which will download videos into a library
-folder of the user's choice, and so far asks for that folder and installs the tools it will run,
-see [Media's tools](#medias-tools). To try one, run
+folder of the user's choice, and so far asks for that folder, installs the tools it will run, see
+[Media's tools](#medias-tools), and checks a video's address for the formats it can be downloaded
+in, the way Kavynex chooses among them. To try one, run
 `npm run install:module -- modules/finance` and start the app with
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its

@@ -60,6 +60,20 @@ test('a module of the first contract runs beside Media, of the second, which ask
         await expect(library.getByRole('button', { name: 'Change folder' })).toBeFocused()
         // Without any tool yet, the button installs them.
         await expect(window.getByRole('region', { name: 'Tools' }).getByRole('button', { name: 'Install tools' })).toBeVisible()
+
+        // A video's address is checked only once there is one, and with the tools, which ask for
+        // themselves until then. Editing the address drops what was said of the one before.
+        const download = window.getByRole('region', { name: 'Download' })
+        const address = download.getByLabel('Video address')
+        await expect(download.getByRole('button', { name: 'Check' })).toBeDisabled()
+        await address.fill('youtube.com/watch?v=jNQXAC9IVRw')
+        await download.getByRole('button', { name: 'Check' }).click()
+        await expect(download.getByRole('alert')).toHaveText('Write the whole address of a video, starting with https://')
+        await expect(address).toHaveAccessibleDescription('Write the whole address of a video, starting with https://')
+        await address.fill('https://www.youtube.com/watch?v=jNQXAC9IVRw')
+        await expect(download.getByRole('alert')).toHaveCount(0)
+        await address.press('Enter')
+        await expect(download.getByRole('alert')).toHaveText('Install the tools first, in Tools below')
         await window.reload()
         await openMedia(window)
         await expect(library).toContainText(first)

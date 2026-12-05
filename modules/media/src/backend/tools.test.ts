@@ -248,6 +248,32 @@ describe('the tools of the media backend', () => {
         expect(tools.state().failures).toEqual({ 'yt-dlp': 'Media has no yt-dlp for darwin on arm64', ffmpeg: 'Media has no FFmpeg and FFprobe for darwin on arm64', deno: 'Media has no Deno for darwin on arm64' })
     })
 
+    it('says where each tool is once every one is in place, and nothing while they are updated', async () => {
+        const dir = cacheDir()
+        const tools = await createTools(dir, () => {}, windows(github(windowsReleases())))
+        expect(() => tools.paths()).toThrow('Install the tools first, in Tools below')
+        tools.update()
+        expect(() => tools.paths()).toThrow('The tools are being updated, so try again once they are')
+        await vi.waitFor(() => expect(tools.state().working).toBeNull())
+        expect(tools.paths()).toStrictEqual({ ytDlp: join(dir, 'tools', 'yt-dlp', 'yt-dlp.exe'), ffmpeg: join(dir, 'tools', 'ffmpeg'), deno: join(dir, 'tools', 'deno', 'deno.exe'), cache: join(dir, 'yt-dlp') })
+        rmSync(join(dir, 'tools', 'ffmpeg', 'ffprobe.exe'))
+        expect(() => tools.paths()).toThrow('Install the tools first, in Tools below')
+    })
+
+    it('starts no update while something uses the tools, and says why, but answers one going on', async () => {
+        let reason: string | undefined = 'Media is checking a URL'
+        const fetch = github(windowsReleases())
+        const tools = await createTools(cacheDir(), () => {}, windows(fetch), () => reason)
+        expect(() => tools.update()).toThrow('Media is checking a URL')
+        expect(tools.state().working).toBeNull()
+        expect(fetch).not.toHaveBeenCalled()
+        reason = undefined
+        tools.update()
+        reason = 'Media is checking a URL'
+        expect(tools.update().working).toBe('yt-dlp')
+        await vi.waitFor(() => expect(tools.state().working).toBeNull())
+    })
+
     it('starts no second update while one is going on', async () => {
         const fetch = github(windowsReleases())
         const tools = await createTools(cacheDir(), () => {}, windows(fetch))
@@ -345,6 +371,7 @@ describe('the tools of the media backend', () => {
             expect(files(dir, 'ffmpeg')).toEqual(['LICENSE.txt', 'ffmpeg', 'ffprobe', 'tool.json'])
             expect([files(dir, 'yt-dlp'), files(dir, 'deno')]).toEqual([['tool.json', 'yt-dlp'], ['deno', 'tool.json']])
             expect(vi.mocked(fs.chmod).mock.calls.map(([path, mode]) => `${basename(String(path))} ${mode}`)).toEqual(['yt-dlp 493', 'ffmpeg 493', 'ffprobe 493', 'LICENSE.txt 493', 'deno 493'])
+            expect(tools.paths()).toMatchObject({ ytDlp: join(dir, 'tools', 'yt-dlp', 'yt-dlp'), deno: join(dir, 'tools', 'deno', 'deno') })
         })
 
         it.each([

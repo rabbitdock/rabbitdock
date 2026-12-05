@@ -5,6 +5,7 @@ import { chmod, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/pro
 import { basename, join } from 'node:path'
 import { Unzip, UnzipInflate } from 'fflate'
 import { checksumOf, TOOLS, toolSource, type InstalledTool, type ToolId, type ToolSource, type ToolsState } from '../tools'
+import type { ToolPaths } from './inspect'
 
 // What the tools need from outside, which the tests replace.
 export interface ToolDependencies {
@@ -78,8 +79,9 @@ const TIMEOUT_MS = 30 * 60_000
 
 // The tools in the cache folder, each in a folder of its own with a tool.json that says its version
 // and what was downloaded. An update writes the new version beside the folder and swaps it in only
-// once it is checked, so a failure leaves the version before as it was.
-export async function createTools(cacheDir: string, emit: (state: ToolsState) => void, dependencies: ToolDependencies) {
+// once it is checked, so a failure leaves the version before as it was. busy says why an update
+// cannot start now, like while yt-dlp runs, which it would swap out from under it.
+export async function createTools(cacheDir: string, emit: (state: ToolsState) => void, dependencies: ToolDependencies, busy: () => string | undefined = () => undefined) {
     const dir = join(cacheDir, 'tools')
     await recover(dir)
     const state: ToolsState = { installed: await readInstalled(dir), working: null, failures: {} }
@@ -105,8 +107,20 @@ export async function createTools(cacheDir: string, emit: (state: ToolsState) =>
         // Installs or updates every tool, one at a time, in the background, unless that is already
         // happening, and answers at once. The page hears of each step through the backend's events.
         update(): ToolsState {
-            if (state.working === null) void updateAll()
+            if (state.working !== null) return state
+            const reason = busy()
+            if (reason) throw new Error(reason)
+            void updateAll()
             return state
+        },
+        // Where each tool is, for a run of yt-dlp, or an error when one is being updated or is
+        // missing a file.
+        paths(): ToolPaths {
+            if (state.working !== null) throw new Error('The tools are being updated, so try again once they are')
+            const missing = TOOLS.some(({ id }) => !toolSource(id, dependencies.platform, dependencies.arch).files.every(({ to }) => existsSync(join(dir, id, to))))
+            if (missing) throw new Error('Install the tools first, in Tools below')
+            const exe = dependencies.platform === 'win32' ? '.exe' : ''
+            return { ytDlp: join(dir, 'yt-dlp', `yt-dlp${exe}`), ffmpeg: join(dir, 'ffmpeg'), deno: join(dir, 'deno', `deno${exe}`), cache: join(cacheDir, 'yt-dlp') }
         },
     }
 }
@@ -213,7 +227,7 @@ async function extract(source: ToolSource, download: string, folder: string, dep
     await rm(download)
 }
 
-// A file that did not exist, which refuses to grow past max bytes. It closes once, and says whether
+// A file that did not exist, which refuses to hold more than max bytes. It closes once, and says whether
 // it is still open.
 function newFile(path: string, max: number) {
     const fd = openSync(path, 'wx')

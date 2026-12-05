@@ -4,6 +4,7 @@ import { FolderIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import './index.css'
 import type { LibrarySettings } from './library'
+import { DownloadSection } from './download-section'
 import { ToolsSection } from './tools-section'
 
 // Media's page. Before anything else it asks where the videos go, see library.ts.
@@ -81,6 +82,7 @@ export default function Media({ backend, pickFolder }: ModulePageProps) {
                     </Button>
                 </section>
             )}
+            {settings?.library && <DownloadSection backend={backend} />}
             {settings?.library && (
                 <section aria-labelledby={libraryId} className="med:rounded-lg med:border med:border-border">
                     <div className="med:flex med:items-center med:justify-between med:gap-4 med:py-3 med:pr-3 med:pl-5">

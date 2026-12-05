@@ -4,6 +4,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openModuleDatabase, type ModuleDatabase } from '../../../../src/main/module-database'
 import backend from './index'
+import type { Run } from './inspect'
+
+// yt-dlp, which the tests answer for.
+const runYtDlp = vi.hoisted(() => vi.fn<Run>())
+vi.mock(import('./inspect'), async (importOriginal) => ({ ...(await importOriginal()), runExecutable: runYtDlp }))
 
 // No test reaches the internet, which these tests only need to fail to reach, see tools.test.ts.
 vi.mock(import('./tools'), async (importOriginal) => ({
@@ -53,6 +58,55 @@ describe('the tools of the media backend', () => {
         expect(await call('updateTools')).toMatchObject({ working: 'yt-dlp' })
         await vi.waitFor(() => expect(heard.at(-1)).toStrictEqual(['tools', { installed: {}, working: null, failures: { 'yt-dlp': 'offline', ffmpeg: 'offline', deno: 'offline' } }]))
         expect(heard[0]).toStrictEqual(['tools', { installed: {}, working: 'yt-dlp', failures: {} }])
+    })
+})
+
+describe('checking a URL with the media backend', () => {
+    // The tools in place, on Windows like the mocked dependencies say.
+    function installTools(dataDir: string) {
+        for (const file of ['yt-dlp/yt-dlp.exe', 'ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'ffmpeg/LICENSE.txt', 'deno/deno.exe']) {
+            mkdirSync(join(dataDir, 'cache', 'tools', file, '..'), { recursive: true })
+            writeFileSync(join(dataDir, 'cache', 'tools', file), '')
+        }
+    }
+    const answer = JSON.stringify({ title: 'Me at the zoo', channel: 'jawed', duration: 19, formats: [{ format_id: '18', vcodec: 'avc1', acodec: 'mp4a' }] })
+
+    it("asks yt-dlp with Media's tools, and gives each answer a token of its own", async () => {
+        runYtDlp.mockReset().mockResolvedValue(answer)
+        const dataDir = folder()
+        installTools(dataDir)
+        const { call } = await start(dataDir)
+        const url = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+        expect(await call('inspect', ` ${url}`)).toMatchObject({ token: 1, url, title: 'Me at the zoo', channel: 'jawed', duration: 19, preferred: '18' })
+        expect((await call('inspect', url)) as { token: number }).toMatchObject({ token: 2 })
+        expect(runYtDlp).toHaveBeenCalledWith(join(dataDir, 'cache', 'tools', 'yt-dlp', 'yt-dlp.exe'), expect.arrayContaining(['--ignore-config', `deno:${join(dataDir, 'cache', 'tools', 'deno', 'deno.exe')}`, url]), expect.anything())
+    })
+
+    it('refuses an address that is not one, and asks for the tools when they are missing', async () => {
+        runYtDlp.mockReset()
+        const { call } = await start()
+        await expect(call('inspect', 'not a url')).rejects.toThrow('Write the whole address of a video, starting with https://')
+        await expect(call('inspect', 'https://example.com/video')).rejects.toThrow('Install the tools first, in Tools below')
+        expect(runYtDlp).not.toHaveBeenCalled()
+    })
+
+    it('updates no tool while yt-dlp answers, and does once it has', async () => {
+        let finish = (_output: string) => {}
+        runYtDlp.mockReset().mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+        const dataDir = folder()
+        installTools(dataDir)
+        const { call } = await start(dataDir)
+        const checking = call('inspect', 'https://example.com/video')
+        await vi.waitFor(() => expect(runYtDlp).toHaveBeenCalled())
+        await expect(call('updateTools')).rejects.toThrow('Media is checking a URL with the tools, so update them once it is done')
+        finish(answer)
+        await checking
+        expect(await call('updateTools')).toMatchObject({ working: 'yt-dlp' })
+        // And a failure lets the tools be updated too.
+        runYtDlp.mockReset().mockRejectedValue(new Error('Video unavailable'))
+        const failed = await start(dataDir)
+        await expect(failed.call('inspect', 'https://example.com/video')).rejects.toThrow('Video unavailable')
+        await expect(failed.call('updateTools')).resolves.toMatchObject({ working: 'yt-dlp' })
     })
 })
 

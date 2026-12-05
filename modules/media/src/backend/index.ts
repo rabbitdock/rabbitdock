@@ -1,7 +1,9 @@
 import type { Backend } from '@rabbitdock/contract'
 import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
+import type { Inspected } from '../formats'
 import type { LibrarySettings } from '../library'
+import { checkUrl, inspect, runExecutable } from './inspect'
 import { createTools, defaultDependencies } from './tools'
 
 // Only ever appended, see BackendContext.database in the module contract. The settings are one row,
@@ -12,6 +14,7 @@ const MIGRATIONS = [
         library TEXT NOT NULL CHECK (library <> '')
     ) STRICT`,
 ]
+
 
 const backend: Backend = async ({ database, cacheDir, emit, isAppFolder }) => {
     const db = database(MIGRATIONS)
@@ -24,7 +27,11 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder }) => {
         return { library, problem: isAppFolder(library) ? 'appFolder' : isFolder(library) ? null : 'missing' }
     }
 
-    const tools = await createTools(cacheDir, (state) => emit('tools', state), defaultDependencies())
+    // Each URL checked gets a token, by which a download will name what yt-dlp said of it, see
+    // Inspected.
+    let nextToken = 1
+    let inspecting = 0
+    const tools = await createTools(cacheDir, (state) => emit('tools', state), defaultDependencies(), () => (inspecting > 0 ? 'Media is checking a URL with the tools, so update them once it is done' : undefined))
 
     return {
         settings,
@@ -41,6 +48,18 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder }) => {
         // The tools' versions, and whether one is being updated, see tools.ts.
         tools: () => tools.state(),
         updateTools: () => tools.update(),
+        // Takes a URL, and asks yt-dlp about the video there, which no update of the tools may
+        // interrupt.
+        async inspect(params): Promise<Inspected> {
+            const url = checkUrl(params)
+            const paths = tools.paths()
+            inspecting++
+            try {
+                return { token: nextToken++, url, ...(await inspect(paths, url, runExecutable)) }
+            } finally {
+                inspecting--
+            }
+        },
     }
 }
 
