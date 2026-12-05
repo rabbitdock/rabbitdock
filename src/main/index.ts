@@ -1,12 +1,11 @@
 import { app, BrowserWindow, dialog, nativeTheme, type MessageBoxOptions } from 'electron'
 import { mkdirSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CALL_MODULE_CHANNEL, GET_THEME_CHANNEL, LIST_MODULES_CHANNEL, MODULE_EVENT_CHANNEL, PICK_FOLDER_CHANNEL, SET_THEME_CHANNEL, type ModuleInfo } from '../shared/modules'
 import { SYSTEM_LOCALE_ARGUMENT } from '../shared/system-locale'
 import { isTheme } from '../shared/theme'
 import { handleDataTransfer } from './data-transfer'
-import { isInside, recoverFolders } from './folders'
+import { isAppFolder, recoverFolders } from './folders'
 import { endImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport, type PendingImport } from './import-journal'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
@@ -156,7 +155,7 @@ void app.whenReady().then(async () => {
     )
 
 
-    const backends = new ModuleBackends(moduleHostPath, moduleDataDir, moduleCacheDir, (moduleId, event, data) => {
+    const backends = new ModuleBackends(moduleHostPath, app.getPath('userData'), moduleDataDir, moduleCacheDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
     handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {
@@ -180,7 +179,7 @@ void app.whenReady().then(async () => {
         const chosen = result.canceled ? undefined : result.filePaths[0]
         if (chosen === undefined) return null
         const profile = app.getPath('userData')
-        if (isInside(await realpath(chosen), await realpath(profile))) {
+        if (isAppFolder(chosen, profile)) {
             throw new Error(`${chosen} is in the folder where RabbitDock keeps its own files, ${profile}, so choose a folder outside it`)
         }
         return chosen

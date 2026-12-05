@@ -72,19 +72,22 @@ do with their own.
 
 Media runs tools that it downloads, when the user asks, from the releases of each project into
 its cache folder, so that no backup and no package of RabbitDock holds an executable. It checks
-each download against the SHA-256 that the release publishes, and runs each executable for its
-version, before it swaps it in place of the version before, which stays when anything fails.
+each download against the SHA-256 that the release publishes, writes each executable itself from
+what the archive holds under the name it expects, so that no path or link in an archive reaches
+the disk, with a limit on the size of each, and runs each executable for its version, for at most
+a minute, before it swaps it in place of the version before, which stays when anything fails.
 The checksums come from the same release, over HTTPS, so they catch a download that is damaged or
 changed on the way, but not a release that is itself compromised. yt-dlp also signs its
 checksums, which Media does not check yet.
 
 | Tool | From | License |
 | --- | --- | --- |
-| yt-dlp, which downloads | [yt-dlp's releases](https://github.com/yt-dlp/yt-dlp/releases) | [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
+| yt-dlp, which downloads | [yt-dlp's releases](https://github.com/yt-dlp/yt-dlp/releases), its standalone executable | GPL 3.0 or later, since the executable bundles code under the GPL, though yt-dlp's own code is under the [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE), see [its licensing](https://github.com/yt-dlp/yt-dlp#licensing) |
 | FFmpeg and FFprobe, which join, convert and read what it downloads | [The builds that yt-dlp recommends](https://github.com/yt-dlp/FFmpeg-Builds/releases), the GPL ones, with their `LICENSE.txt`, which Media keeps beside them | GPL 3.0 or later |
 | Deno, which runs the JavaScript that YouTube needs | [Deno's releases](https://github.com/denoland/deno/releases) | [MIT](https://github.com/denoland/deno/blob/main/LICENSE.md) |
 
-Each is in a version for Windows and for Linux, on x64 and on ARM64.
+Each is in a version for Windows and for Linux, on x64 and on ARM64. The `tools` workflow, which
+runs only when asked from the Actions tab, installs the real ones on Ubuntu with Media's own code.
 
 ## Releases
 

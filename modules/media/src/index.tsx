@@ -93,10 +93,10 @@ export default function Media({ backend, pickFolder }: ModulePageProps) {
                     </div>
                     <div className="med:grid med:gap-1 med:border-t med:border-border med:px-5 med:py-4 med:text-sm">
                         <p className="med:break-all med:font-medium">{settings.library}</p>
-                        {settings.libraryFound ? (
-                            <p className="med:text-muted-foreground">Changing the folder leaves the videos in this one where they are.</p>
-                        ) : (
-                            <p className="med:text-destructive">This folder is not there, or its drive is not connected. Connect it, or choose another folder.</p>
+                        {settings.problem === null && <p className="med:text-muted-foreground">Changing the folder leaves the videos in this one where they are.</p>}
+                        {settings.problem === 'missing' && <p className="med:text-destructive">This folder is not there, or its drive is not connected. Connect it, or choose another folder.</p>}
+                        {settings.problem === 'appFolder' && (
+                            <p className="med:text-destructive">This folder is among RabbitDock's own files, which an uninstall or an import may delete, so Media does not use it. Choose another folder.</p>
                         )}
                     </div>
                 </section>

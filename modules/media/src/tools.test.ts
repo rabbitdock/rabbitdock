@@ -68,7 +68,7 @@ describe('toolSource', () => {
     })
 
     it('names each tool and its license', () => {
-        expect(TOOLS.map(({ id, name, license }) => `${id} ${name} ${license}`)).toEqual(['yt-dlp yt-dlp Unlicense', 'ffmpeg FFmpeg and FFprobe GPL 3.0 or later', 'deno Deno MIT'])
+        expect(TOOLS.map(({ id, name, license }) => `${id} ${name} ${license}`)).toEqual(['yt-dlp yt-dlp GPL 3.0 or later', 'ffmpeg FFmpeg and FFprobe GPL 3.0 or later', 'deno Deno MIT'])
     })
 })
 

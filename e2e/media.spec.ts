@@ -102,7 +102,7 @@ test("Media's tools say their versions, and an update that fails keeps them, say
         await answerDialogs(app, { open: [folder] })
         await window.getByRole('button', { name: 'Choose a folder' }).click()
         const tools = window.getByRole('region', { name: 'Tools' })
-        await expect(tools.getByRole('row')).toHaveText(['ToolVersionLicense', 'yt-dlpNot installedUnlicense', 'FFmpeg and FFprobeNot installedGPL 3.0 or later', 'Deno2.9.8MIT'])
+        await expect(tools.getByRole('row')).toHaveText(['ToolVersionLicense', 'yt-dlpNot installedGPL 3.0 or later', 'FFmpeg and FFprobeNot installedGPL 3.0 or later', 'Deno2.9.8MIT'])
         await expect(tools.getByRole('status')).toHaveText("Downloaded from each project's own releases, checked against the checksums they publish, and kept out of backups.")
 
         await tools.getByRole('button', { name: 'Update tools' }).click()

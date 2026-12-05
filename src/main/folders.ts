@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { isModuleId } from './module-manifest.mts'
 
 // Replaces the folder name in dir, like a module's code in modules or its data in module-data, with
@@ -76,6 +76,19 @@ export function isInside(path: string, root: string): boolean {
     // drive.
     const way = relative(root, path)
     return !/^\.\.(?:[\\/]|$)/.test(way) && !isAbsolute(way)
+}
+
+// Whether path is in the app's profile, where the app replaces and deletes folders, also through a
+// link or a junction to a folder there. A path that does not exist yet is taken as it is written.
+export function isAppFolder(path: string, profile: string): boolean {
+    const real = (value: string) => {
+        try {
+            return realpathSync.native(value)
+        } catch {
+            return resolve(value)
+        }
+    }
+    return isInside(real(path), real(profile))
 }
 
 // Windows refuses for a moment to move or delete a file that another program has open, like an

@@ -6,7 +6,9 @@
 export type ToolId = 'yt-dlp' | 'ffmpeg' | 'deno'
 
 export const TOOLS: readonly { id: ToolId; name: string; license: string }[] = [
-    { id: 'yt-dlp', name: 'yt-dlp', license: 'Unlicense' },
+    // The code of yt-dlp is under the Unlicense, but its executables bundle code under the GPL, so as a
+    // whole they are under the GPL, see Licensing in yt-dlp's README.
+    { id: 'yt-dlp', name: 'yt-dlp', license: 'GPL 3.0 or later' },
     { id: 'ffmpeg', name: 'FFmpeg and FFprobe', license: 'GPL 3.0 or later' },
     { id: 'deno', name: 'Deno', license: 'MIT' },
 ]

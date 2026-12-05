@@ -32,6 +32,10 @@ export interface BackendContext {
     // A folder of the module's own for files it can download or make again, like tools, kept when the
     // module is updated and removed when it is uninstalled, but never in a backup. Since 2.
     cacheDir: string
+    // Whether path is in the app's profile, also through a link, where the app replaces and deletes
+    // folders, so a module keeps nothing there but in its own folders. pickFolder refuses such a
+    // folder, and this checks one that came another way, like in imported data. Since 2.
+    isAppFolder(path: string): boolean
     // Sends an event to the module's page.
     emit(event: string, data?: unknown): void
     // Opens the module's SQLite database in dataDir and applies the migrations it has not applied

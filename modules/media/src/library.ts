@@ -5,7 +5,8 @@
 export interface LibrarySettings {
     // The whole path of the folder, or null before one is chosen.
     library: string | null
-    // Whether the folder is there, which it may not be after an import from another computer or
-    // when its drive is not connected.
-    libraryFound: boolean
+    // Why Media cannot use the folder, or null when it can or there is none. It may be missing after
+    // an import from another computer or when its drive is not connected, or be in the app's own
+    // folders, which only imported data could bring and which an uninstall or an import may delete.
+    problem: 'missing' | 'appFolder' | null
 }

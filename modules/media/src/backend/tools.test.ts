@@ -2,33 +2,44 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
-import { strToU8, zipSync } from 'fflate'
+import { basename, join } from 'node:path'
+import { strToU8, zipSync, type ZipOptions, type Zippable } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolsState } from '../tools'
 import { createTools, defaultDependencies, retrying, type ToolDependencies } from './tools'
 
-// rename and chmod pass through, unless a test makes the next rename to a path fail.
-const renameFailures = new Map<string, NodeJS.ErrnoException>()
+// rename, rm and chmod pass through, unless a test makes the next renames to a path, or the next
+// removals of one, fail, each with the next error given for it.
+const renameFailures = new Map<string, (NodeJS.ErrnoException | undefined)[]>()
+const rmFailures = new Map<string, (NodeJS.ErrnoException | undefined)[]>()
+const failing = (failures: Map<string, (NodeJS.ErrnoException | undefined)[]>, path: unknown) => failures.get(String(path))?.shift()
 vi.mock(import('node:fs/promises'), async (importOriginal) => {
     const original = await importOriginal()
     return {
         ...original,
         rename: vi.fn(async (...args: Parameters<typeof original.rename>) => {
-            const failure = renameFailures.get(String(args[1]))
-            if (failure) {
-                renameFailures.delete(String(args[1]))
-                throw failure
-            }
+            const failure = failing(renameFailures, args[1])
+            if (failure) throw failure
             return original.rename(...args)
+        }),
+        rm: vi.fn(async (...args: Parameters<typeof original.rm>) => {
+            const failure = failing(rmFailures, args[0])
+            if (failure) throw failure
+            return original.rm(...args)
         }),
         chmod: vi.fn(original.chmod),
     }
 })
+const error = (code: string, message = code) => Object.assign(new Error(message), { code })
+
+// A zip of files with the same date each time, since a zip keeps the time its files were added at,
+// to two seconds, and a different time would make a different file with another checksum.
+const zipped = (files: Zippable, options: ZipOptions = {}) => zipSync(files, { mtime: new Date(2026, 0, 1), ...options })
 
 const folders: string[] = []
 afterEach(() => {
     renameFailures.clear()
+    rmFailures.clear()
     vi.mocked(fs.chmod).mockClear()
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
@@ -50,13 +61,13 @@ const ffmpegOf = (version: string) => `ffmpeg version N-${version} Copyright\n${
 // when it runs, see run below.
 function windowsReleases(version = '1') {
     const ytDlp = strToU8(`2026.11.2${version}\n`)
-    const ffmpeg = zipSync({
+    const ffmpeg = zipped({
         [`${BASE}/bin/ffmpeg.exe`]: strToU8(ffmpegOf(version)),
         [`${BASE}/bin/ffprobe.exe`]: strToU8(`ffprobe version N-${version} Copyright`),
         [`${BASE}/bin/ffplay.exe`]: strToU8('ffplay'),
         [`${BASE}/LICENSE.txt`]: strToU8('GNU GPL'),
     })
-    const deno = zipSync({ 'deno.exe': strToU8(`deno 2.9.${version} (stable)`), 'README.md': strToU8('Deno') })
+    const deno = zipped({ 'deno.exe': strToU8(`deno 2.9.${version} (stable)`), 'README.md': strToU8('Deno') })
     return {
         'yt-dlp/yt-dlp': { 'yt-dlp.exe': ytDlp, 'yt-dlp_linux': 'other', 'SHA2-256SUMS': `${sha256(strToU8('other'))}  yt-dlp_linux\n${sha256(ytDlp)}  yt-dlp.exe\n` },
         'yt-dlp/FFmpeg-Builds': { [`${BASE}.zip`]: ffmpeg, 'checksums.sha256': `${sha256(ffmpeg)}  ${BASE}.zip\n` },
@@ -98,7 +109,9 @@ async function updated(dir: string, dependencies: ToolDependencies) {
     return { tools, heard, answered }
 }
 
-const windows = (fetch: ToolDependencies['fetch']): ToolDependencies => ({ api: 'https://api.github.com', fetch, run, platform: 'win32', arch: 'x64' })
+// What the tools need, on Windows on x64 unless changes say otherwise.
+const LIMITS = { maxDownload: 2 ** 29, maxFile: 2 ** 30 }
+const windows = (fetch: ToolDependencies['fetch'], changes: Partial<ToolDependencies> = {}): ToolDependencies => ({ api: 'https://api.github.com', fetch, run, stream: vi.fn(), platform: 'win32', arch: 'x64', ...LIMITS, ...changes })
 const files = (dir: string, id: string) => readdirSync(join(dir, 'tools', id)).sort()
 
 describe('the tools of the media backend', () => {
@@ -168,7 +181,7 @@ describe('the tools of the media backend', () => {
     })
 
     it('says which files a download lacks, and that a release lists no files', async () => {
-        const releases = withAsset(windowsReleases(), 'yt-dlp/FFmpeg-Builds', `${BASE}.zip`, zipSync({ [`${BASE}/bin/ffmpeg.exe`]: strToU8('ffmpeg version N-1') }))
+        const releases = withAsset(windowsReleases(), 'yt-dlp/FFmpeg-Builds', `${BASE}.zip`, zipped({ [`${BASE}/bin/ffmpeg.exe`]: strToU8('ffmpeg version N-1') }))
         const fetch = github(releases)
         const answers = fetch.getMockImplementation()!
         fetch.mockImplementation(async (url, init) => (url.includes('repos/denoland') ? Response.json({}) : answers(url, init)))
@@ -185,9 +198,9 @@ describe('the tools of the media backend', () => {
         ['a release without the checksums', (releases: ReturnType<typeof windowsReleases>) => ({ ...releases, 'denoland/deno': { 'deno-x86_64-pc-windows-msvc.zip': 'x' } }), undefined, 'The latest release of denoland/deno has no deno-x86_64-pc-windows-msvc.zip.sha256sum'],
         ['checksums that do not list the file', (releases: ReturnType<typeof windowsReleases>) => ({ ...releases, 'denoland/deno': { ...releases['denoland/deno'], 'deno-x86_64-pc-windows-msvc.zip.sha256sum': `${'1'.repeat(64)}  other.zip` } }), undefined, 'deno-x86_64-pc-windows-msvc.zip.sha256sum gives no checksum for deno-x86_64-pc-windows-msvc.zip'],
         ['a file that is not the one published', (releases: ReturnType<typeof windowsReleases>) => ({ ...releases, 'denoland/deno': { ...releases['denoland/deno'], 'deno-x86_64-pc-windows-msvc.zip': windowsReleases('3')['denoland/deno']!['deno-x86_64-pc-windows-msvc.zip']! } }), undefined, 'deno-x86_64-pc-windows-msvc.zip is not the file whose checksum denoland/deno published'],
-        ['a zip without the executable', (releases: ReturnType<typeof windowsReleases>) => withAsset(releases, 'denoland/deno', 'deno-x86_64-pc-windows-msvc.zip', zipSync({ 'README.md': strToU8('Deno') })), undefined, 'The download has no deno.exe'],
+        ['a zip without the executable', (releases: ReturnType<typeof windowsReleases>) => withAsset(releases, 'denoland/deno', 'deno-x86_64-pc-windows-msvc.zip', zipped({ 'README.md': strToU8('Deno') })), undefined, 'The download has no deno.exe'],
         ['a damaged zip', (releases: ReturnType<typeof windowsReleases>) => withAsset(releases, 'denoland/deno', 'deno-x86_64-pc-windows-msvc.zip', damaged()), undefined, 'invalid block type'],
-        ['an executable that does not say its version', (releases: ReturnType<typeof windowsReleases>) => withAsset(releases, 'denoland/deno', 'deno-x86_64-pc-windows-msvc.zip', zipSync({ 'deno.exe': strToU8('Deno 3') })), undefined, 'deno.exe did not say its version'],
+        ['an executable that does not say its version', (releases: ReturnType<typeof windowsReleases>) => withAsset(releases, 'denoland/deno', 'deno-x86_64-pc-windows-msvc.zip', zipped({ 'deno.exe': strToU8('Deno 3') })), undefined, 'deno.exe did not say its version'],
     ])('keeps the version before after %s, and goes on with the other tools', async (_name, change, answer, message) => {
         const dir = cacheDir()
         await updated(dir, windows(github(windowsReleases())))
@@ -231,7 +244,7 @@ describe('the tools of the media backend', () => {
     })
 
     it('says that it has no tools for a system they are not published for', async () => {
-        const { tools } = await updated(cacheDir(), { api: 'https://api.github.com', fetch: github(windowsReleases()), run, platform: 'darwin', arch: 'arm64' })
+        const { tools } = await updated(cacheDir(), windows(github(windowsReleases()), { platform: 'darwin', arch: 'arm64' }))
         expect(tools.state().failures).toEqual({ 'yt-dlp': 'Media has no yt-dlp for darwin on arm64', ffmpeg: 'Media has no FFmpeg and FFprobe for darwin on arm64', deno: 'Media has no Deno for darwin on arm64' })
     })
 
@@ -244,53 +257,160 @@ describe('the tools of the media backend', () => {
         expect(fetch.mock.calls.filter(([url]) => url.includes('api.github.com'))).toHaveLength(3)
     })
 
-    it('extracts FFmpeg with tar on Linux and lets every file run', async () => {
+
+    it('refuses a download larger than Media takes, before it asks for it, and takes one of just that size', async () => {
+        const fetch = github(windowsReleases())
+        const { tools } = await updated(cacheDir(), windows(fetch, { maxDownload: 10 }))
+        expect(tools.state().failures['yt-dlp']).toBe('yt-dlp.exe is larger than the 10 bytes that Media downloads')
+        expect(fetch).not.toHaveBeenCalledWith('https://download.test/yt-dlp/yt-dlp/yt-dlp.exe', expect.anything())
+        // yt-dlp.exe is 11 bytes, 2026.11.21 and its line's end.
+        const { tools: exact } = await updated(cacheDir(), windows(github(windowsReleases()), { maxDownload: 11 }))
+        expect(exact.state().installed['yt-dlp']!.version).toBe('2026.11.21')
+    })
+
+    it('refuses a file of a zip that grows past what Media keeps, while it writes it, and takes one of just that size', async () => {
         const dir = cacheDir()
+        const { tools } = await updated(dir, windows(github(windowsReleases()), { maxFile: 100 }))
+        expect(tools.state().failures).toStrictEqual({ ffmpeg: 'ffmpeg.exe is larger than the 100 bytes that Media keeps of a tool' })
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'yt-dlp'])
+        const { tools: exact } = await updated(dir, windows(github(windowsReleases()), { maxFile: ffmpegOf('1').length }))
+        expect(exact.state()).toMatchObject({ installed: { ffmpeg: { version: 'N-1' } }, failures: {} })
+    })
+
+    it('reads a tool.json that is damaged, or says something else, as no tool, and opens all the same', async () => {
+        const dir = cacheDir()
+        const write = (id: string, text: string) => {
+            mkdirSync(join(dir, 'tools', id), { recursive: true })
+            writeFileSync(join(dir, 'tools', id, 'tool.json'), text)
+        }
+        write('deno', 'not json')
+        write('yt-dlp', JSON.stringify({ version: 2026, sha256: 'a' }))
+        write('ffmpeg', 'null')
+        expect((await createTools(dir, () => {}, windows(github(windowsReleases())))).state().installed).toStrictEqual({})
+        write('yt-dlp', JSON.stringify({ version: '2026.11.21', sha256: 1 }))
+        write('deno', JSON.stringify({ version: '2.9.1', sha256: 'a', other: true }))
+        expect((await createTools(dir, () => {}, windows(github(windowsReleases())))).state().installed).toStrictEqual({ deno: { version: '2.9.1', sha256: 'a' } })
+    })
+
+    it('installs a release again when one of the files of the one installed went missing', async () => {
+        const dir = cacheDir()
+        await updated(dir, windows(github(windowsReleases())))
+        rmSync(join(dir, 'tools', 'ffmpeg', 'ffprobe.exe'))
+        const fetch = github(windowsReleases())
+        await updated(dir, windows(fetch))
+        expect(fetch).toHaveBeenCalledWith(`https://download.test/yt-dlp/FFmpeg-Builds/${BASE}.zip`, expect.anything())
+        expect(fetch).not.toHaveBeenCalledWith('https://download.test/denoland/deno/deno-x86_64-pc-windows-msvc.zip', expect.anything())
+        expect(files(dir, 'ffmpeg')).toEqual(['LICENSE.txt', 'ffmpeg.exe', 'ffprobe.exe', 'tool.json'])
+    })
+
+    describe('on Linux', () => {
         const base = 'ffmpeg-master-latest-linux64-gpl'
+        const members = [`${base}/bin/ffmpeg`, `${base}/bin/ffprobe`, `${base}/LICENSE.txt`]
         const archive = strToU8('a tar.xz')
         const ytDlp = strToU8('2026.11.21')
-        const deno = zipSync({ deno: strToU8('deno 2.9.1') })
+        const deno = zipped({ deno: strToU8('deno 2.9.1') })
         const releases = {
-            'yt-dlp/yt-dlp': { yt_dlp: '', 'yt-dlp_linux': ytDlp, 'SHA2-256SUMS': `${sha256(ytDlp)}  yt-dlp_linux` },
+            'yt-dlp/yt-dlp': { 'yt-dlp_linux': ytDlp, 'SHA2-256SUMS': `${sha256(ytDlp)}  yt-dlp_linux` },
             'yt-dlp/FFmpeg-Builds': { [`${base}.tar.xz`]: archive, 'checksums.sha256': `${sha256(archive)}  ${base}.tar.xz` },
             'denoland/deno': { 'deno-x86_64-unknown-linux-gnu.zip': deno, 'deno-x86_64-unknown-linux-gnu.zip.sha256sum': `${sha256(deno)}  deno-x86_64-unknown-linux-gnu.zip` },
         }
-        // tar puts each file it is asked for under its path, and refuses an archive it was not given.
-        const linuxRun = vi.fn<ToolDependencies['run']>(async (file, args) => {
-            if (file !== 'tar') return readFileSync(file, 'utf8')
-            const [flags, from, , into, ...paths] = args
-            expect([flags, readFileSync(from!, 'utf8')]).toEqual(['-xJf', 'a tar.xz'])
-            for (const path of paths) {
-                mkdirSync(dirname(join(into!, path)), { recursive: true })
-                writeFileSync(join(into!, path), basename(path) === 'LICENSE.txt' ? 'GNU GPL' : `${basename(path)} version N-1`)
-            }
-            mkdirSync(join(into!, base, 'doc'))
-            return ''
+        const content = (member: string) => (basename(member) === 'LICENSE.txt' ? 'GNU GPL' : `${basename(member)} version N-1`)
+        const plain = (member: string) => `-rwxr-xr-x root/root 1234 2026-12-04 22:12 ${member}`
+
+        // tar lists each file it is asked for the way GNU tar does, as list says, with lines that may
+        // end with a carriage return, and writes one to its output in two chunks.
+        function linux(list = plain, changes: Partial<ToolDependencies> = {}) {
+            const tarRun = vi.fn<ToolDependencies['run']>(async (file, args) => {
+                if (file !== 'tar') return readFileSync(file, 'utf8')
+                expect(readFileSync(args[1]!, 'utf8')).toBe('a tar.xz')
+                return `${args.slice(2).map(list).join('\r\n')}\r\n`
+            })
+            const stream = vi.fn<ToolDependencies['stream']>(async (_file, args, onData) => {
+                const text = strToU8(content(args[2]!))
+                onData(text.subarray(0, 3))
+                onData(text.subarray(3))
+            })
+            return windows(github(releases), { run: tarRun, stream, platform: 'linux', ...changes })
+        }
+
+        it("lists FFmpeg's files with tar, writes each from what tar writes out and lets every file run", async () => {
+            const dir = cacheDir()
+            const dependencies = linux()
+            const { tools } = await updated(dir, dependencies)
+            expect(tools.state()).toMatchObject({ installed: { 'yt-dlp': { version: '2026.11.21' }, ffmpeg: { version: 'N-1' }, deno: { version: '2.9.1' } }, failures: {} })
+            const download = join(dir, 'tools', '.new-ffmpeg', `${base}.tar.xz`)
+            expect(dependencies.run).toHaveBeenCalledWith('tar', ['-tvJf', download, ...members])
+            expect(vi.mocked(dependencies.stream).mock.calls.map(([file, args]) => [file, ...args])).toEqual(members.map((member) => ['tar', '-xJOf', download, member]))
+            expect(readFileSync(join(dir, 'tools', 'ffmpeg', 'ffprobe'), 'utf8')).toBe('ffprobe version N-1')
+            expect(files(dir, 'ffmpeg')).toEqual(['LICENSE.txt', 'ffmpeg', 'ffprobe', 'tool.json'])
+            expect([files(dir, 'yt-dlp'), files(dir, 'deno')]).toEqual([['tool.json', 'yt-dlp'], ['deno', 'tool.json']])
+            expect(vi.mocked(fs.chmod).mock.calls.map(([path, mode]) => `${basename(String(path))} ${mode}`)).toEqual(['yt-dlp 493', 'ffmpeg 493', 'ffprobe 493', 'LICENSE.txt 493', 'deno 493'])
         })
-        const { tools } = await updated(dir, { api: 'https://api.github.com', fetch: github(releases), run: linuxRun, platform: 'linux', arch: 'x64' })
-        expect(tools.state()).toMatchObject({ installed: { 'yt-dlp': { version: '2026.11.21' }, ffmpeg: { version: 'N-1' }, deno: { version: '2.9.1' } }, failures: {} })
-        const staging = join(dir, 'tools', '.new-ffmpeg')
-        expect(linuxRun).toHaveBeenCalledWith('tar', ['-xJf', join(staging, `${base}.tar.xz`), '-C', staging, `${base}/bin/ffmpeg`, `${base}/bin/ffprobe`, `${base}/LICENSE.txt`])
-        expect(files(dir, 'ffmpeg')).toEqual(['LICENSE.txt', 'ffmpeg', 'ffprobe', 'tool.json'])
-        expect([files(dir, 'yt-dlp'), files(dir, 'deno')]).toEqual([['tool.json', 'yt-dlp'], ['deno', 'tool.json']])
-        expect(vi.mocked(fs.chmod).mock.calls.map(([path, mode]) => `${basename(String(path))} ${mode}`)).toEqual(['yt-dlp 493', 'ffmpeg 493', 'ffprobe 493', 'LICENSE.txt 493', 'deno 493'])
+
+        it.each([
+            ['a link', (member: string) => `lrwxrwxrwx root/root 0 2026-12-04 22:12 ${member} -> /bin/sh`],
+            ['a hard link', (member: string) => `hrwxr-xr-x root/root 0 2026-12-04 22:12 ${member} link to ${base}/bin/ffprobe`],
+            ['a folder', (member: string) => `drwxr-xr-x root/root 0 2026-12-04 22:12 ${member}`],
+            ['in it twice', (member: string) => `${plain(member)}\n${plain(member)}`],
+            ['not in it', () => ''],
+        ])('refuses a file of FFmpeg that is %s, before writing anything', async (_name, list) => {
+            const dir = cacheDir()
+            const dependencies = linux((member) => (member.endsWith('/ffmpeg') ? list(member) : plain(member)))
+            const { tools } = await updated(dir, dependencies)
+            expect(tools.state().failures).toStrictEqual({ ffmpeg: `${base}/bin/ffmpeg in the download is not a plain file` })
+            expect(dependencies.stream).not.toHaveBeenCalled()
+            expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'yt-dlp'])
+        })
+
+        it('refuses a file that grows past what Media keeps while tar writes it out, and a tar that fails', async () => {
+            const { tools } = await updated(cacheDir(), linux(plain, { maxFile: 5 }))
+            expect(tools.state().failures).toMatchObject({ ffmpeg: 'ffmpeg is larger than the 5 bytes that Media keeps of a tool' })
+            const broken = linux()
+            vi.mocked(broken.stream).mockRejectedValue(new Error('tar failed: broken'))
+            const { tools: failed } = await updated(cacheDir(), broken)
+            expect(failed.state().failures).toStrictEqual({ ffmpeg: 'tar failed: broken' })
+        })
     })
 
     it('puts the tool back when the new version cannot move in, and tries a busy folder again', async () => {
         const dir = cacheDir()
         await updated(dir, windows(github(windowsReleases())))
-        const busy = Object.assign(new Error('busy'), { code: 'EBUSY' })
-        renameFailures.set(join(dir, 'tools', '.old-deno'), busy)
-        renameFailures.set(join(dir, 'tools', 'deno'), Object.assign(new Error('denied'), { code: 'ENOTDIR' }))
+        renameFailures.set(join(dir, 'tools', '.old-deno'), [error('EBUSY')])
+        renameFailures.set(join(dir, 'tools', 'deno'), [error('ENOTDIR', 'denied')])
         const { tools } = await updated(dir, windows(github(windowsReleases('2'))))
         expect(tools.state()).toMatchObject({ installed: { 'yt-dlp': { version: '2026.11.22' }, deno: { version: '2.9.1' } }, failures: { deno: 'denied' } })
         expect(readFileSync(join(dir, 'tools', 'deno', 'deno.exe'), 'utf8')).toBe('deno 2.9.1 (stable)')
         expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'ffmpeg', 'yt-dlp'])
     })
 
+    it('says what failed first when the tool cannot come back either, and puts it back at the next start', async () => {
+        const dir = cacheDir()
+        await updated(dir, windows(github(windowsReleases())))
+        renameFailures.set(join(dir, 'tools', 'deno'), [error('ENOTDIR', 'denied'), error('EIO', 'stuck')])
+        // Each start also clears what an update left, before the update's own removals.
+        rmFailures.set(join(dir, 'tools', '.new-deno'), [undefined, undefined, error('EPERM', 'locked')])
+        const { tools } = await updated(dir, windows(github(windowsReleases('2'))))
+        expect(tools.state().failures).toStrictEqual({ deno: 'denied' })
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['.new-deno', '.old-deno', 'ffmpeg', 'yt-dlp'])
+        const again = await createTools(dir, () => {}, windows(github(windowsReleases())))
+        expect(again.state().installed.deno!.version).toBe('2.9.1')
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'ffmpeg', 'yt-dlp'])
+    })
+
+    it('counts an update as done when the version before will not go away, which the next start removes', async () => {
+        const dir = cacheDir()
+        await updated(dir, windows(github(windowsReleases())))
+        rmFailures.set(join(dir, 'tools', '.old-deno'), [undefined, undefined, error('EPERM', 'locked')])
+        const { tools } = await updated(dir, windows(github(windowsReleases('2'))))
+        expect(tools.state()).toMatchObject({ installed: { deno: { version: '2.9.2' } }, failures: {} })
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['.old-deno', 'deno', 'ffmpeg', 'yt-dlp'])
+        await createTools(dir, () => {}, windows(github(windowsReleases())))
+        expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['deno', 'ffmpeg', 'yt-dlp'])
+    })
+
     it('leaves no folder behind when the first version of a tool cannot move in', async () => {
         const dir = cacheDir()
-        renameFailures.set(join(dir, 'tools', 'deno'), Object.assign(new Error('denied'), { code: 'ENOTDIR' }))
+        renameFailures.set(join(dir, 'tools', 'deno'), [error('ENOTDIR', 'denied')])
         const { tools } = await updated(dir, windows(github(windowsReleases())))
         expect(tools.state().failures).toStrictEqual({ deno: 'denied' })
         expect(readdirSync(join(dir, 'tools')).sort()).toEqual(['ffmpeg', 'yt-dlp'])
@@ -304,6 +424,38 @@ describe('the tools of the media backend', () => {
         writeFileSync(join(tools, '.old-ffmpeg', 'old'), '')
         expect((await createTools(dir, () => {}, windows(github(windowsReleases())))).state().installed).toStrictEqual({ deno: { version: '2.9.1', sha256: 'a' } })
         expect(readdirSync(tools).sort()).toEqual(['deno', 'ffmpeg'])
+    })
+
+    it('opens even when what a stopped update left will not go away, for the next start to try again', async () => {
+        const dir = cacheDir()
+        const tools = join(dir, 'tools')
+        for (const folder of ['.new-yt-dlp', '.old-ffmpeg', 'ffmpeg', '.old-deno']) mkdirSync(join(tools, folder), { recursive: true })
+        rmFailures.set(join(tools, '.new-yt-dlp'), [error('EPERM')])
+        rmFailures.set(join(tools, '.old-ffmpeg'), [error('EPERM')])
+        renameFailures.set(join(tools, 'deno'), [error('EIO')])
+        expect((await createTools(dir, () => {}, windows(github(windowsReleases())))).state().installed).toStrictEqual({})
+        expect(readdirSync(tools).sort()).toEqual(['.new-yt-dlp', '.old-deno', '.old-ffmpeg', 'ffmpeg'])
+    })
+})
+
+describe('the dependencies of the tools', () => {
+    it('hands what a tool writes out as it comes, and says why one failed', async () => {
+        const { stream } = defaultDependencies()
+        const chunks: string[] = []
+        await stream(process.execPath, ['-e', 'process.stdout.write("deno 2.9.8")'], (chunk) => chunks.push(Buffer.from(chunk).toString()))
+        expect(chunks.join('')).toBe('deno 2.9.8')
+        await expect(stream(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(2)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed: broken` })
+        await expect(stream(process.execPath, ['-e', 'process.exit(3)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed: it ended with 3` })
+        await expect(stream(join(tmpdir(), 'no-such-tool'), [], () => {})).rejects.toThrow('ENOENT')
+    })
+
+    it('ends a tool when what it writes out is refused, and says why', async () => {
+        const { stream } = defaultDependencies()
+        const seen = vi.fn(() => {
+            throw new Error('too large')
+        })
+        await expect(stream(process.execPath, ['-e', 'setInterval(() => process.stdout.write("x".repeat(1000)), 10)'], seen)).rejects.toThrow('too large')
+        expect(seen).toHaveBeenCalledTimes(1)
     })
 })
 
@@ -332,7 +484,7 @@ function withAsset(releases: ReturnType<typeof windowsReleases>, repo: string, n
 // A zip whose compressed file starts with a block of a type that deflate does not have, right after
 // the 30 bytes of its header and the 8 of its name.
 function damaged(): Uint8Array {
-    const zip = zipSync({ 'deno.exe': strToU8('deno 2.9.3 (stable)'.repeat(50)) }, { level: 9 })
+    const zip = zipped({ 'deno.exe': strToU8('deno 2.9.3 (stable)'.repeat(50)) }, { level: 9 })
     zip[38] = 0xff
     return zip
 }

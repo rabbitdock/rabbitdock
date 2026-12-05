@@ -1,10 +1,10 @@
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8 } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isInside, recoverFolders, replaceFolder, retrying } from './folders'
+import { isAppFolder, isInside, recoverFolders, replaceFolder, retrying } from './folders'
 
 // The real functions, which a test can make fail for one path, like Windows does for a file that
 // another program holds.
@@ -46,6 +46,20 @@ describe('isInside', () => {
     it.runIf(process.platform === 'win32')('minds neither the case of the letters on Windows nor takes a folder on another drive', () => {
         expect(isInside(join(root.toUpperCase(), 'Module-Data'), root.toLowerCase())).toBe(true)
         expect(isInside('D:\\RabbitDock', 'C:\\RabbitDock')).toBe(false)
+    })
+})
+
+describe('isAppFolder', () => {
+    it('finds a folder of the profile, also through a link or a junction, or not there yet', () => {
+        const profile = folder()
+        const outside = folder()
+        mkdirSync(join(profile, 'module-data', 'media'), { recursive: true })
+        symlinkSync(join(profile, 'module-data'), join(outside, 'link'), 'junction')
+        expect([profile, join(profile, 'module-data', 'media'), join(outside, 'link'), join(outside, 'link', 'media'), join(profile, 'missing', 'folder')].map((path) => isAppFolder(path, profile))).toEqual([true, true, true, true, true])
+        expect([outside, join(outside, 'missing')].map((path) => isAppFolder(path, profile))).toEqual([false, false])
+        // Also from a profile that is itself reached through a link.
+        symlinkSync(profile, join(outside, 'profile'), 'junction')
+        expect(isAppFolder(join(profile, 'module-data'), join(outside, 'profile'))).toBe(true)
     })
 })
 

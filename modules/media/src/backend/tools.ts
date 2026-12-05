@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, createReadStream, existsSync, openSync, writeSync } from 'node:fs'
 import { chmod, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Unzip, UnzipInflate } from 'fflate'
 import { checksumOf, TOOLS, toolSource, type InstalledTool, type ToolId, type ToolSource, type ToolsState } from '../tools'
 
@@ -13,8 +13,15 @@ export interface ToolDependencies {
     fetch(url: string, init: RequestInit): Promise<Response>
     // Runs an executable and resolves with what it writes, or rejects when it fails.
     run(file: string, args: string[]): Promise<string>
+    // Runs an executable and hands what it writes to onData as it comes, ending it when onData throws,
+    // and resolves once it ends well.
+    stream(file: string, args: string[], onData: (chunk: Uint8Array) => void): Promise<void>
     platform: string
     arch: string
+    // The most a download may hold, and a file of a tool, far more than any of the tools takes,
+    // against a release or an archive that sends without end.
+    maxDownload: number
+    maxFile: number
 }
 
 export function defaultDependencies(): ToolDependencies {
@@ -31,8 +38,35 @@ export function defaultDependencies(): ToolDependencies {
                 // Stryker disable next-line ObjectLiteral,BooleanLiteral
                 execFile(file, args, { timeout: 60_000, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
             }),
+        stream: (file, args, onData) =>
+            new Promise((resolve, reject) => {
+                // Stryker disable next-line ObjectLiteral,BooleanLiteral
+                const child = spawn(file, args, { timeout: TIMEOUT_MS, windowsHide: true })
+                let failure: unknown
+                let errors = ''
+                child.stdout.on('data', (chunk: Buffer) => {
+                    // What the tool wrote before it was ended may still come, which no test times.
+                    // Stryker disable next-line ConditionalExpression
+                    if (failure !== undefined) return
+                    try {
+                        onData(chunk)
+                    } catch (error) {
+                        failure = error
+                        child.kill()
+                    }
+                })
+                child.stderr.on('data', (chunk: Buffer) => (errors += chunk))
+                child.on('error', reject)
+                child.on('close', (code) => {
+                    if (failure !== undefined) reject(failure as Error)
+                    else if (code === 0) resolve()
+                    else reject(new Error(`${basename(file)} failed: ${errors.trim() || `it ended with ${code}`}`))
+                })
+            }),
         platform: process.platform,
         arch: process.arch,
+        maxDownload: 2 ** 29,
+        maxFile: 2 ** 30,
     }
 }
 
@@ -90,7 +124,8 @@ async function install(dir: string, id: ToolId, installed: InstalledTool | undef
     const checksums = await (await get(dependencies, asset(source.checksums).browser_download_url, DOWNLOAD_HEADERS)).text()
     const sha256 = checksumOf(checksums, source.asset)
     if (!sha256) throw new Error(`${source.checksums} gives no checksum for ${source.asset}`)
-    if (installed?.sha256 === sha256) return undefined
+    // The same release again only when a file of it went missing.
+    if (installed?.sha256 === sha256 && source.files.every(({ to }) => existsSync(join(dir, id, to)))) return undefined
     const staging = join(dir, `.new-${id}`)
     await rm(staging, { recursive: true, force: true })
     await mkdir(staging, { recursive: true })
@@ -106,8 +141,8 @@ async function install(dir: string, id: ToolId, installed: InstalledTool | undef
         await swap(dir, id)
         return tool
     } catch (error) {
-        // Still there, since only a swap that worked moves it.
-        await rm(staging, { recursive: true })
+        // What failed says why, not a folder that would not go, which the next start removes.
+        await rm(staging, { recursive: true }).catch(() => {})
         throw error
     }
 }
@@ -128,8 +163,9 @@ async function get(dependencies: ToolDependencies, url: string, headers: Record<
 }
 
 // Writes the asset into path and resolves with its SHA-256, refusing more than the release says it
-// holds.
+// holds, and a release that says it holds far more than a tool takes.
 async function save(dependencies: ToolDependencies, asset: Asset, path: string): Promise<string> {
+    if (asset.size > dependencies.maxDownload) throw new Error(`${asset.name} is larger than the ${dependencies.maxDownload} bytes that Media downloads`)
     const response = await get(dependencies, asset.browser_download_url, DOWNLOAD_HEADERS)
     const hash = createHash('sha256')
     let received = 0
@@ -147,36 +183,87 @@ async function save(dependencies: ToolDependencies, asset: Asset, path: string):
     return hash.digest('hex')
 }
 
-// Puts the files that Media keeps into folder, by the names they get there.
+// Puts the files that Media keeps into folder, by the names they get there. Media writes each of
+// them itself, as a new file of its own, from what the archive holds under a name it looks for, so
+// no name in an archive becomes a path, and no link in it, to a file or through a folder, becomes
+// one on disk. Each file is refused once it grows past maxFile, while it is written.
 async function extract(source: ToolSource, download: string, folder: string, dependencies: ToolDependencies): Promise<void> {
     if (source.archive === 'none') return rename(download, join(folder, source.files[0]!.to))
     const wanted = new Map(source.files.map(({ from, to }) => [from!, join(folder, to)]))
     if (source.archive === 'zip') {
-        await unzip(download, wanted)
+        await unzip(download, wanted, dependencies.maxFile)
     } else {
-        // Node reads no xz, and every Linux has tar, which does.
-        await dependencies.run('tar', ['-xJf', download, '-C', folder, ...wanted.keys()])
-        for (const [from, to] of wanted) await rename(join(folder, from), to)
-        await rm(join(folder, source.files[0]!.from!.split('/')[0]!), { recursive: true })
+        // Node reads no xz, and every Linux has tar, which does. It lists the files first, each of
+        // which must be there once and be a plain file, not a link, and then writes each to its
+        // output, which Media writes to the file.
+        const listing = (await dependencies.run('tar', ['-tvJf', download, ...wanted.keys()])).split('\n')
+        for (const from of wanted.keys()) {
+            const lines = listing.filter((line) => line.trimEnd().endsWith(` ${from}`))
+            if (lines.length !== 1 || !lines[0]!.startsWith('-')) throw new Error(`${from} in the download is not a plain file`)
+        }
+        for (const [from, to] of wanted) {
+            const file = newFile(to, dependencies.maxFile)
+            try {
+                await dependencies.stream('tar', ['-xJOf', download, from], (chunk) => file.write(chunk))
+            } finally {
+                file.close()
+            }
+        }
     }
     await rm(download)
 }
 
+// A file that did not exist, which refuses to grow past max bytes. It closes once, and says whether
+// it is still open.
+function newFile(path: string, max: number) {
+    const fd = openSync(path, 'wx')
+    let size = 0
+    let open = true
+    return {
+        get open() {
+            return open
+        },
+        write(chunk: Uint8Array) {
+            size += chunk.length
+            if (size > max) throw new Error(`${basename(path)} is larger than the ${max} bytes that Media keeps of a tool`)
+            writeSync(fd, chunk)
+        },
+        close() {
+            closeSync(fd)
+            open = false
+        },
+    }
+}
+
 // Writes the files of the zip that wanted names, as they come, without holding the zip in memory.
-async function unzip(zip: string, wanted: Map<string, string>): Promise<void> {
+async function unzip(zip: string, wanted: Map<string, string>, maxFile: number): Promise<void> {
     const missing = new Set(wanted.keys())
     let failure: Error | null = null
-    const reader = new Unzip((file) => {
-        const to = wanted.get(file.name)
+    const reader = new Unzip((entry) => {
+        const to = wanted.get(entry.name)
         if (to === undefined) return
-        missing.delete(file.name)
-        const fd = openSync(to, 'w')
-        file.ondata = (error, data, final) => {
-            if (error) failure = error
-            else writeSync(fd, data)
-            if (error || final) closeSync(fd)
+        missing.delete(entry.name)
+        const file = newFile(to, maxFile)
+        entry.ondata = (error, data, final) => {
+            // What still comes of a file after it was refused.
+            if (!file.open) return
+            try {
+                if (error) throw error
+                file.write(data)
+            } catch (problem) {
+                failure ??= problem as Error
+                // Stopping the file's inflate spares the work, and closing it at once frees it sooner
+                // than the end of the zip, neither of which a test sees, since Windows lets a file
+                // that is still open be deleted.
+                // Stryker disable next-line CallExpression
+                entry.terminate()
+                // Stryker disable next-line CallExpression
+                file.close()
+                return
+            }
+            if (final) file.close()
         }
-        file.start()
+        entry.start()
     })
     reader.register(UnzipInflate)
     for await (const chunk of createReadStream(zip)) reader.push(chunk as Uint8Array)
@@ -199,7 +286,10 @@ async function check(source: ToolSource, folder: string, dependencies: ToolDepen
     return versions[0]!
 }
 
-// Moves the checked folder in place of the tool's, and the tool's back when that fails.
+// Moves the checked folder in place of the tool's, and the tool's back when that fails. A tool whose
+// folder could not come back either stays in .old-<id>, which the next start puts back, see
+// recover, and the error says what failed first. Once the new folder is in, an old one that will not
+// go away is left for the next update or start to remove, since the update worked.
 async function swap(dir: string, id: ToolId): Promise<void> {
     const current = join(dir, id)
     const old = join(dir, `.old-${id}`)
@@ -208,30 +298,38 @@ async function swap(dir: string, id: ToolId): Promise<void> {
     try {
         await retrying(() => rename(join(dir, `.new-${id}`), current))
     } catch (error) {
-        if (existsSync(old)) await rename(old, current)
+        // There may be no old folder, for a tool installed for the first time.
+        await retrying(() => rename(old, current)).catch(() => {})
         throw error
     }
-    await rm(old, { recursive: true, force: true })
+    await rm(old, { recursive: true }).catch(() => {})
 }
 
-// Finishes what a stopped update left, putting back a tool whose folder had moved aside.
+// Finishes what a stopped update left, putting back a tool whose folder had moved aside, whose old
+// folder goes only once the tool's is in place. A step that fails waits for the next start, since
+// Media opens without its tools too.
 async function recover(dir: string): Promise<void> {
     for (const { id } of TOOLS) {
+        const current = join(dir, id)
         const old = join(dir, `.old-${id}`)
-        await rm(join(dir, `.new-${id}`), { recursive: true, force: true })
-        if (!existsSync(join(dir, id)) && existsSync(old)) await rename(old, join(dir, id))
-        await rm(old, { recursive: true, force: true })
+        await rm(join(dir, `.new-${id}`), { recursive: true }).catch(() => {})
+        if (!existsSync(current) && existsSync(old)) await retrying(() => rename(old, current)).catch(() => {})
+        if (existsSync(current)) await rm(old, { recursive: true }).catch(() => {})
     }
 }
 
+// What each tool.json says, leaving out one that cannot be read, like a damaged one, whose tool an
+// update installs again.
 async function readInstalled(dir: string): Promise<ToolsState['installed']> {
     const installed: ToolsState['installed'] = {}
     for (const { id } of TOOLS) {
-        const tool = await readFile(join(dir, id, 'tool.json')).then(
-            (data) => JSON.parse(String(data)) as InstalledTool,
-            () => undefined,
-        )
-        if (tool) installed[id] = tool
+        try {
+            // null throws here too, like any text that is not JSON.
+            const tool = JSON.parse(String(await readFile(join(dir, id, 'tool.json')))) as Partial<InstalledTool>
+            if (typeof tool.version === 'string' && typeof tool.sha256 === 'string') installed[id] = { version: tool.version, sha256: tool.sha256 }
+        } catch {
+            // Read as missing.
+        }
     }
     return installed
 }

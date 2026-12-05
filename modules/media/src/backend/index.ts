@@ -13,16 +13,15 @@ const MIGRATIONS = [
     ) STRICT`,
 ]
 
-const backend: Backend = async ({ database, cacheDir, emit }) => {
+const backend: Backend = async ({ database, cacheDir, emit, isAppFolder }) => {
     const db = database(MIGRATIONS)
     const readSettings = db.prepare('SELECT library FROM settings WHERE id = 1')
     const writeLibrary = db.prepare('INSERT INTO settings (id, library) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET library = excluded.library')
 
     function settings(): LibrarySettings {
         const library = (readSettings.get()?.['library'] as string | undefined) ?? null
-        // isFolder is false for null as well, so the first check only saves a call to the system.
-        // Stryker disable next-line ConditionalExpression
-        return { library, libraryFound: library !== null && isFolder(library) }
+        if (library === null) return { library, problem: null }
+        return { library, problem: isAppFolder(library) ? 'appFolder' : isFolder(library) ? null : 'missing' }
     }
 
     const tools = await createTools(cacheDir, (state) => emit('tools', state), defaultDependencies())
@@ -34,6 +33,7 @@ const backend: Backend = async ({ database, cacheDir, emit }) => {
         setLibrary(params): LibrarySettings {
             if (typeof params !== 'string' || !isAbsolute(params)) throw new Error('The library must be the whole path of a folder')
             const path = resolve(params)
+            if (isAppFolder(path)) throw new Error(`${path} is in the folder where RabbitDock keeps its own files, so choose a folder outside it`)
             if (!isFolder(path)) throw new Error(`There is no folder at ${path}`)
             writeLibrary.run(path)
             return settings()
@@ -44,6 +44,8 @@ const backend: Backend = async ({ database, cacheDir, emit }) => {
     }
 }
 
+// A catch that returned nothing would read as false too.
+// Stryker disable BlockStatement
 function isFolder(path: string): boolean {
     try {
         return statSync(path).isDirectory()
@@ -51,5 +53,6 @@ function isFolder(path: string): boolean {
         return false
     }
 }
+// Stryker restore BlockStatement
 
 export default backend

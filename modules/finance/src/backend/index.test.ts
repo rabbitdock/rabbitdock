@@ -24,6 +24,7 @@ async function start(folder = mkdtempSync(join(tmpdir(), 'rabbitdock-finance-'))
     const methods = await backend({
         dataDir: folder,
         cacheDir: join(folder, 'cache'),
+        isAppFolder: () => false,
         emit: () => {},
         database: (migrations) => {
             const db = openModuleDatabase(join(folder, 'data.sqlite'), migrations)
