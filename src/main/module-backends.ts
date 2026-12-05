@@ -1,6 +1,7 @@
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { containBackend, type Contain, type Containment } from './backend-containment'
 import type { FromBackendHost, ToBackendHost } from './backend-messages'
 
 interface PendingCall {
@@ -11,8 +12,10 @@ interface PendingCall {
 interface RunningBackend {
     moduleId: string
     child: UtilityProcess
-    // Settles when the process exits, which no longer holds the module's files then.
+    // Settles when the process exits.
     exited: Promise<void>
+    // What keeps the processes the backend starts together with it, from when its process spawned.
+    containment?: Containment
     pending: Map<number, PendingCall>
     // Messages wait here until the process exists.
     queue: ToBackendHost[] | undefined
@@ -23,7 +26,7 @@ interface RunningBackend {
 // How long a call may take, start of the backend included. A method that takes longer, like a
 // download, has to answer right away and report its progress through events.
 const CALL_TIMEOUT_SECONDS = 30
-// How long stopping a backend waits for its process to exit, see whileStopped.
+// How long stopping a backend waits for its processes to end, see confirm.
 const STOP_TIMEOUT_SECONDS = 10
 
 // Runs each module's backend in a utility process of its own, started on the module's first call.
@@ -36,8 +39,8 @@ export class ModuleBackends {
     // The modules kept stopped while something works on their data or code, see whileStopped, with
     // the reason.
     private readonly paused = new Map<string, { done: Promise<void>; reason: string }>()
-    // Backends that were ended but whose processes may not have exited yet, which may still hold
-    // their module's files, see stopAndWait.
+    // Backends that were ended or exited but whose processes, or those they started, may still be
+    // running and hold their module's files, see confirm.
     private readonly ending = new Set<RunningBackend>()
     private nextCallId = 1
 
@@ -49,6 +52,7 @@ export class ModuleBackends {
         private readonly dataRoot: string,
         private readonly cacheRoot: string,
         private readonly onEvent: (moduleId: string, event: string, data: unknown) => void,
+        private readonly contain: Contain = containBackend,
     ) {}
 
     call(moduleId: string, backendPath: string, method: string, params: unknown): Promise<unknown> {
@@ -123,22 +127,31 @@ export class ModuleBackends {
     }
 
     // Waits for the module's running backend and for those that were ended before, like one whose
-    // call took too long. Should a process never report its exit, the task goes on after a while
-    // anyway, and a file the process still holds then makes the task fail instead of waiting forever.
-    private stopAndWait(moduleId: string, reason: string): Promise<void> {
+    // call took too long, and rejects when one of them is not confirmed gone in time, so that the
+    // task never runs.
+    private async stopAndWait(moduleId: string, reason: string): Promise<void> {
         this.stop(moduleId, reason)
         const backends = [...this.ending].filter((backend) => backend.moduleId === moduleId)
-        if (backends.length === 0) return Promise.resolve()
-        return new Promise<void>((resolve) => {
-            const timer = setTimeout(() => {
-                console.warn(`The backend of ${moduleId} did not exit within ${STOP_TIMEOUT_SECONDS} seconds`)
-                resolve()
-            }, STOP_TIMEOUT_SECONDS * 1000)
-            void Promise.all(backends.map((backend) => backend.exited)).then(() => {
-                clearTimeout(timer)
-                resolve()
-            })
+        await Promise.all(backends.map((backend) => this.confirm(backend)))
+    }
+
+    // Resolves once the backend's process exited and nothing it started is left, and rejects when
+    // that is not confirmed within STOP_TIMEOUT_SECONDS. A backend that is not confirmed gone stays
+    // among the ending ones, so that the next task checks it again instead of touching files that
+    // one of its processes may still use.
+    private async confirm(backend: RunningBackend): Promise<void> {
+        let timer: NodeJS.Timeout | undefined
+        const late = new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('Time ran out')), STOP_TIMEOUT_SECONDS * 1000)
         })
+        try {
+            await Promise.race([Promise.all([backend.exited, backend.containment?.end(STOP_TIMEOUT_SECONDS * 1000)]), late])
+        } catch (error) {
+            throw new Error(`The processes of ${backend.moduleId} did not end within ${STOP_TIMEOUT_SECONDS} seconds, so the app left its files as they were`, { cause: error })
+        } finally {
+            clearTimeout(timer)
+        }
+        this.ending.delete(backend)
     }
 
     private start(moduleId: string, backendPath: string): RunningBackend {
@@ -150,6 +163,13 @@ export class ModuleBackends {
         const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
         const backend: RunningBackend = { moduleId, child, exited, pending: new Map(), queue: [{ type: 'start', backendPath, appDir: this.appDir, dataDir, cacheDir }] }
         child.once('spawn', () => {
+            // The module's code only runs in a process whose end ends everything it starts.
+            try {
+                backend.containment = this.contain(child.pid!)
+            } catch (error) {
+                this.end(moduleId, backend, `because the app could not keep its processes together: ${error instanceof Error ? error.message : String(error)}`)
+                return
+            }
             for (const message of backend.queue ?? []) child.postMessage(message)
             backend.queue = undefined
         })
@@ -172,7 +192,9 @@ export class ModuleBackends {
         })
         child.on('exit', (code) => {
             if (this.running.get(moduleId) === backend) this.running.delete(moduleId)
-            this.ending.delete(backend)
+            // What the backend started may outlive it, after a crash for example, until confirm ends it.
+            this.ending.add(backend)
+            this.confirm(backend).catch((error: unknown) => console.warn(error))
             // On Windows a killed process can also exit with code 0.
             const reason = backend.stopReason ?? `with code ${code}`
             for (const call of backend.pending.values()) call.reject(new Error(`The backend of ${moduleId} stopped ${reason}`))

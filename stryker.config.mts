@@ -2,11 +2,13 @@ import type { PartialStrykerOptions } from '@stryker-mutator/api/core'
 
 // Mutation testing for the code the unit tests cover, which `npm run test:mutation` runs locally
 // and CI does not, because it takes minutes. Code that only runs inside Electron, like the module
-// backends' processes, is left to the smoke tests.
+// backends' processes, is left to the smoke tests. windows-api.ts only declares to koffi the Win32
+// types and functions, whose names and fields only koffi reads, and the tests of process-job.ts call
+// each of them.
 export default {
     testRunner: 'vitest',
     vitest: { configFile: 'vitest.config.mts' },
-    mutate: ['modules/*/src/**/*.ts', '!modules/*/src/**/*.test.ts', 'src/main/catalog.mts', 'src/main/catalog-signature.mts', 'src/main/data-archive.ts', 'src/main/folders.ts', 'src/main/import-journal.ts', 'src/main/module-database.ts', 'src/main/module-manifest.mts', 'src/main/module-package.mts', 'src/main/module-watch.ts', 'src/main/preferences.ts', 'src/main/task-queue.ts', 'src/shared/system-locale.ts', 'src/shared/theme.ts', 'scripts/module-css.mts'],
+    mutate: ['modules/*/src/**/*.ts', '!modules/*/src/**/*.test.ts', 'src/main/backend-containment.ts', 'src/main/catalog.mts', 'src/main/catalog-signature.mts', 'src/main/data-archive.ts', 'src/main/folders.ts', 'src/main/import-journal.ts', 'src/main/module-database.ts', 'src/main/module-manifest.mts', 'src/main/module-package.mts', 'src/main/module-watch.ts', 'src/main/preferences.ts', 'src/main/process-job.ts', 'src/main/task-queue.ts', 'src/shared/system-locale.ts', 'src/shared/theme.ts', 'scripts/module-css.mts'],
     // Stryker copies the repository into .stryker-tmp, and the unit tests need none of these, while
     // dist holds the whole packaged app.
     ignorePatterns: ['/brand', '/dist', '/out', '/test-results'],

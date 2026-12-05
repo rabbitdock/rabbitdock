@@ -58,6 +58,14 @@ manifest, whose shape the sidebar shows in its own text color, and its manifest 
 `description` and the version of the module contract it was written for. The app runs modules of
 every version in `MODULE_CONTRACTS`, in `src/main/module-manifest.mts`, which says what each adds.
 
+A module's backend runs in a process of its own, which the app starts at the module's first call.
+On Windows the app puts that process in a job object before the module's code runs, and the job
+ends every process the backend starts, and those they start, when the backend stops or crashes and
+when the app ends, even by a crash. On Linux the app only sees the backend's own process. Before an
+import, an update or an uninstall touches a module's files, the app waits up to ten seconds for
+those processes to end, and when it cannot confirm that they did, it leaves the files as they were
+and says so.
+
 The app installs modules from a list that each release publishes as `catalog.json`, beside the
 packages that `npm run pack:module` makes. While no module is installed, the app offers the list in
 its main area, and the settings install the rest, update a module when the list has a newer
@@ -129,7 +137,8 @@ it back or the data is left as it is. Meanwhile no backup is removed, so the one
 ## Stack
 
 Electron, React and TypeScript, built with electron-vite and styled with Tailwind CSS, with
-components from shadcn/ui on Base UI and icons from Lucide.
+components from shadcn/ui on Base UI and icons from Lucide. koffi calls the few functions of the
+system that Node does not offer, like Windows' job objects.
 
 ## License
 
