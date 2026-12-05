@@ -36,6 +36,11 @@ export interface BackendContext {
     // folders, so a module keeps nothing there but in its own folders. pickFolder refuses such a
     // folder, and this checks one that came another way, like in imported data. Since 2.
     isAppFolder(path: string): boolean
+    // Starts an executable, with the arguments as they are and through no shell, so that it and every
+    // process it starts end when stop is called, when the executable exits and when the backend
+    // ends in any way. The executable runs only once that holds, and the call rejects otherwise,
+    // before it runs. A name without a folder is looked up in the PATH. Since 2.
+    spawn(file: string, args: readonly string[], output?: ProcessOutput): Promise<ModuleProcess>
     // Sends an event to the module's page.
     emit(event: string, data?: unknown): void
     // Opens the module's SQLite database in dataDir and applies the migrations it has not applied
@@ -46,6 +51,26 @@ export interface BackendContext {
     // more migrations than the list holds, because the module went back to an older version, does
     // not open. Later calls return the same database.
     database(migrations: readonly string[]): Database
+}
+
+// Takes what a process that spawn started writes, as it comes. What no function takes is read and
+// dropped, so that the process never waits on a full pipe. A function that throws ends the process,
+// see ModuleProcess. Since 2.
+export interface ProcessOutput {
+    stdout?(chunk: Uint8Array): void
+    stderr?(chunk: Uint8Array): void
+}
+
+// A process that spawn started. Since 2.
+export interface ModuleProcess {
+    pid: number
+    // Resolves once the process exited, with its exit code, or with null when stop ended it, after
+    // what it left running ended too and everything they wrote was handed over. Rejects with what
+    // an output function threw, or when the processes are not confirmed gone within ten seconds.
+    exited: Promise<number | null>
+    // Ends the process and everything it started, and resolves once none of them is left, or
+    // rejects when that is not confirmed within ten seconds.
+    stop(): Promise<void>
 }
 
 export type SqlValue = null | number | bigint | string | Uint8Array

@@ -39,6 +39,7 @@ async function start(dataDir = folder(), emit: (event: string, data?: unknown) =
         cacheDir: join(dataDir, 'cache'),
         // The app's own check also follows links, see isAppFolder in src/main/folders.ts.
         isAppFolder: (path) => profile !== undefined && path.startsWith(profile),
+        spawn: () => Promise.reject(new Error('Media starts its processes through runExecutable')),
         emit,
         database: (migrations) => {
             const db = openModuleDatabase(join(dataDir, 'data.sqlite'), migrations)

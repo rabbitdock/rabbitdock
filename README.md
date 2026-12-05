@@ -58,13 +58,18 @@ manifest, whose shape the sidebar shows in its own text color, and its manifest 
 `description` and the version of the module contract it was written for. The app runs modules of
 every version in `MODULE_CONTRACTS`, in `src/main/module-manifest.mts`, which says what each adds.
 
-A module's backend runs in a process of its own, which the app starts at the module's first call.
-On Windows the app puts that process in a job object before the module's code runs, and the job
-ends every process the backend starts, and those they start, when the backend stops or crashes and
-when the app ends, even by a crash. On Linux the app only sees the backend's own process. Before an
-import, an update or an uninstall touches a module's files, the app waits up to ten seconds for
-those processes to end, and when it cannot confirm that they did, it leaves the files as they were
-and says so.
+A module's backend runs in a process of its own, which the app starts at the module's first call,
+and starts executables with the `spawn` of the module contract, which ends each one and what it
+starts, when the backend asks, when the executable exits and when the backend ends in any way, even
+by a crash of the app. The executable runs only once that holds. On Windows each backend's process
+is in a job object, which the main process holds, and each executable starts suspended in a job
+of its own, nested in the backend's, and runs only once it is in it. On Linux each executable
+starts in a process group of its own under a shell that kills the group once the backend's end of
+a pipe closes, and carries a random token in its environment, which every process it starts
+inherits, so that a group that outlived its backend is still found and ended. Before an import, an
+update or an uninstall touches a module's files, the app waits up to ten seconds for those
+processes to end, and when it cannot confirm that they did, it leaves the files as they were and
+says so.
 
 The app installs modules from a list that each release publishes as `catalog.json`, beside the
 packages that `npm run pack:module` makes. While no module is installed, the app offers the list in

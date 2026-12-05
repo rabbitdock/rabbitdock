@@ -162,7 +162,7 @@ void app.whenReady().then(async () => {
     )
 
 
-    const backends = new ModuleBackends(moduleHostPath, app.getPath('userData'), moduleDataDir, moduleCacheDir, (moduleId, event, data) => {
+    const backends = new ModuleBackends(moduleHostPath, app.getPath('userData'), moduleDataDir, moduleCacheDir, join(app.getPath('userData'), 'module-processes'), (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
     handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {

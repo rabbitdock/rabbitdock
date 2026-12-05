@@ -1,0 +1,199 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { groupOf, ProcessRecords } from './process-records'
+import { spawnLinux, WATCHER } from './spawn-linux'
+
+let scripts: string
+let records: ProcessRecords
+const groups: number[] = []
+
+// Small Node programs that the tests start.
+const SCRIPTS = {
+    'args.ts': 'process.stdout.write(JSON.stringify(process.argv.slice(2)))\n',
+    'write.ts': "process.stdout.write('out')\nprocess.stderr.write('err')\nprocess.exitCode = 3\n",
+    'loud.ts': "process.stdout.write('x'.repeat(2 ** 20))\nprocess.stderr.write('y'.repeat(2 ** 20))\n",
+    'forever.ts': "process.stdout.write('started')\nsetInterval(() => {}, 1000)\n",
+    // Starts sleep, which the program does not wait for, and writes its pid. With wait, it keeps
+    // running afterwards.
+    'tree.ts': `import { spawn } from 'node:child_process'
+const sleep = spawn('sleep', ['600'], { stdio: 'ignore' })
+process.stdout.write(String(sleep.pid))
+if (process.argv[2] === 'wait') setInterval(() => {}, 1000)
+else sleep.unref()
+`,
+}
+
+beforeAll(() => {
+    scripts = mkdtempSync(join(tmpdir(), 'rabbitdock-spawn-'))
+    records = new ProcessRecords(join(scripts, 'notes'))
+    for (const [name, source] of Object.entries(SCRIPTS)) writeFileSync(join(scripts, name), source)
+})
+
+afterEach(() => {
+    vi.restoreAllMocks()
+    for (const group of groups.splice(0)) if (groupExists(group)) process.kill(-group, 'SIGKILL')
+})
+
+afterAll(() => rmSync(scripts, { recursive: true, force: true }))
+
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+function groupExists(group: number): boolean {
+    try {
+        process.kill(-group, 0)
+        return true
+    } catch {
+        return false
+    }
+}
+
+// The pids of the processes in the group.
+function membersOf(group: number): number[] {
+    return readdirSync('/proc')
+        .filter((entry) => /^\d+$/.test(entry))
+        .filter((entry) => {
+            try {
+                return groupOf(readFileSync(join('/proc', entry, 'stat'), 'latin1')) === group
+            } catch {
+                return false
+            }
+        })
+        .map(Number)
+}
+
+// What the file descriptors of a process point to, its pipes and sockets among them.
+function descriptorsOf(pid: number | 'self'): string[] {
+    try {
+        return readdirSync(join('/proc', String(pid), 'fd')).flatMap((fd) => {
+            try {
+                return [readlinkSync(join('/proc', String(pid), 'fd', fd))]
+            } catch {
+                return []
+            }
+        })
+    } catch {
+        return []
+    }
+}
+
+async function run(script: string, args: string[] = [], timeoutMs = 5000) {
+    const written = { stdout: '', stderr: '' }
+    const child = await spawnLinux(process.execPath, [join(scripts, script), ...args], { stdout: (chunk) => (written.stdout += String(chunk)), stderr: (chunk) => (written.stderr += String(chunk)) }, records, timeoutMs)
+    groups.push(child.pid)
+    return { child, written }
+}
+
+async function leafOf(written: { stdout: string }): Promise<number> {
+    await vi.waitFor(() => expect(written.stdout).toMatch(/^\d+$/), { timeout: 5000 })
+    return Number(written.stdout)
+}
+
+describe.runIf(process.platform === 'linux')('spawnLinux', () => {
+    it('passes each argument as it is, through no shell', async () => {
+        const args = ['plain', 'two words', '', '$HOME', '`id`', '$(id)', 'a;b|c&d', '*', "'quoted'", '"', '\\', 'ção 🐇']
+        const { child, written } = await run('args.ts', args)
+        expect(await child.exited).toBe(0)
+        expect(JSON.parse(written.stdout)).toEqual(args)
+    })
+
+    it('hands over what the process writes, and its exit code', async () => {
+        const { child, written } = await run('write.ts')
+        expect(await child.exited).toBe(3)
+        expect(written).toEqual({ stdout: 'out', stderr: 'err' })
+    })
+
+    it('reads and drops what nobody takes, so the process never waits on a full pipe', async () => {
+        const child = await spawnLinux(process.execPath, [join(scripts, 'loud.ts')], {}, records, 5000)
+        expect(await child.exited).toBe(0)
+    })
+
+    it('ends what the process left running once it exits, the watcher included, and forgets the group', async () => {
+        const { child, written } = await run('tree.ts')
+        const leaf = await leafOf(written)
+        expect(readdirSync(join(scripts, 'notes'))).toHaveLength(1)
+        expect(membersOf(child.pid).length).toBeGreaterThanOrEqual(3)
+        expect(await child.exited).toBe(0)
+        expect(alive(leaf)).toBe(false)
+        expect(groupExists(child.pid)).toBe(false)
+        expect(readdirSync(join(scripts, 'notes'))).toEqual([])
+    })
+
+    it('stops one process and what it started, and leaves another running', async () => {
+        const first = await run('tree.ts', ['wait'])
+        const second = await run('tree.ts', ['wait'])
+        const [firstLeaf, secondLeaf] = [await leafOf(first.written), await leafOf(second.written)]
+        await first.child.stop()
+        expect([groupExists(first.child.pid), alive(firstLeaf)]).toEqual([false, false])
+        expect(await first.child.exited).toBeNull()
+        expect([groupExists(second.child.pid), alive(secondLeaf)]).toEqual([true, true])
+        await second.child.stop()
+        expect([groupExists(second.child.pid), alive(secondLeaf)]).toEqual([false, false])
+    })
+
+    it('gives no process of a group the backend end of any of its pipes', async () => {
+        const first = await run('tree.ts', ['wait'])
+        const second = await run('tree.ts', ['wait'])
+        await leafOf(first.written)
+        await leafOf(second.written)
+        const own = new Set(descriptorsOf('self').filter((target) => /^(socket|pipe):/.test(target)))
+        const members = [...membersOf(first.child.pid), ...membersOf(second.child.pid)]
+        expect(members.length).toBeGreaterThanOrEqual(6)
+        for (const member of members) expect(descriptorsOf(member).filter((target) => own.has(target))).toEqual([])
+        await first.child.stop()
+        await second.child.stop()
+    })
+
+    it('ends the process when an output function throws, and rejects with what it threw', async () => {
+        const failure = new Error('No room for more')
+        const child = await spawnLinux(process.execPath, [join(scripts, 'forever.ts')], {
+            stdout: () => {
+                throw failure
+            },
+        }, records, 5000)
+        groups.push(child.pid)
+        await expect(child.exited).rejects.toBe(failure)
+        expect(groupExists(child.pid)).toBe(false)
+    })
+
+    it('rejects when the group is not confirmed gone in time, and keeps its note', async () => {
+        const { child } = await run('forever.ts', [], 100)
+        vi.spyOn(process, 'kill').mockReturnValue(true)
+        await expect(child.stop()).rejects.toThrow(`The processes of ${process.execPath} were still running after 100 ms`)
+        expect(readdirSync(join(scripts, 'notes'))).toHaveLength(1)
+        vi.mocked(process.kill).mockRestore()
+        await child.stop()
+        expect(readdirSync(join(scripts, 'notes'))).toEqual([])
+    })
+})
+
+describe.runIf(process.platform === 'linux')('the watcher', () => {
+    it('ends the whole group once the backend end of its pipe closes, as when the backend ends', async () => {
+        const child = spawn('/bin/sh', ['-c', WATCHER, 'rabbitdock', 'sh', '-c', 'sleep 600 & wait'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
+        await once(child, 'spawn')
+        groups.push(child.pid!)
+        await vi.waitFor(() => expect(membersOf(child.pid!).length).toBeGreaterThanOrEqual(3))
+        child.stdio[3]!.destroy()
+        await vi.waitFor(() => expect(groupExists(child.pid!)).toBe(false))
+    })
+
+    it('becomes the executable, which does not get the pipe', async () => {
+        const marker = join(scripts, 'fds')
+        const child = spawn('/bin/sh', ['-c', WATCHER, 'rabbitdock', 'sh', '-c', `ls /proc/$$/fd > ${marker}; echo $$ >> ${marker}`], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
+        await once(child, 'exit')
+        const lines = readFileSync(marker, 'utf8').trim().split('\n')
+        expect(lines.at(-1)).toBe(String(child.pid))
+        expect(lines).not.toContain('3')
+        child.stdio[3]!.destroy()
+    })
+})

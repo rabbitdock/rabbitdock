@@ -25,6 +25,7 @@ async function start(folder = mkdtempSync(join(tmpdir(), 'rabbitdock-finance-'))
         dataDir: folder,
         cacheDir: join(folder, 'cache'),
         isAppFolder: () => false,
+        spawn: () => Promise.reject(new Error('Finance starts no process')),
         emit: () => {},
         database: (migrations) => {
             const db = openModuleDatabase(join(folder, 'data.sqlite'), migrations)

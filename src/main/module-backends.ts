@@ -1,7 +1,7 @@
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { containBackend, type Contain, type Containment } from './backend-containment'
+import { containBackend, endLeftovers, type Contain, type Containment } from './backend-containment'
 import type { FromBackendHost, ToBackendHost } from './backend-messages'
 
 interface PendingCall {
@@ -47,12 +47,15 @@ export class ModuleBackends {
     constructor(
         private readonly hostPath: string,
         // The app's profile, and where each module's data folder and cache folder go in it, see
-        // BackendContext.
+        // BackendContext, and the folder of the notes of the processes its backends start, see
+        // process-records.ts.
         private readonly appDir: string,
         private readonly dataRoot: string,
         private readonly cacheRoot: string,
+        private readonly processRoot: string,
         private readonly onEvent: (moduleId: string, event: string, data: unknown) => void,
         private readonly contain: Contain = containBackend,
+        private readonly endLeftoversOf: (dir: string, timeoutMs: number) => Promise<void> = endLeftovers,
     ) {}
 
     call(moduleId: string, backendPath: string, method: string, params: unknown): Promise<unknown> {
@@ -133,6 +136,11 @@ export class ModuleBackends {
         this.stop(moduleId, reason)
         const backends = [...this.ending].filter((backend) => backend.moduleId === moduleId)
         await Promise.all(backends.map((backend) => this.confirm(backend)))
+        try {
+            await this.endLeftoversOf(join(this.processRoot, moduleId), STOP_TIMEOUT_SECONDS * 1000)
+        } catch (error) {
+            throw notEnded(moduleId, error)
+        }
     }
 
     // Resolves once the backend's process exited and nothing it started is left, and rejects when
@@ -147,7 +155,7 @@ export class ModuleBackends {
         try {
             await Promise.race([Promise.all([backend.exited, backend.containment?.end(STOP_TIMEOUT_SECONDS * 1000)]), late])
         } catch (error) {
-            throw new Error(`The processes of ${backend.moduleId} did not end within ${STOP_TIMEOUT_SECONDS} seconds, so the app left its files as they were`, { cause: error })
+            throw notEnded(backend.moduleId, error)
         } finally {
             clearTimeout(timer)
         }
@@ -161,7 +169,8 @@ export class ModuleBackends {
         mkdirSync(cacheDir, { recursive: true })
         const child = utilityProcess.fork(this.hostPath, [], { serviceName: `RabbitDock module ${moduleId}` })
         const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-        const backend: RunningBackend = { moduleId, child, exited, pending: new Map(), queue: [{ type: 'start', backendPath, appDir: this.appDir, dataDir, cacheDir }] }
+        const processDir = join(this.processRoot, moduleId)
+        const backend: RunningBackend = { moduleId, child, exited, pending: new Map(), queue: [{ type: 'start', backendPath, appDir: this.appDir, dataDir, cacheDir, processDir }] }
         child.once('spawn', () => {
             // The module's code only runs in a process whose end ends everything it starts.
             try {
@@ -203,6 +212,10 @@ export class ModuleBackends {
         this.running.set(moduleId, backend)
         return backend
     }
+}
+
+function notEnded(moduleId: string, cause: unknown): Error {
+    return new Error(`The processes of ${moduleId} did not end within ${STOP_TIMEOUT_SECONDS} seconds, so the app left its files as they were`, { cause })
 }
 
 // Only module-host.ts sends messages, but the backend runs in the same process and could post
