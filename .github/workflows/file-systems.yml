@@ -1,0 +1,59 @@
+name: file-systems
+
+# Repeats the tests of moveNew, see src/main/move-new.test.ts, on a FAT32 and an exFAT volume that
+# each job makes for itself, on Linux and on Windows. The CI of each push has no need for them, so
+# they run only when asked, from the Actions tab.
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    linux:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 26
+            - run: npm ci
+            # Images on loop devices, read by the kernel's own vfat and exfat drivers, and owned by the
+            # runner's user, which FAT keeps no owners for.
+            - run: |
+                  sudo apt-get update
+                  sudo apt-get install -y dosfstools exfatprogs
+                  truncate -s 256M "$RUNNER_TEMP/fat32.img" "$RUNNER_TEMP/exfat.img"
+                  mkfs.vfat -F 32 "$RUNNER_TEMP/fat32.img"
+                  mkfs.exfat "$RUNNER_TEMP/exfat.img"
+                  sudo mkdir -p /mnt/fat32 /mnt/exfat
+                  sudo mount -t vfat -o loop,uid="$(id -u)",gid="$(id -g)" "$RUNNER_TEMP/fat32.img" /mnt/fat32
+                  sudo mount -t exfat -o loop,uid="$(id -u)",gid="$(id -g)" "$RUNNER_TEMP/exfat.img" /mnt/exfat
+                  findmnt /mnt/fat32 /mnt/exfat
+            - run: npx vitest run src/main/move-new.test.ts
+              env:
+                  RABBITDOCK_TEST_MOVE_DIRS: /mnt/fat32:/mnt/exfat
+
+    windows:
+        runs-on: windows-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 26
+            - run: npm ci
+            # Virtual disks that diskpart makes, formats and mounts, which the runner can do since it
+            # runs as an administrator.
+            - shell: pwsh
+              run: |
+                  foreach ($volume in @(@{ fs = 'fat32'; letter = 'F' }, @{ fs = 'exfat'; letter = 'G' })) {
+                      $disk = Join-Path $env:RUNNER_TEMP "$($volume.fs).vhdx"
+                      $script = Join-Path $env:RUNNER_TEMP "$($volume.fs).txt"
+                      "create vdisk file=`"$disk`" maximum=256 type=expandable", 'attach vdisk', 'create partition primary', "format fs=$($volume.fs) quick", "assign letter=$($volume.letter)" | Set-Content $script
+                      diskpart /s $script
+                      if ($LASTEXITCODE) { throw "diskpart could not make the $($volume.fs) volume" }
+                  }
+                  Get-Volume -DriveLetter F, G | Format-Table DriveLetter, FileSystem, Size
+            - run: npx vitest run src/main/move-new.test.ts
+              env:
+                  RABBITDOCK_TEST_MOVE_DIRS: 'F:\;G:\'

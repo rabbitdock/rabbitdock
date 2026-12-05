@@ -71,7 +71,9 @@ update or an uninstall touches a module's files, the app waits up to ten seconds
 processes to end, and when it cannot confirm that they did, it leaves the files as they were and
 says so. The contract's `moveNew` renames a file to a name that nothing has, and never replaces
 what is there, even on FAT32 and exFAT, since the file system itself checks the name as it renames.
-`RABBITDOCK_TEST_MOVE_DIRS`, a list of folders, repeats its tests in each, like on such a drive.
+`RABBITDOCK_TEST_MOVE_DIRS`, a list of folders, repeats its tests in each, like on such a drive, and
+the `file-systems` workflow, which runs only when asked from the Actions tab, repeats them on a
+FAT32 and an exFAT volume on Linux and on Windows.
 
 The app installs modules from a list that each release publishes as `catalog.json`, beside the
 packages that `npm run pack:module` makes. While no module is installed, the app offers the list in
