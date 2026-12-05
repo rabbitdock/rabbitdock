@@ -29,7 +29,8 @@ jobs:
                   sudo mkdir -p /mnt/fat32 /mnt/exfat
                   sudo mount -t vfat -o loop,uid="$(id -u)",gid="$(id -g)" "$RUNNER_TEMP/fat32.img" /mnt/fat32
                   sudo mount -t exfat -o loop,uid="$(id -u)",gid="$(id -g)" "$RUNNER_TEMP/exfat.img" /mnt/exfat
-                  findmnt /mnt/fat32 /mnt/exfat
+                  findmnt --target /mnt/fat32
+                  findmnt --target /mnt/exfat
             - run: npx vitest run src/main/move-new.test.ts
               env:
                   RABBITDOCK_TEST_MOVE_DIRS: /mnt/fat32:/mnt/exfat

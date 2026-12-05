@@ -15,8 +15,9 @@ afterEach(() => {
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
+// The root folder of a volume, like F:\, is there already, and Windows refuses to make it again.
 function folderIn(root: string): string {
-    mkdirSync(root, { recursive: true })
+    if (!existsSync(root)) mkdirSync(root, { recursive: true })
     const folder = mkdtempSync(join(root, 'rabbitdock-move-'))
     folders.push(folder)
     return folder
