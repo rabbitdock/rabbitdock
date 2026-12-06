@@ -51,20 +51,37 @@ export async function spawnLinux(file: string, args: readonly string[], output: 
         throw error
     }
     const group = child.pid!
-    records.setGroup(token, group)
     const watcher = child.stdio[3] as Socket
     watcher.on('error', () => {})
     let stopped = false
+    // Once the group is gone, nothing signals its id again, which the system may give to another.
+    let gone = false
+    // The end in progress, which a second call joins, and which a call after one ran out of time
+    // starts again.
+    let ending: Promise<void> | undefined
     // Ends the group, also once the executable exited, since what it left running ends with it.
-    const end = async () => {
-        kill(-group)
-        const deadline = Date.now() + timeoutMs
-        while (groupExists(group)) {
-            if (Date.now() >= deadline) throw new Error(`The processes of ${file} were still running after ${timeoutMs} ms`)
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS))
-        }
-        watcher.destroy()
-        records.remove(token)
+    const end = (): Promise<void> => {
+        if (gone) return Promise.resolve()
+        ending ??= (async () => {
+            kill(-group)
+            const deadline = Date.now() + timeoutMs
+            while (groupExists(group)) {
+                if (Date.now() >= deadline) throw new Error(`The processes of ${file} were still running after ${timeoutMs} ms`)
+                await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+            }
+            gone = true
+            watcher.destroy()
+            records.remove(token)
+        })().finally(() => (ending = undefined))
+        return ending
+    }
+    // A group whose note cannot say its group still has the token, by which a later end finds its
+    // processes, but it ends now, since nobody would hold it.
+    try {
+        records.setGroup(token, group)
+    } catch (error) {
+        await end().catch(() => {})
+        throw error
     }
     const relay = relayOutput(output, () => end().catch(() => {}))
     const written = Promise.all([relay.take('stdout', child.stdout!), relay.take('stderr', child.stderr!)])

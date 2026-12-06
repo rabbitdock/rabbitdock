@@ -11,13 +11,14 @@
 // since a note from an earlier one names processes that are gone, and the group, once the leader
 // started, so that what ends a whole group is a process with the token that is still in that group.
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 // The variable of the environment that holds a group's token.
 export const PROCESS_TOKEN = 'RABBITDOCK_PROCESS'
-// The name of a note, its token, which randomUUID gives, and .json.
+// The name of a note, its token, which randomUUID gives, and .json, and of a note being written.
 const NOTE_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
+const NOTE_BEING_WRITTEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json\.new$/
 // How often endRecorded checks whether the processes are gone.
 const POLL_MS = 20
 
@@ -47,8 +48,12 @@ export class ProcessRecords {
         rmSync(join(this.dir, `${token}.json`), { force: true })
     }
 
+    // Writes the note beside it and renames it over the one before, so that a note is always one
+    // or the other whole, also when this stops in the middle.
     private write(token: string, fields: { group?: number }): void {
-        writeFileSync(join(this.dir, `${token}.json`), JSON.stringify({ boot: bootId(this.proc), token, ...fields }))
+        const path = join(this.dir, `${token}.json`)
+        writeFileSync(`${path}.new`, JSON.stringify({ boot: bootId(this.proc), token, ...fields }))
+        renameSync(`${path}.new`, path)
     }
 }
 
@@ -56,20 +61,28 @@ export class ProcessRecords {
 // still running after timeoutMs, keeping the notes. A process with a group's token that is still in
 // the noted group ends with the whole group, since another process of it can have a cleared
 // environment, and one that is in another group ends alone. A note of an earlier boot, or whose token
-// is not its name, is removed without ending anything, and a file not named like a note is left.
+// is not its name, is removed without ending anything, and so is a note that was being written when
+// its backend stopped, while a file not named like a note is left. A folder that is not there has no
+// notes, while one that cannot be read rejects, like processes still running, so that nothing touches
+// the module's files.
 // Stryker disable next-line StringLiteral: only the tests on Linux read the real /proc
 export async function endRecorded(dir: string, timeoutMs: number, proc = '/proc'): Promise<void> {
     let names: string[]
     try {
         names = readdirSync(dir)
-    } catch {
-        return
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
     }
     const boot = bootId(proc)
     const groups = new Map<string, number | undefined>()
     for (const name of names) {
         const token = NOTE_NAME.exec(name)?.[1]
-        if (token === undefined) continue
+        if (token === undefined) {
+            // Stryker disable next-line ObjectLiteral,BooleanLiteral: like the notes below
+            if (NOTE_BEING_WRITTEN.test(name)) rmSync(join(dir, name), { force: true })
+            continue
+        }
         const note = noteOf(join(dir, name))
         if (note?.boot === boot && note.token === token) {
             // Only a group that can be a process's other than init's.

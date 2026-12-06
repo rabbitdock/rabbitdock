@@ -66,6 +66,16 @@ describe('ProcessRecords', () => {
         records.remove(token)
         expect(readdirSync(notes)).toHaveLength(1)
     })
+
+    it('keeps the note before whole when writing the next one stops in the middle', () => {
+        const { proc, notes } = system()
+        const records = new ProcessRecords(notes, proc)
+        const token = records.add()
+        // A folder where the next note is written, which writing it fails on.
+        mkdirSync(join(notes, `${token}.json.new`))
+        expect(() => records.setGroup(token, 4321)).toThrow()
+        expect(JSON.parse(readFileSync(join(notes, `${token}.json`), 'utf8'))).toEqual({ boot: 'boot-1', token })
+    })
 })
 
 describe('endRecorded', () => {
@@ -167,6 +177,22 @@ describe('endRecorded', () => {
     it('has nothing to end without notes', async () => {
         const { proc, notes } = system()
         await expect(endRecorded(notes, 1000, proc)).resolves.toBeUndefined()
+    })
+
+    it('rejects when the folder of notes cannot be read, so that nothing goes on as if it had none', async () => {
+        const { proc, notes } = system()
+        writeFileSync(notes, 'not a folder')
+        await expect(endRecorded(notes, 1000, proc)).rejects.toThrow(expect.objectContaining({ code: 'ENOTDIR' }))
+    })
+
+    it('removes a note that was being written when its backend stopped, and nothing else of the kind', async () => {
+        const { proc, notes } = system()
+        const token = new ProcessRecords(notes, proc).add()
+        note(notes, `${token}.json.new`, { boot: 'boot-1', token, group: 100 })
+        note(notes, `${token}.json.new.old`, '')
+        note(notes, `x${token}.json.new`, '')
+        await endRecorded(notes, 1000, proc)
+        expect(readdirSync(notes).sort()).toEqual([`${token}.json.new.old`, `x${token}.json.new`])
     })
 })
 

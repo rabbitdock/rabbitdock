@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { groupOf, ProcessRecords } from './process-records'
+import { groupOf, processesWith, ProcessRecords } from './process-records'
 import { spawnLinux, WATCHER } from './spawn-linux'
 
 let scripts: string
@@ -184,7 +184,31 @@ describe.runIf(process.platform === 'linux')('spawnLinux', () => {
         expect(groupExists(child.pid)).toBe(false)
     })
 
-    it('rejects when the group is not confirmed gone in time, and keeps its note', async () => {
+    it('joins an end in progress, and signals the group no more once it is gone', async () => {
+        const { child } = await run('forever.ts')
+        const signals = vi.spyOn(process, 'kill')
+        const toGroup = () => signals.mock.calls.filter(([target, signal]) => target === -child.pid && signal === 'SIGKILL')
+        await Promise.all([child.stop(), child.stop()])
+        expect(toGroup()).toHaveLength(1)
+        expect(await child.exited).toBeNull()
+        const calls = signals.mock.calls.length
+        // Neither a signal nor a check of whether the group is there.
+        await child.stop()
+        expect(signals).toHaveBeenCalledTimes(calls)
+    })
+
+    it('ends the group and rejects when its note cannot say the group', async () => {
+        const add = vi.spyOn(records, 'add')
+        vi.spyOn(records, 'setGroup').mockImplementationOnce(() => {
+            throw new Error('No room on the disk')
+        })
+        await expect(spawnLinux(process.execPath, [join(scripts, 'forever.ts')], {}, records, 5000)).rejects.toThrow('No room on the disk')
+        const token = add.mock.results[0]!.value as string
+        expect(processesWith(new Set([token]))).toEqual([])
+        expect(readdirSync(join(scripts, 'notes'))).not.toContain(`${token}.json`)
+    })
+
+    it('rejects when the group is not confirmed gone in time, keeps its note, and ends it at a later try', async () => {
         const { child } = await run('forever.ts', [], 100)
         vi.spyOn(process, 'kill').mockReturnValue(true)
         await expect(child.stop()).rejects.toThrow(`The processes of ${process.execPath} were still running after 100 ms`)
