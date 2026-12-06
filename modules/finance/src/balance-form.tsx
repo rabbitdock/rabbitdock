@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react
 import { flushSync } from 'react-dom'
 import { MAX_AMOUNT } from './entries'
 import { formatDate, isDate, today, type Balance, type Investment } from './investments'
-import type { Mistake, Money } from './money'
+import { amountIn, type Mistake, type Money, type Typed } from './money'
 
 // 10,000 in the currency, like R$ 10.000,00, as an example of how to write a balance.
 const EXAMPLE_AMOUNT = 100_000_000
@@ -29,9 +29,8 @@ interface BalanceFormProps {
 // Enter saves. A new balance for a day that has one replaces it, which the dialog says. An earlier
 // balance can also move to another day, or go.
 export function BalanceForm({ investment, balance, money, locale, backend, onSaving, onDone }: BalanceFormProps) {
-    // Like an entry's amount, see entry-form.tsx, a balance left as it was saves as it was.
-    const initialAmount = balance ? money.text(balance.amount) : ''
-    const [amount, setAmount] = useState(initialAmount)
+    const [typed, setTyped] = useState<Typed>()
+    const amount = amountIn(typed, money, balance?.amount)
     const [date, setDate] = useState(balance?.date ?? today())
     const [errors, setErrors] = useState<Partial<Record<Field, Mistake>>>({})
     const [failure, setFailure] = useState('')
@@ -60,7 +59,7 @@ export function BalanceForm({ investment, balance, money, locale, backend, onSav
 
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
-        const value = balance && amount === initialAmount ? balance.amount : money.parse(amount)
+        const { value } = amount
         const found: Partial<Record<Field, Mistake>> = {}
         if (value === null) found.amount = (current) => `Write the balance, like ${current.text(EXAMPLE_AMOUNT)}.`
         else if (value > MAX_AMOUNT) found.amount = (current) => `The balance can be at most ${current.format(MAX_AMOUNT)}.`
@@ -107,7 +106,7 @@ export function BalanceForm({ investment, balance, money, locale, backend, onSav
             <div className="fin:grid fin:grid-cols-2 fin:gap-4">
                 <Group>
                     <Label htmlFor={`${id}-amount`}>Balance</Label>
-                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
+                    <Input {...describe('amount')} value={amount.text} onChange={(event) => setTyped({ text: event.target.value, money })} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
                     {message('amount')}
                 </Group>
                 <Group>

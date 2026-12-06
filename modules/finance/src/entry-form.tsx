@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react
 import { flushSync } from 'react-dom'
 import { formatPeriod } from './format'
 import { MAX_AMOUNT, MAX_MONTHS, type Entry, type EntryFields, type Kind } from './entries'
-import type { Mistake, Money } from './money'
+import { amountIn, type Mistake, type Money, type Typed } from './money'
 
 // 44.9 in the currency, like R$ 44,90, as an example of how to write an amount.
 const EXAMPLE_AMOUNT = 449_000
@@ -39,11 +39,8 @@ interface EntryFormProps {
 // bottom.
 export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: EntryFormProps) {
     const [name, setName] = useState(entry?.name ?? '')
-    // The field shows the amount in the currency's decimals, which may be fewer than it was typed
-    // with in another currency, like 44,90 shown as 45 in yen. Left as it was, it saves the amount
-    // as it was, so a change of currency and back keeps it, as entries.ts promises.
-    const initialAmount = entry ? money.text(entry.amount) : ''
-    const [amount, setAmount] = useState(initialAmount)
+    const [typed, setTyped] = useState<Typed>()
+    const amount = amountIn(typed, money, entry?.amount)
     const initialMonths = entry?.months ?? 1
     const [period, setPeriod] = useState(PRESETS.includes(initialMonths) ? String(initialMonths) : OTHER)
     const [otherMonths, setOtherMonths] = useState(PRESETS.includes(initialMonths) ? '' : String(initialMonths))
@@ -74,7 +71,7 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
 
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
-        const value = entry && amount === initialAmount ? entry.amount : money.parse(amount)
+        const { value } = amount
         const found: Partial<Record<Field, Mistake>> = {}
         if (name.trim() === '') found.name = () => 'Give it a name.'
         if (value === null) found.amount = (current) => `Write an amount, like ${current.text(EXAMPLE_AMOUNT)}.`
@@ -127,7 +124,7 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
             <div className="fin:grid fin:grid-cols-2 fin:gap-4">
                 <Group>
                     <Label htmlFor={`${id}-amount`}>Amount</Label>
-                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
+                    <Input {...describe('amount')} value={amount.text} onChange={(event) => setTyped({ text: event.target.value, money })} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
                     {message('amount')}
                 </Group>
                 <Group>

@@ -61,15 +61,25 @@ export default function FinancePage({ backend, locale: systemLocale }: ModulePag
         void load()
     }, [load])
 
+    // The page takes new settings at once, so that whatever opens next shows the amounts in them,
+    // and takes back the backend's should the save fail, see Mistake and amountIn in money.ts for the
+    // forms open meanwhile. Only the answer to the last save counts.
+    const saves = useRef(0)
     function changeSettings(next: Settings & { currency: string }) {
-        const first = !settings?.currency
+        const turn = ++saves.current
+        firstChoice.current = !settings?.currency
+        setSettings(next)
         backend.call('saveSettings', next).then(
             (saved) => {
-                firstChoice.current = first
+                if (turn !== saves.current) return
                 setSettings(saved as Settings)
                 setError('')
             },
-            (reason: Error) => setError(`Could not save the settings: ${reason.message}`),
+            (reason: Error) => {
+                setError(`Could not save the settings: ${reason.message}`)
+                // A reading that fails too leaves the page as it is, with the message above.
+                if (turn === saves.current) void backend.call('settings').then((loaded) => setSettings(loaded as Settings), () => {})
+            },
         )
     }
 

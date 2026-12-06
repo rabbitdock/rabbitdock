@@ -11,9 +11,28 @@ export const FORMAT_LOCALES = ['en-US', 'pt-BR', 'de-DE', 'fr-FR', 'de-CH', 'en-
 export const SYSTEM_FORMAT = 'system'
 
 // What a form says is wrong with a field, written with the money of the moment it shows, since the
-// settings can still change while the form is open, like those saved just before it opened, which
-// arrive from the backend after it.
+// settings can change while the form is open, like when the page takes back settings that the
+// backend could not save.
 export type Mistake = (money: Money) => string
+
+// What the user typed in a field for an amount, with the money it was typed in, see amountIn.
+export interface Typed {
+    text: string
+    money: Money
+}
+
+// The text and the amount of a field for an amount, which shows the amount saved, if there is one,
+// in the money of the moment until the user types, and reads what they typed in the money they typed
+// it in, so that no change of the settings while the form is open changes an amount. Left as it was,
+// or typed as the field shows it, it is the amount as it was saved, which may have more decimals than
+// the currency shows, like 44,90 shown as 45 in yen, so that a change of currency and back keeps it,
+// as entries.ts promises.
+export function amountIn(typed: Typed | undefined, money: Money, saved: number | undefined): { text: string; value: number | null } {
+    // Stryker disable next-line ConditionalExpression: text writes no part of a number that is not one
+    const shown = saved === undefined ? '' : money.text(saved)
+    const text = typed?.text ?? shown
+    return { text, value: saved !== undefined && text === shown ? saved : (typed?.money ?? money).parse(text) }
+}
 
 // Amounts in one currency, written the way one locale writes numbers, always with the digits 0 to 9,
 // which parse reads.

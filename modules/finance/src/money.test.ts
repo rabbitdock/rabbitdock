@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AMOUNT_SCALE, SCALE_DIGITS } from './entries'
-import { currencyChoices, FORMAT_LOCALES, formatChoices, money, percent, signedPercent, SYSTEM_FORMAT } from './money'
+import { amountIn, currencyChoices, FORMAT_LOCALES, formatChoices, money, percent, signedPercent, SYSTEM_FORMAT } from './money'
 
 // An amount in the currency's unit, like 44.9 for R$ 44,90.
 const units = (value: number) => Math.round(value * AMOUNT_SCALE)
@@ -126,6 +126,34 @@ describe('money', () => {
             const values = format.digits > 0 ? [44, 1234567, 0.5] : [44, 1234567]
             expect(values.map((value) => format.parse(format.text(units(value))))).toEqual(values.map(units))
         }
+    })
+})
+
+describe('amountIn', () => {
+    // The Kuwaiti dinar has three decimals, so that a format whose dot starts them and one whose dot
+    // groups thousands read 1.234 as amounts a thousand times apart.
+    const us = money('KWD', 'en-US')
+    const br = money('KWD', 'pt-BR')
+    const saved = units(1.234)
+
+    it('shows an amount saved in the money of the moment, and keeps it as it was saved', () => {
+        expect(amountIn(undefined, us, saved)).toEqual({ text: '1.234', value: saved })
+        expect(amountIn(undefined, br, saved)).toEqual({ text: '1,234', value: saved })
+        // Typed again as the field shows it.
+        expect(amountIn({ text: '1,234', money: us }, br, saved)).toEqual({ text: '1,234', value: saved })
+        // With more decimals than the currency shows.
+        expect(amountIn(undefined, money('JPY', 'en-US'), units(44.9))).toEqual({ text: '45', value: units(44.9) })
+    })
+
+    it('reads what was typed in the money it was typed in', () => {
+        expect(amountIn({ text: '1.234', money: us }, br, saved)).toEqual({ text: '1.234', value: saved })
+        expect(amountIn({ text: '1.234', money: br }, br, saved)).toEqual({ text: '1.234', value: units(1234) })
+        expect(amountIn({ text: '2', money: us }, br, undefined)).toEqual({ text: '2', value: units(2) })
+        expect(amountIn({ text: 'abc', money: us }, br, saved)).toEqual({ text: 'abc', value: null })
+    })
+
+    it('has no amount in the empty field of a new one', () => {
+        expect(amountIn(undefined, us, undefined)).toEqual({ text: '', value: null })
     })
 })
 

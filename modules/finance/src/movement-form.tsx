@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react
 import { flushSync } from 'react-dom'
 import { MAX_AMOUNT } from './entries'
 import { formatDate, isDate, today, type Investment, type Movement, type MovementKind } from './investments'
-import type { Mistake, Money } from './money'
+import { amountIn, type Mistake, type Money, type Typed } from './money'
 
 // 500 in the currency, like R$ 500,00, as an example of how to write an amount.
 const EXAMPLE_AMOUNT = 5_000_000
@@ -31,9 +31,9 @@ interface MovementFormProps {
 // balance of a day includes that day's movements, so a movement on a day that has a balance already
 // may need that balance updated, which the dialog says, with the balance it means.
 export function MovementForm({ investment, movement, money, locale, backend, onSaving, onDone }: MovementFormProps) {
-    const initialAmount = movement ? money.text(movement.amount) : ''
     const [kind, setKind] = useState<MovementKind>(movement?.kind ?? 'contribution')
-    const [amount, setAmount] = useState(initialAmount)
+    const [typed, setTyped] = useState<Typed>()
+    const amount = amountIn(typed, money, movement?.amount)
     const [date, setDate] = useState(movement?.date ?? today())
     const [errors, setErrors] = useState<Partial<Record<Field, Mistake>>>({})
     const [failure, setFailure] = useState('')
@@ -64,8 +64,7 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
 
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
-        // Like an entry's amount, see entry-form.tsx, an amount left as it was saves as it was.
-        const value = movement && amount === initialAmount ? movement.amount : money.parse(amount)
+        const { value } = amount
         const found: Partial<Record<Field, Mistake>> = {}
         if (value === null) found.amount = (current) => `Write an amount, like ${current.text(EXAMPLE_AMOUNT)}.`
         else if (value <= 0) found.amount = () => 'The amount must be above zero.'
@@ -125,7 +124,7 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
             <div className="fin:grid fin:grid-cols-2 fin:gap-4">
                 <Group>
                     <Label htmlFor={`${id}-amount`}>Amount</Label>
-                    <Input {...describe('amount')} value={amount} onChange={(event) => setAmount(event.target.value)} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
+                    <Input {...describe('amount')} value={amount.text} onChange={(event) => setTyped({ text: event.target.value, money })} inputMode="decimal" placeholder={money.text(EXAMPLE_AMOUNT)} autoComplete="off" className="fin:tabular-nums" />
                     {message('amount')}
                 </Group>
                 <Group>

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { launchApp, userDataDir } from './app'
 
 // The finance module from modules/, which `npm run test:smoke` builds, in a throwaway profile.
@@ -8,12 +9,14 @@ async function installFinance() {
     await cp(join('out', 'modules', 'finance'), join(userDataDir(), 'modules', 'finance'), { recursive: true })
 }
 
-// Chooses the currency and the format in the settings, by the labels of their choices.
-async function choose(window: Page, currency: string, format: string) {
+// Chooses the format in the settings, and the currency when given, by the labels of their choices.
+async function choose(window: Page, currency: string | undefined, format: string) {
     await window.getByRole('button', { name: /^Settings \(/ }).click()
     const settings = window.getByRole('dialog', { name: 'Settings' })
-    await settings.getByRole('combobox', { name: 'Currency' }).click()
-    await window.getByRole('option', { name: currency, exact: true }).click()
+    if (currency !== undefined) {
+        await settings.getByRole('combobox', { name: 'Currency' }).click()
+        await window.getByRole('option', { name: currency, exact: true }).click()
+    }
     await settings.getByRole('combobox', { name: 'Number format' }).click()
     await window.getByRole('option', { name: format, exact: true }).click()
     await settings.getByRole('button', { name: 'Done' }).click()
@@ -33,6 +36,80 @@ async function expectSum(window: Page, label: string, monthly: string, yearly: s
     await expect(sum).toContainText(`${monthly} per month`)
     await expect(sum).toContainText(`${yearly} per year`)
 }
+
+// Finance's database in the profile, which the tests read and lock.
+const financeDatabase = () => join(userDataDir(), 'module-data', 'finance', 'data.sqlite')
+
+// Takes the lock that writes to Finance's database need, so that the backend answers a save only
+// once release is called, or fails it once it waited five seconds, see module-database.ts.
+function holdWrites(): () => void {
+    const database = new DatabaseSync(financeDatabase(), { timeout: 5000 })
+    database.exec('BEGIN IMMEDIATE')
+    return () => {
+        database.exec('ROLLBACK')
+        database.close()
+    }
+}
+
+// The first value of the first row that sql selects from Finance's database.
+function readValue(sql: string): unknown {
+    const database = new DatabaseSync(financeDatabase(), { readOnly: true, timeout: 5000 })
+    try {
+        return Object.values(database.prepare(sql).get() ?? {})[0]
+    } finally {
+        database.close()
+    }
+}
+
+test('the forms write in a format as soon as it is chosen, and no format that comes or goes changes an amount', async () => {
+    await installFinance()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Finance' }).click()
+        // The dinar has three decimals, so that 1.234 in one format is a thousand times 1,234 in the
+        // other, as each of them reads it.
+        await chooseFirst(window, 'Kuwaiti Dinar (KWD)', 'KWD 1,234,567.890')
+        const dialog = window.getByRole('dialog')
+        const amount = dialog.getByLabel('Amount')
+        await window.getByRole('button', { name: 'Add expense' }).click()
+        await dialog.getByLabel('Name').fill('Rent')
+        await amount.fill('1.234')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        const rent = () => readValue("SELECT amount FROM entries WHERE name = 'Rent'")
+        expect(rent()).toBe(12_340)
+
+        // A format that the backend has not saved yet already writes the amounts and the mistakes.
+        let release = holdWrites()
+        await choose(window, undefined, 'KWD 1.234.567,890')
+        await window.getByRole('button', { name: 'Add expense' }).click()
+        await expect(amount).toHaveAttribute('placeholder', '44,900')
+        await amount.fill('abc')
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(amount).toHaveAccessibleDescription('Write an amount, like 44,900.')
+        await window.keyboard.press('Escape')
+        await expect(dialog).toBeHidden()
+        release()
+        await expect.poll(() => readValue('SELECT locale FROM settings')).toBe('pt-BR')
+
+        // A format that the backend cannot save goes, also from a form that is open, whose amount,
+        // left as it was, stays the amount that was saved.
+        release = holdWrites()
+        await choose(window, undefined, 'KWD 1,234,567.890')
+        await window.getByRole('button', { name: 'Edit Rent' }).click()
+        await expect(amount).toHaveValue('1.234')
+        await expect(amount).toHaveValue('1,234', { timeout: 15_000 })
+        release()
+        await dialog.getByRole('button', { name: 'Save' }).click()
+        await expect(dialog).toBeHidden()
+        expect(rent()).toBe(12_340)
+        expect(readValue('SELECT locale FROM settings')).toBe('pt-BR')
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
 
 test('the finance module adds, edits and deletes income and expenses and sums them up', async () => {
     await installFinance()
