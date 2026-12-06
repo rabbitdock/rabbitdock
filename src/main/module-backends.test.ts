@@ -106,7 +106,8 @@ describe('ModuleBackends', () => {
         expect(child.kill).toHaveBeenCalled()
         await expect(call).rejects.toThrow('The backend of finance stopped because it could not start: database is locked')
         const again = backends.call('finance', 'backend.cjs', 'list', {})
-        expect(fork).toHaveBeenCalledTimes(2)
+        // Once the process before exited, see the next test.
+        await vi.waitFor(() => expect(fork).toHaveBeenCalledTimes(2))
         answer(spawned(1), ['Rent'])
         await expect(again).resolves.toEqual(['Rent'])
     })
@@ -212,6 +213,98 @@ describe('ModuleBackends', () => {
         const refused = backends.whileStopped(['finance'], 'because its module was uninstalled', task).then(() => undefined, (error: unknown) => error as Error)
         expect(await refused).toMatchObject({ message: 'The processes of finance did not end within 10 seconds, so the app left its files as they were', cause: stuck })
         expect(task).toHaveBeenCalledOnce()
+    })
+
+    it('starts no backend while the one before may still run, and starts one for all the calls once it is gone', async () => {
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), dataRoot(), join(tmpdir(), 'no-processes'), () => {}, contain, endLeftovers)
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        const before = spawned()
+        before.kill.mockImplementation(() => true)
+        backends.stop('finance', 'because its module was installed again')
+        const calls = [backends.call('finance', 'backend.cjs', 'list', {}), backends.call('finance', 'backend.cjs', 'list', {})]
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(fork).toHaveBeenCalledOnce()
+        before.emit('exit', 0)
+        await vi.waitFor(() => expect(fork).toHaveBeenCalledTimes(2))
+        const after = spawned(1)
+        await vi.waitFor(() => expect(after.postMessage).toHaveBeenCalledTimes(3))
+        for (const [message] of after.postMessage.mock.calls.slice(1) as [{ id: number }][]) after.emit('message', { type: 'result', id: message.id, result: ['Rent'] })
+        await expect(Promise.all(calls)).resolves.toEqual([['Rent'], ['Rent']])
+    })
+
+    it('fails a call, and starts nothing, when the backend before is not confirmed gone', async () => {
+        vi.useFakeTimers()
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), dataRoot(), join(tmpdir(), 'no-processes'), () => {}, contain, endLeftovers)
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        spawned().kill.mockImplementation(() => true)
+        backends.stop('finance', 'because its module was installed again')
+        const refused = backends.call('finance', 'backend.cjs', 'list', {}).then(() => undefined, (error: unknown) => error as Error)
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect((await refused)?.message).toBe('The processes of finance did not end within 10 seconds, so the app left its files as they were')
+        expect(fork).toHaveBeenCalledOnce()
+    })
+
+    it('starts nothing for a call that waited when the module was paused or the app began to close in the meantime', async () => {
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), dataRoot(), join(tmpdir(), 'no-processes'), () => {}, contain, endLeftovers)
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        const before = spawned()
+        before.kill.mockImplementation(() => true)
+        backends.stop('finance', 'because its module was installed again')
+        const paused = backends.call('finance', 'backend.cjs', 'list', {})
+        let finish = () => {}
+        const task = backends.whileStopped(['finance'], 'because its data was imported', () => new Promise<void>((resolve) => (finish = resolve)))
+        before.emit('exit', 0)
+        await expect(paused).rejects.toThrow('The backend of finance is stopped because its data was imported')
+        finish()
+        await task
+
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        const next = spawned(1)
+        next.kill.mockImplementation(() => true)
+        backends.stop('finance', 'because its module was installed again')
+        const closed = backends.call('finance', 'backend.cjs', 'list', {})
+        const stopped = backends.stopAll('because the app is closing')
+        next.emit('exit', 0)
+        await expect(closed).rejects.toThrow('The backend of finance is stopped because the app is closing')
+        await stopped
+        expect(fork).toHaveBeenCalledTimes(2)
+    })
+
+    it('stops every backend for the app to close, waits for what they started, and refuses calls from then on', async () => {
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), dataRoot(), join(tmpdir(), 'no-processes'), () => {}, contain, endLeftovers)
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        void backends.call('media', 'backend.cjs', 'list', {}).catch(() => {})
+        const [finance, media] = [spawned(0), spawned(1)]
+        // One end for every call, like a job's, see Job.end.
+        let finish = () => {}
+        vi.mocked(ends()[1]!).mockReturnValue(new Promise<void>((resolve) => (finish = resolve)))
+        const stopped = backends.stopAll('because the app is closing')
+        expect(backends.stopAll('because the app is closing')).toBe(stopped)
+        expect([finance.kill, media.kill].map((kill) => kill.mock.calls.length)).toEqual([1, 1])
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(endLeftovers).not.toHaveBeenCalled()
+        finish()
+        await stopped
+        expect(endLeftovers.mock.calls.map(([dir]) => dir).sort()).toEqual([join(tmpdir(), 'no-processes', 'finance'), join(tmpdir(), 'no-processes', 'media')])
+        await expect(backends.call('finance', 'backend.cjs', 'list', {})).rejects.toThrow('The backend of finance is stopped because the app is closing')
+        expect(fork).toHaveBeenCalledTimes(2)
+    })
+
+    it('says which module did not end in time as the app closes', async () => {
+        vi.useFakeTimers()
+        const backends = new ModuleBackends('host.js', dataRoot(), dataRoot(), dataRoot(), join(tmpdir(), 'no-processes'), () => {}, contain, endLeftovers)
+        void backends.call('finance', 'backend.cjs', 'list', {}).catch(() => {})
+        spawned().kill.mockImplementation(() => true)
+        const stopped = backends.stopAll('because the app is closing').then(() => undefined, (error: unknown) => error as Error)
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect((await stopped)?.message).toBe('The processes of finance did not end within 10 seconds, so the app left its files as they were')
+
+        vi.useRealTimers()
+        const leftovers = new ModuleBackends('host.js', dataRoot(), dataRoot(), dataRoot(), join(tmpdir(), 'no-processes'), () => {}, contain, endLeftovers)
+        void leftovers.call('media', 'backend.cjs', 'list', {}).catch(() => {})
+        spawned(1)
+        endLeftovers.mockRejectedValueOnce(new Error('1 processes that the backend started were still running after 10000 ms'))
+        await expect(leftovers.stopAll('because the app is closing')).rejects.toThrow('The processes of media did not end within 10 seconds')
     })
 
     it('ends what a backend started when it crashes', async () => {

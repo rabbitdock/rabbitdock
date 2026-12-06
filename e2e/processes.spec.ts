@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { cp, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -112,6 +113,42 @@ test('closing the app leaves nothing a backend started running', async () => {
     const pids = await startTree(window)
     await app.close()
     await expect.poll(() => pids.map(alive)).toEqual([false, false])
+})
+
+test('asking twice to close the app closes it once, after what its backends started is gone', async () => {
+    const { app, window } = await start()
+    await answerDialogs(app, {})
+    const pids = await startTree(window)
+    const closed = app.waitForEvent('close')
+    await app
+        .evaluate(({ app }) => {
+            app.quit()
+            app.quit()
+        })
+        .catch(() => {})
+    await closed
+    expect(pids.map(alive)).toEqual([false, false])
+})
+
+test('on Linux, the start ends what a backend left running when the app last crashed', async () => {
+    test.skip(process.platform !== 'linux', 'On Windows the crash of the main process ended its jobs')
+    // A process like one that a backend started, in a group of its own, with its token and note.
+    const token = randomUUID()
+    const orphan = spawn('sleep', ['600'], { detached: true, stdio: 'ignore', env: { ...process.env, RABBITDOCK_PROCESS: token } })
+    orphan.unref()
+    const notes = join(userDataDir(), 'module-processes', 'processes')
+    await mkdir(notes, { recursive: true })
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+    writeFileSync(join(notes, `${token}.json`), JSON.stringify({ boot, token, group: orphan.pid }))
+    const { app } = await start()
+    try {
+        await answerDialogs(app, {})
+        expect(readdirSync(notes)).toEqual([])
+        // Gone once this process, its parent, reaped it.
+        await expect.poll(() => alive(orphan.pid!)).toBe(false)
+    } finally {
+        await app.close()
+    }
 })
 
 test('a main process that is killed leaves nothing a backend started running', async () => {

@@ -8,11 +8,13 @@ import { handleDataTransfer } from './data-transfer'
 import { isAppFolder, recoverFolders } from './folders'
 import { endImport, holdsModule, IMPORT_JOURNAL, RecoveryError, recoverImport, type PendingImport } from './import-journal'
 import { APP_URL, handleAppScheme, moduleEntryUrl, moduleIconUrl, moduleStylesUrl, registerAppScheme } from './app-protocol'
+import { endAllLeftovers } from './backend-containment'
 import { DEV_PROFILE_FOLDER } from './dev-profile.mts'
 import { readInstalledModules } from './installed-modules'
 import { handleFromApp } from './ipc'
 import { lockDown } from './lockdown'
 import { ModuleBackends } from './module-backends'
+import { PROCESS_TIMEOUT_MS } from './module-process'
 import { handleModuleStore } from './module-store'
 import { watchModules } from './module-watch'
 import { readPreferences, writePreferences } from './preferences'
@@ -103,6 +105,11 @@ void app.whenReady().then(async () => {
     // BackendContext.cacheDir in module-contract.ts.
     const moduleCacheDir = join(app.getPath('userData'), 'module-cache')
     const journalFile = join(app.getPath('userData'), IMPORT_JOURNAL)
+    // The notes of the processes that backends start, see process-records.ts. What a crash left
+    // running ends first, see endAllLeftovers, and when that cannot be confirmed, the app does not
+    // start, so that nothing below touches files that one of those may still use.
+    const moduleProcessDir = join(app.getPath('userData'), 'module-processes')
+    await endAllLeftovers(moduleProcessDir, PROCESS_TIMEOUT_MS)
     await recoverFolders(moduleDataDir)
     await recoverFolders(moduleCacheDir)
     // An import whose data could not come back holds back the modules it touched until a start puts
@@ -162,7 +169,7 @@ void app.whenReady().then(async () => {
     )
 
 
-    const backends = new ModuleBackends(moduleHostPath, app.getPath('userData'), moduleDataDir, moduleCacheDir, join(app.getPath('userData'), 'module-processes'), (moduleId, event, data) => {
+    const backends = new ModuleBackends(moduleHostPath, app.getPath('userData'), moduleDataDir, moduleCacheDir, moduleProcessDir, (moduleId, event, data) => {
         for (const window of BrowserWindow.getAllWindows()) window.webContents.send(MODULE_EVENT_CHANNEL, moduleId, event, data)
     })
     handleFromApp(CALL_MODULE_CHANNEL, isAppUrl, (moduleId, method, params) => {
@@ -195,11 +202,22 @@ void app.whenReady().then(async () => {
     const oneAtATime = taskQueue()
     // An import, an install or an uninstall that closing the window would cut short goes on to its
     // end first, since stopping between two of its steps would leave the data neither as it was
-    // nor as it should be. A crash in the middle still can, short of a journal of the steps.
+    // nor as it should be. A crash in the middle still can, short of a journal of the steps. Then
+    // every backend stops, and the app waits until their processes and what those started are
+    // gone, see stopAll, which takes at most twenty seconds, and closes after that also when they
+    // are not confirmed gone, with a warning. Asking to close again in the meantime starts nothing
+    // new.
+    let closing: Promise<void> | undefined
+    let closed = false
     app.on('before-quit', (event) => {
-        if (!oneAtATime.busy()) return
+        if (closed) return
         event.preventDefault()
-        void oneAtATime.idle().then(() => app.quit())
+        closing ??= (async () => {
+            await oneAtATime.idle()
+            await backends.stopAll('because the app is closing').catch((error: unknown) => console.warn(error))
+            closed = true
+            app.quit()
+        })()
     })
     const { catalogIcon } = handleModuleStore({
         isAppUrl,

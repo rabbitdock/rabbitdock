@@ -42,6 +42,10 @@ export class ModuleBackends {
     // Backends that were ended or exited but whose processes, or those they started, may still be
     // running and hold their module's files, see confirm.
     private readonly ending = new Set<RunningBackend>()
+    // The backends that start once those of their module before are confirmed gone, see backendFor.
+    private readonly starting = new Map<string, Promise<RunningBackend>>()
+    // Why every call fails, once the app closes, see stopAll.
+    private closing: string | undefined
     private nextCallId = 1
 
     constructor(
@@ -59,13 +63,18 @@ export class ModuleBackends {
     ) {}
 
     call(moduleId: string, backendPath: string, method: string, params: unknown): Promise<unknown> {
-        // A call during a pause comes from a page that saw the data and the code from before, so
-        // afterwards it would work on what replaced them, like changing an entry by an id that an
-        // import gave to another, or starting a module that was just uninstalled and making its
-        // data folder again. It fails instead, and the page loads again once the pause ends.
-        const pause = this.paused.get(moduleId)
-        if (pause) return Promise.reject(new Error(`The backend of ${moduleId} is stopped ${pause.reason}`))
-        const backend = this.running.get(moduleId) ?? this.start(moduleId, backendPath)
+        let backend: RunningBackend | Promise<RunningBackend>
+        try {
+            this.refuseCalls(moduleId)
+            backend = this.running.get(moduleId) ?? this.backendFor(moduleId, backendPath)
+        } catch (error) {
+            return Promise.reject(error as Error)
+        }
+        // A backend that runs, or starts now, gets the call at once.
+        return backend instanceof Promise ? backend.then((started) => this.callOn(started, moduleId, method, params)) : this.callOn(backend, moduleId, method, params)
+    }
+
+    private callOn(backend: RunningBackend, moduleId: string, method: string, params: unknown): Promise<unknown> {
         const id = this.nextCallId++
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
@@ -87,6 +96,55 @@ export class ModuleBackends {
             send(backend, { type: 'call', id, method, params })
         })
     }
+
+    // The module's backend, started now when no backend of it from before may still be running, or
+    // else once those are confirmed gone, and never while one of them may be, since the new one would
+    // open the files that the old one still uses. Calls that come in the meantime wait for the same
+    // start, and fail when the old ones are not confirmed gone, or when the module was paused or the
+    // app began to close in the meantime.
+    private backendFor(moduleId: string, backendPath: string): RunningBackend | Promise<RunningBackend> {
+        const starting = this.starting.get(moduleId)
+        if (starting) return starting
+        const before = [...this.ending].filter((backend) => backend.moduleId === moduleId)
+        if (before.length === 0) return this.start(moduleId, backendPath)
+        const started = (async () => {
+            await Promise.all(before.map((backend) => this.confirm(backend)))
+            this.refuseCalls(moduleId)
+            return this.running.get(moduleId) ?? this.start(moduleId, backendPath)
+        })().finally(() => this.starting.delete(moduleId))
+        this.starting.set(moduleId, started)
+        return started
+    }
+
+    // A call during a pause comes from a page that saw the data and the code from before, so
+    // afterwards it would work on what replaced them, like changing an entry by an id that an import
+    // gave to another, or starting a module that was just uninstalled and making its data folder
+    // again. It fails instead, and the page loads again once the pause ends. Once the app closes,
+    // every call fails.
+    private refuseCalls(moduleId: string): void {
+        const reason = this.closing ?? this.paused.get(moduleId)?.reason
+        if (reason) throw new Error(`The backend of ${moduleId} is stopped ${reason}`)
+    }
+
+    // Stops every backend for the app to close, and resolves once their processes and what they
+    // started are gone, or rejects when that is not confirmed, after at most STOP_TIMEOUT_SECONDS
+    // for the backends and as long again for what they left. Every call fails from then on. A second
+    // call joins the first.
+    stopAll(reason: string): Promise<void> {
+        this.closing ??= reason
+        this.stoppingAll ??= (async () => {
+            for (const [moduleId, backend] of this.running) this.end(moduleId, backend, reason)
+            const modules = new Set([...this.ending].map((backend) => backend.moduleId))
+            await Promise.all([...this.ending].map((backend) => this.confirm(backend)))
+            // Those about to start waited for the same backends, and start nothing, since the app is
+            // closing.
+            await Promise.allSettled(this.starting.values())
+            await Promise.all([...modules].map((moduleId) => this.endLeftoversOfModule(moduleId)))
+        })()
+        return this.stoppingAll
+    }
+
+    private stoppingAll: Promise<void> | undefined
 
     // Stops a module's backend, if it runs, so that the next call starts the module's code again,
     // like after the module was installed again. The calls in flight end with the given reason.
@@ -136,6 +194,11 @@ export class ModuleBackends {
         this.stop(moduleId, reason)
         const backends = [...this.ending].filter((backend) => backend.moduleId === moduleId)
         await Promise.all(backends.map((backend) => this.confirm(backend)))
+        await this.endLeftoversOfModule(moduleId)
+    }
+
+    // Ends what the module's backends left running, see endLeftovers.
+    private async endLeftoversOfModule(moduleId: string): Promise<void> {
         try {
             await this.endLeftoversOf(join(this.processRoot, moduleId), STOP_TIMEOUT_SECONDS * 1000)
         } catch (error) {

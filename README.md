@@ -66,10 +66,13 @@ is in a job object, which the main process holds, and each executable starts sus
 of its own, nested in the backend's, and runs only once it is in it. On Linux each executable
 starts in a process group of its own under a shell that kills the group once the backend's end of
 a pipe closes, and carries a random token in its environment, which every process it starts
-inherits, so that a group that outlived its backend is still found and ended. Before an import, an
-update or an uninstall touches a module's files, the app waits up to ten seconds for those
-processes to end, and when it cannot confirm that they did, it leaves the files as they were and
-says so. The contract's `moveNew` renames a file to a name that nothing has, and never replaces
+inherits, so that a group that outlived its backend is still found and ended. An executable gets
+none of the handles or descriptors of the backend's process but its standard streams. Before an
+import, an update or an uninstall touches a module's files, the app waits up to ten seconds for
+those processes to end, and when it cannot confirm that they did, it leaves the files as they were
+and says so. A module's backend starts again only once the one before is confirmed gone, closing
+the app stops every backend and waits for their processes, for at most twenty seconds, and a start
+after a crash ends what backends left running before it puts back any folder the crash left halfway. The contract's `moveNew` renames a file to a name that nothing has, and never replaces
 what is there, even on FAT32 and exFAT, since the file system itself checks the name as it renames.
 `RABBITDOCK_TEST_MOVE_DIRS`, a list of folders, repeats its tests in each, like on such a drive, and
 the `file-systems` workflow, which runs only when asked from the Actions tab, repeats them on a
