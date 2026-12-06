@@ -34,6 +34,8 @@ export interface FormatOption extends Format {
 // What Media shows of a URL before the download.
 export interface Inspection {
     title: string
+    // The site's id of the video, which goes in the name of the file, or empty when it has none.
+    videoId: string
     channel: string | null
     // In seconds.
     duration: number | null
@@ -61,6 +63,7 @@ export function parseInspection(value: unknown): Inspection {
     if (options.length === 0) throw new Error('yt-dlp found nothing to download at this URL')
     return {
         title: text(info['title']) ?? 'Untitled',
+        videoId: text(info['id']) ?? '',
         channel: text(info['channel']) ?? text(info['uploader']),
         duration: count(info['duration']),
         options,
@@ -68,12 +71,13 @@ export function parseInspection(value: unknown): Inspection {
     }
 }
 
-// A format with an id, of which anything else, like a text, has none. A format with neither video
-// nor audio, like a storyboard, buildOptions leaves out.
+// A format with an id that yt-dlp can select as it is, see formatSelector, of which anything else,
+// like a text, has none. A format with neither video nor audio, like a storyboard, buildOptions
+// leaves out.
 function parseFormat(value: unknown): Format | undefined {
     const format = Object(value) as Record<string, unknown>
     const id = text(format['format_id'])
-    if (!id) return undefined
+    if (!id || !LITERAL_ID.test(id)) return undefined
     return {
         id,
         ext: text(format['ext'])?.toLowerCase() ?? 'bin',
@@ -88,6 +92,22 @@ function parseFormat(value: unknown): Format | undefined {
         language: text(format['language']),
         languagePreference: whole(format['language_preference']),
     }
+}
+
+// What a format id may hold for yt-dlp to select it as it is, see formatSelector, which never holds
+// a quote either.
+const LITERAL_ID = /^[A-Za-z0-9._-]+$/
+
+// The selector that yt-dlp's -f takes for an option, a format by its id, or a video and an audio
+// joined, or undefined for an id that is not an option's. Each format is picked by a condition on
+// format_id in brackets, since a bare id like mp4, best or ba would mean something else, with the id
+// in quotes, which yt-dlp compares as text, while it compares an id of digits alone, like 140, as a
+// number, which no format_id equals. A condition alone means best, which needs both video and
+// audio, hence b*, which takes either.
+export function formatSelector(optionId: string): string | undefined {
+    const ids = optionId.split('+')
+    if (ids.length > 2 || !ids.every((id) => LITERAL_ID.test(id))) return undefined
+    return ids.map((id) => `b*[format_id='${id}']`).join('+')
 }
 
 // Trimmed text, or null for anything else or nothing.

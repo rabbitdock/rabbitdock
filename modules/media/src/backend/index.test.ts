@@ -1,10 +1,18 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { BackendContext } from '@rabbitdock/contract'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openModuleDatabase, type ModuleDatabase } from '../../../../src/main/module-database'
+import type { DownloadsState } from '../downloads'
 import backend from './index'
 import type { Run } from './inspect'
+
+// accessSync checks as ever, unless a test says the library cannot be written in.
+vi.mock(import('node:fs'), async (importOriginal) => {
+    const actual = await importOriginal()
+    return { ...actual, accessSync: vi.fn(actual.accessSync) }
+})
 
 // yt-dlp, which the tests answer for.
 const runYtDlp = vi.hoisted(() => vi.fn<Run>())
@@ -33,14 +41,15 @@ function folder(): string {
 
 // Starts the backend the way the app's module host does, with its database in the given folder.
 // The app's profile is the given folder, or none.
-async function start(dataDir = folder(), emit: (event: string, data?: unknown) => void = () => {}, profile?: string) {
+async function start(dataDir = folder(), emit: (event: string, data?: unknown) => void = () => {}, profile?: string, spawn?: BackendContext['spawn']) {
     const methods = await backend({
         dataDir,
         cacheDir: join(dataDir, 'cache'),
         // The app's own check also follows links, see isAppFolder in src/main/folders.ts.
         isAppFolder: (path) => profile !== undefined && path.startsWith(profile),
-        // The tests answer for yt-dlp and the tools, see runYtDlp and defaultDependencies above.
-        spawn: () => Promise.reject(new Error('Media starts no process in these tests')),
+        // The tests answer for yt-dlp and the tools, see runYtDlp and defaultDependencies above,
+        // and downloads.test.ts runs a fake yt-dlp for the downloads.
+        spawn: spawn ?? (() => Promise.reject(new Error('Media starts no process in these tests'))),
         moveNew: () => Promise.reject(new Error('Media moves no file yet')),
         emit,
         database: (migrations) => {
@@ -55,24 +64,26 @@ async function start(dataDir = folder(), emit: (event: string, data?: unknown) =
 
 describe('the tools of the media backend', () => {
     it('says what tools it has, and updates them in the background, telling the page each step', async () => {
-        const heard: unknown[] = []
+        const heard: [string, unknown][] = []
         const { call } = await start(folder(), (event, data) => heard.push([event, structuredClone(data)]))
         expect(await call('tools')).toStrictEqual({ installed: {}, working: null, failures: {} })
         expect(await call('updateTools')).toMatchObject({ working: 'yt-dlp' })
-        await vi.waitFor(() => expect(heard.at(-1)).toStrictEqual(['tools', { installed: {}, working: null, failures: { 'yt-dlp': 'offline', ffmpeg: 'offline', deno: 'offline' } }]))
-        expect(heard[0]).toStrictEqual(['tools', { installed: {}, working: 'yt-dlp', failures: {} }])
+        const tools = () => heard.filter(([event]) => event === 'tools')
+        await vi.waitFor(() => expect(tools().at(-1)).toStrictEqual(['tools', { installed: {}, working: null, failures: { 'yt-dlp': 'offline', ffmpeg: 'offline', deno: 'offline' } }]))
+        expect(tools()[0]).toStrictEqual(['tools', { installed: {}, working: 'yt-dlp', failures: {} }])
     })
 })
 
-describe('checking a URL with the media backend', () => {
-    // The tools in place, on Windows like the mocked dependencies say.
-    function installTools(dataDir: string) {
-        for (const file of ['yt-dlp/yt-dlp.exe', 'ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'ffmpeg/LICENSE.txt', 'deno/deno.exe']) {
-            mkdirSync(join(dataDir, 'cache', 'tools', file, '..'), { recursive: true })
-            writeFileSync(join(dataDir, 'cache', 'tools', file), '')
-        }
+// The tools in place, on Windows like the mocked dependencies say.
+function installTools(dataDir: string) {
+    for (const file of ['yt-dlp/yt-dlp.exe', 'ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'ffmpeg/LICENSE.txt', 'deno/deno.exe']) {
+        mkdirSync(join(dataDir, 'cache', 'tools', file, '..'), { recursive: true })
+        writeFileSync(join(dataDir, 'cache', 'tools', file), '')
     }
-    const answer = JSON.stringify({ title: 'Me at the zoo', channel: 'jawed', duration: 19, formats: [{ format_id: '18', vcodec: 'avc1', acodec: 'mp4a' }] })
+}
+const answer = JSON.stringify({ title: 'Me at the zoo', id: 'jNQXAC9IVRw', channel: 'jawed', duration: 19, formats: [{ format_id: '18', vcodec: 'avc1', acodec: 'mp4a' }] })
+
+describe('checking a URL with the media backend', () => {
 
     it("asks yt-dlp with Media's tools, and gives each answer a token of its own", async () => {
         runYtDlp.mockReset().mockResolvedValue(answer)
@@ -110,6 +121,76 @@ describe('checking a URL with the media backend', () => {
         const failed = await start(dataDir)
         await expect(failed.call('inspect', 'https://example.com/video')).rejects.toThrow('Video unavailable')
         await expect(failed.call('updateTools')).resolves.toMatchObject({ working: 'yt-dlp' })
+    })
+})
+
+describe('downloading with the media backend', () => {
+    // A yt-dlp that runs until it is stopped.
+    const hanging: BackendContext['spawn'] = async () => {
+        let end = () => {}
+        const exited = new Promise<number | null>((resolve) => (end = () => resolve(null)))
+        return { pid: 1, exited, stop: async () => end() }
+    }
+
+    // A backend with the tools, a library and a URL checked, whose token is 1.
+    async function ready(spawn?: BackendContext['spawn']) {
+        runYtDlp.mockReset().mockResolvedValue(answer)
+        const dataDir = folder()
+        installTools(dataDir)
+        const heard: DownloadsState[] = []
+        const media = await start(dataDir, (event, data) => event === 'downloads' && heard.push(structuredClone(data) as DownloadsState), undefined, spawn)
+        const library = folder()
+        await media.call('setLibrary', library)
+        await media.call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
+        // Once the downloads from before are checked.
+        await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0))
+        return { ...media, heard, library }
+    }
+
+    it('downloads a format of a URL checked, by its token, and tells the page', async () => {
+        const { call, heard } = await ready()
+        await expect(call('startDownload', { token: 2, format: '18' })).rejects.toThrow('Check the address again, since Media no longer has what yt-dlp said of it')
+        await expect(call('startDownload', undefined)).rejects.toThrow('Check the address again')
+        expect(await call('startDownload', { token: 1, format: '18' })).toMatchObject({ active: { title: 'Me at the zoo', phase: 'downloading' } })
+        await vi.waitFor(() => expect(heard.at(-1)).toMatchObject({ active: null, last: { outcome: 'failed', error: 'Media starts no process in these tests' } }))
+        expect(await call('downloads')).toEqual(heard.at(-1))
+    })
+
+    it('keeps only the last ten URLs checked', async () => {
+        const { call } = await ready()
+        for (let checked = 0; checked < 10; checked++) await call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
+        await expect(call('startDownload', { token: 1, format: '18' })).rejects.toThrow('Check the address again')
+        expect(await call('startDownload', { token: 2, format: '18' })).toMatchObject({ active: { phase: 'downloading' } })
+    })
+
+    it('updates no tool while a video downloads, and cancels, tries again and discards by id', async () => {
+        const { call, heard } = await ready(hanging)
+        const { active } = (await call('startDownload', { token: 1, format: '18' })) as DownloadsState
+        await expect(call('updateTools')).rejects.toThrow('Media is downloading a video with the tools, so update them once it is done')
+        await expect(call('cancelDownload', 'other')).rejects.toThrow('That download is not running')
+        await expect(call('retryDownload', 'other')).rejects.toThrow('That download does not wait for the library')
+        await expect(call('discardDownload', 'other')).rejects.toThrow('That download does not wait for the library')
+        await call('cancelDownload', active!.id)
+        await vi.waitFor(() => expect(heard.at(-1)).toMatchObject({ active: null, last: { outcome: 'canceled' } }))
+        expect(await call('updateTools')).toMatchObject({ working: 'yt-dlp' })
+    })
+
+    it('checks the library before a download, and says why it cannot take one', async () => {
+        const { call, library, dataDir } = await ready()
+        rmSync(library, { recursive: true })
+        await expect(call('startDownload', { token: 1, format: '18' })).rejects.toThrow(`There is no folder at ${library}, so connect its drive or choose the library again`)
+        mkdirSync(library)
+        vi.mocked(accessSync).mockImplementationOnce(() => {
+            throw Object.assign(new Error('read-only'), { code: 'EACCES' })
+        })
+        await expect(call('startDownload', { token: 1, format: '18' })).rejects.toThrow(`Media cannot write in ${library}`)
+        const profile = await start(dataDir, () => {}, library)
+        await profile.call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
+        await expect(profile.call('startDownload', { token: 1, format: '18' })).rejects.toThrow(`${library} is in the folder where RabbitDock keeps its own files, so choose another folder for the library`)
+        const fresh = await start()
+        installTools(fresh.dataDir)
+        await fresh.call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
+        await expect(fresh.call('startDownload', { token: 1, format: '18' })).rejects.toThrow('Choose a folder for the library first')
     })
 })
 

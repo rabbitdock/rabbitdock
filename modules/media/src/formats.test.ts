@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildOptions, formatDuration, labelOf, parseInspection, preferredOption, type Format, type FormatOption } from './formats'
+import { buildOptions, formatDuration, formatSelector, labelOf, parseInspection, preferredOption, type Format, type FormatOption } from './formats'
 
 // A format as yt-dlp's JSON writes it, a video one unless fields say otherwise.
 const raw = (fields: Record<string, unknown>) => ({ format_id: '1', ext: 'mp4', vcodec: 'avc1.4d401e', acodec: 'none', ...fields })
@@ -24,7 +24,8 @@ describe('parseInspection', () => {
                 raw({ format_id: '18', acodec: 'mp4a.40.2', height: 360 }),
             ],
         })
-        expect(inspection).toMatchObject({ title: 'Me at the zoo', channel: 'jawed', duration: 19, preferred: '160+140' })
+        expect(inspection).toMatchObject({ title: 'Me at the zoo', videoId: '', channel: 'jawed', duration: 19, preferred: '160+140' })
+        expect(parseInspection({ id: ' jNQXAC9IVRw ', formats: [raw({})] }).videoId).toBe('jNQXAC9IVRw')
         expect(ids(inspection.options)).toEqual(['160+140', '18', '160', '140'])
         expect(inspection.options.find((option) => option.id === '160')).toMatchObject({ height: 144, tbr: 80 })
         expect(parseInspection({ duration: 0, formats: [raw({})] }).duration).toBe(0)
@@ -73,6 +74,11 @@ describe('parseInspection', () => {
         })
         const [plain] = parseInspection({ formats: [{ format_id: '1', vcodec: 'vp9', filesize: 10, filesize_approx: 20, ext: 3, language_preference: 'original' }] }).options
         expect(plain).toMatchObject({ ext: 'bin', filesize: 10, languagePreference: null, hasAudio: false })
+    })
+
+    it('leaves out a format whose id yt-dlp could not select as it is', () => {
+        const options = parseInspection({ formats: [raw({ format_id: 'hls-1080p' }), raw({ format_id: 'dash-video=1500' }), raw({ format_id: 'a b' }), raw({ format_id: '251-drc.v2_x' }), raw({ format_id: 'x[0]' })] }).options
+        expect(ids(options)).toEqual(['251-drc.v2_x', 'hls-1080p'])
     })
 
     it('leaves out a format with no id or no codec, and refuses what holds nothing to download', () => {
@@ -159,6 +165,18 @@ describe('buildOptions', () => {
 
     it('joins nothing without an audio', () => {
         expect(buildOptions([format({ id: '137' })]).map((option) => option.kind)).toEqual(['video'])
+    })
+})
+
+describe('formatSelector', () => {
+    it('selects each format by a condition on its id, which yt-dlp compares as text', () => {
+        expect(formatSelector('18')).toBe("b*[format_id='18']")
+        expect(formatSelector('137+251-drc')).toBe("b*[format_id='137']+b*[format_id='251-drc']")
+        expect(formatSelector('mp4')).toBe("b*[format_id='mp4']")
+    })
+
+    it('refuses what is not one or two ids of the kind an option has', () => {
+        expect(['', '1+2+3', '137+', 'best/18', 'b*[height<720]', '18,22', 'a b', '137+140]', "18'"].map(formatSelector)).toEqual(Array(9).fill(undefined))
     })
 })
 
