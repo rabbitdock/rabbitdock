@@ -10,6 +10,11 @@ export const FORMAT_LOCALES = ['en-US', 'pt-BR', 'de-DE', 'fr-FR', 'de-CH', 'en-
 // The value of the choice that follows the system's format, which the settings keep as null.
 export const SYSTEM_FORMAT = 'system'
 
+// What a form says is wrong with a field, written with the money of the moment it shows, since the
+// settings can still change while the form is open, like those saved just before it opened, which
+// arrive from the backend after it.
+export type Mistake = (money: Money) => string
+
 // Amounts in one currency, written the way one locale writes numbers, always with the digits 0 to 9,
 // which parse reads.
 export interface Money {

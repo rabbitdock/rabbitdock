@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react
 import { flushSync } from 'react-dom'
 import { MAX_AMOUNT } from './entries'
 import { formatDate, isDate, today, type Investment, type Movement, type MovementKind } from './investments'
-import type { Money } from './money'
+import type { Mistake, Money } from './money'
 
 // 500 in the currency, like R$ 500,00, as an example of how to write an amount.
 const EXAMPLE_AMOUNT = 5_000_000
@@ -35,7 +35,7 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
     const [kind, setKind] = useState<MovementKind>(movement?.kind ?? 'contribution')
     const [amount, setAmount] = useState(initialAmount)
     const [date, setDate] = useState(movement?.date ?? today())
-    const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
+    const [errors, setErrors] = useState<Partial<Record<Field, Mistake>>>({})
     const [failure, setFailure] = useState('')
     const [busy, setBusy] = useState(false)
     const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -66,12 +66,12 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
         event.preventDefault()
         // Like an entry's amount, see entry-form.tsx, an amount left as it was saves as it was.
         const value = movement && amount === initialAmount ? movement.amount : money.parse(amount)
-        const found: Partial<Record<Field, string>> = {}
-        if (value === null) found.amount = `Write an amount, like ${money.text(EXAMPLE_AMOUNT)}.`
-        else if (value <= 0) found.amount = 'The amount must be above zero.'
-        else if (value > MAX_AMOUNT) found.amount = `The amount can be at most ${money.format(MAX_AMOUNT)}.`
-        if (!isDate(date)) found.date = 'Choose the day of the movement.'
-        else if (date > today()) found.date = 'The day cannot come after today.'
+        const found: Partial<Record<Field, Mistake>> = {}
+        if (value === null) found.amount = (current) => `Write an amount, like ${current.text(EXAMPLE_AMOUNT)}.`
+        else if (value <= 0) found.amount = () => 'The amount must be above zero.'
+        else if (value > MAX_AMOUNT) found.amount = (current) => `The amount can be at most ${current.format(MAX_AMOUNT)}.`
+        if (!isDate(date)) found.date = () => 'Choose the day of the movement.'
+        else if (date > today()) found.date = () => 'The day cannot come after today.'
         // Rendered before the focus moves, so that a screen reader hears the field as invalid.
         flushSync(() => setErrors(found))
         const first = Object.keys(found)[0]
@@ -97,7 +97,7 @@ export function MovementForm({ investment, movement, money, locale, backend, onS
     const message = (field: Field) =>
         errors[field] && (
             <p id={`${id}-${field}-error`} className="fin:text-sm fin:text-destructive">
-                {errors[field]}
+                {errors[field](money)}
             </p>
         )
 

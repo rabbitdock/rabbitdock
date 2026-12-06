@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react
 import { flushSync } from 'react-dom'
 import { MAX_AMOUNT } from './entries'
 import { formatDate, isDate, today, type Balance, type Investment } from './investments'
-import type { Money } from './money'
+import type { Mistake, Money } from './money'
 
 // 10,000 in the currency, like R$ 10.000,00, as an example of how to write a balance.
 const EXAMPLE_AMOUNT = 100_000_000
@@ -33,7 +33,7 @@ export function BalanceForm({ investment, balance, money, locale, backend, onSav
     const initialAmount = balance ? money.text(balance.amount) : ''
     const [amount, setAmount] = useState(initialAmount)
     const [date, setDate] = useState(balance?.date ?? today())
-    const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
+    const [errors, setErrors] = useState<Partial<Record<Field, Mistake>>>({})
     const [failure, setFailure] = useState('')
     const [busy, setBusy] = useState(false)
     const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -61,11 +61,11 @@ export function BalanceForm({ investment, balance, money, locale, backend, onSav
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         const value = balance && amount === initialAmount ? balance.amount : money.parse(amount)
-        const found: Partial<Record<Field, string>> = {}
-        if (value === null) found.amount = `Write the balance, like ${money.text(EXAMPLE_AMOUNT)}.`
-        else if (value > MAX_AMOUNT) found.amount = `The balance can be at most ${money.format(MAX_AMOUNT)}.`
-        if (!isDate(date)) found.date = 'Choose the day of the balance.'
-        else if (date > today()) found.date = 'The day cannot come after today.'
+        const found: Partial<Record<Field, Mistake>> = {}
+        if (value === null) found.amount = (current) => `Write the balance, like ${current.text(EXAMPLE_AMOUNT)}.`
+        else if (value > MAX_AMOUNT) found.amount = (current) => `The balance can be at most ${current.format(MAX_AMOUNT)}.`
+        if (!isDate(date)) found.date = () => 'Choose the day of the balance.'
+        else if (date > today()) found.date = () => 'The day cannot come after today.'
         // Rendered before the focus moves, so that a screen reader hears the field as invalid.
         flushSync(() => setErrors(found))
         const first = Object.keys(found)[0]
@@ -93,7 +93,7 @@ export function BalanceForm({ investment, balance, money, locale, backend, onSav
     const message = (field: Field) =>
         errors[field] && (
             <p id={`${id}-${field}-error`} className="fin:text-sm fin:text-destructive">
-                {errors[field]}
+                {errors[field](money)}
             </p>
         )
 

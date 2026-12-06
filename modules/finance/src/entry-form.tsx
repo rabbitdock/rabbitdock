@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react
 import { flushSync } from 'react-dom'
 import { formatPeriod } from './format'
 import { MAX_AMOUNT, MAX_MONTHS, type Entry, type EntryFields, type Kind } from './entries'
-import type { Money } from './money'
+import type { Mistake, Money } from './money'
 
 // 44.9 in the currency, like R$ 44,90, as an example of how to write an amount.
 const EXAMPLE_AMOUNT = 449_000
@@ -47,7 +47,7 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
     const initialMonths = entry?.months ?? 1
     const [period, setPeriod] = useState(PRESETS.includes(initialMonths) ? String(initialMonths) : OTHER)
     const [otherMonths, setOtherMonths] = useState(PRESETS.includes(initialMonths) ? '' : String(initialMonths))
-    const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
+    const [errors, setErrors] = useState<Partial<Record<Field, Mistake>>>({})
     const [failure, setFailure] = useState('')
     const [busy, setBusy] = useState(false)
     const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -75,12 +75,12 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault()
         const value = entry && amount === initialAmount ? entry.amount : money.parse(amount)
-        const found: Partial<Record<Field, string>> = {}
-        if (name.trim() === '') found.name = 'Give it a name.'
-        if (value === null) found.amount = `Write an amount, like ${money.text(EXAMPLE_AMOUNT)}.`
-        else if (value <= 0) found.amount = 'The amount must be above zero.'
-        else if (value > MAX_AMOUNT) found.amount = `The amount can be at most ${money.format(MAX_AMOUNT)}.`
-        if (months === null) found.months = `Write a whole number of months, from 1 to ${MAX_MONTHS}.`
+        const found: Partial<Record<Field, Mistake>> = {}
+        if (name.trim() === '') found.name = () => 'Give it a name.'
+        if (value === null) found.amount = (current) => `Write an amount, like ${current.text(EXAMPLE_AMOUNT)}.`
+        else if (value <= 0) found.amount = () => 'The amount must be above zero.'
+        else if (value > MAX_AMOUNT) found.amount = (current) => `The amount can be at most ${current.format(MAX_AMOUNT)}.`
+        if (months === null) found.months = () => `Write a whole number of months, from 1 to ${MAX_MONTHS}.`
         // Rendered before the focus moves, so that a screen reader hears the field as invalid.
         flushSync(() => setErrors(found))
         const first = Object.keys(found)[0]
@@ -109,7 +109,7 @@ export function EntryForm({ entry, kind, money, backend, onSaving, onDone }: Ent
     const message = (field: Field) =>
         errors[field] && (
             <p id={`${id}-${field}-error`} className="fin:text-sm fin:text-destructive">
-                {errors[field]}
+                {errors[field](money)}
             </p>
         )
 
