@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import type { DownloadsState } from '../downloads'
@@ -47,6 +48,12 @@ else {
 }
 `
 
+// rm removes as ever, unless a test says it fails.
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+    const actual = await importOriginal()
+    return { ...actual, rm: vi.fn(actual.rm) }
+})
+
 let scripts: string
 const folders: string[] = []
 const opened: ModuleDatabase[] = []
@@ -58,6 +65,7 @@ beforeAll(() => {
 
 afterEach(() => {
     vi.restoreAllMocks()
+    vi.mocked(rm).mockReset()
     for (const db of opened.splice(0)) db.close()
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
@@ -637,6 +645,45 @@ describe('createDownloads', () => {
         expect(media.busy()).toBe(false)
     })
 
+    it('refuses to try again or to discard while it checks the downloads from before', async () => {
+        const { manager } = downloads()
+        const media = manager()
+        const checking = 'Media is still checking the downloads from before it last closed, so try again in a moment'
+        expect(() => media.retry('other')).toThrow(checking)
+        await expect(media.discard('other')).rejects.toThrow(checking)
+        await media.recovered
+        expect(() => media.retry('other')).toThrow('That download does not wait for the library')
+        await expect(media.discard('other')).rejects.toThrow('That download does not wait for the library')
+    })
+
+    it('removes what a download left again a little later while another program holds it', async () => {
+        const { states, cacheDir, manager } = downloads()
+        const media = manager()
+        await media.recovered
+        vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+        const { active } = await media.start(inspected(), '137+140')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+        expect(vi.mocked(rm).mock.calls.map(([path]) => path)).toEqual([join(cacheDir, 'downloads', active!.id), join(cacheDir, 'downloads', active!.id)])
+    })
+
+    it('notes once a download whose folder it could not remove, which the next start removes', async () => {
+        const { states, cacheDir, rows, manager } = downloads()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const media = manager()
+        await media.recovered
+        vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('not empty'), { code: 'ENOTEMPTY' }))
+        const { active } = await media.start(inspected(), '137+140')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
+        expect(warn).toHaveBeenCalledWith('Media could not remove what a download left', expect.objectContaining({ code: 'ENOTEMPTY' }))
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([active!.id])
+        const again = manager()
+        await again.recovered
+        expect(again.state()).toEqual({ active: null, waiting: [], last: null })
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+        expect(rows()).toHaveLength(1)
+    })
+
     it('leaves the files of a yt-dlp that is not confirmed gone, and says so, until the next start', async () => {
         const { states, cacheDir, options, manager } = downloads()
         const spawn = options.spawn
@@ -661,7 +708,7 @@ describe('createDownloads', () => {
     })
 
     // As it starts to finish, and right before the move, in a library on the same volume and on
-    // another, where the copy is ready by then and stays for the next try.
+    // another, where the copy is ready by then, and goes, since no move from it started.
     it.each([
         ['as it starts to finish', true, (fraction: number) => fraction === 0],
         ['before the move', true, (fraction: number) => fraction === 1],
@@ -683,8 +730,7 @@ describe('createDownloads', () => {
         expect((await ended(states)).waiting).toEqual([{ id: active!.id, title: 'Me at the zoo', reason: expect.stringContaining('download.json.new') }])
         expect(media.busy()).toBe(false)
         expect(warn).toHaveBeenCalledWith('Media could not note a download, or take out its copy', expect.objectContaining({ code: 'EISDIR' }))
-        // The copy stays as long as a move from it may have started.
-        expect(readdirSync(library)).toEqual(sameVolume ? [] : [`${active!.id}.rabbitdock-part`])
+        expect(readdirSync(library)).toEqual([])
         rmSync(blocked, { recursive: true })
         media.retry(active!.id)
         expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
@@ -884,9 +930,9 @@ describe('the downloads from before the app last closed', () => {
         expect(rows()).toHaveLength(2)
     })
 
-    it('forgets one that the user dropped, whose files did not all go', async () => {
+    it('forgets one that is over, whose files did not all go', async () => {
         const { cacheDir, manager } = downloads()
-        leave(cacheDir, { id: 'dropped', ...video, reason: 'No library', dropped: true }, 'video')
+        leave(cacheDir, { id: 'closed', ...video, reason: 'No library', closed: true }, 'video')
         const media = manager()
         await media.recovered
         expect(media.state().waiting).toEqual([])
@@ -924,19 +970,63 @@ describe('the downloads from before the app last closed', () => {
         expect(media.state().waiting).toHaveLength(2)
     })
 
-    it('forgets one that yt-dlp had not finished, one without its file, and a folder without a journal, but leaves one it cannot read', async () => {
+    it('forgets one that yt-dlp had not finished, one without its file, and a folder without a journal, but leaves one whose journal it cannot read or is not JSON', async () => {
         const { cacheDir, states, manager } = downloads()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         leave(cacheDir, { id: 'downloading' }, 'part')
         leave(cacheDir, { id: 'no-file', file: 'media.mp4' })
-        mkdirSync(join(cacheDir, 'downloads', 'empty'))
-        mkdirSync(join(cacheDir, 'downloads', 'broken'))
-        writeFileSync(join(cacheDir, 'downloads', 'broken', 'download.json'), '{')
+        mkdirSync(join(cacheDir, 'downloads', 'none'))
+        // Cut short, and empty, like a power cut may leave it.
+        for (const [id, text] of [['broken', '{'], ['empty', '']]) {
+            leave(cacheDir, { id }, 'video')
+            writeFileSync(join(cacheDir, 'downloads', id!, 'download.json'), text!)
+        }
         // A folder in place of the journal, which reading fails on like a journal it may not read.
         mkdirSync(join(cacheDir, 'downloads', 'unreadable', 'download.json'), { recursive: true })
         const media = manager()
         await media.recovered
-        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual(['unreadable'])
+        expect(readdirSync(join(cacheDir, 'downloads')).toSorted()).toEqual(['broken', 'empty', 'unreadable'])
+        expect(readdirSync(join(cacheDir, 'downloads', 'empty'))).toEqual(['download.json', 'media.mp4'])
+        expect(warn).toHaveBeenCalledWith('Media could not check a download from before', expect.any(SyntaxError))
         expect(states.at(-1)).toMatchObject({ waiting: [] })
+    })
+
+    it('finishes in a library chosen since the one it moved to cannot be reached, while the cache has the file whole', async () => {
+        const { library, cacheDir, rows, states, manager } = downloads({ sameVolume: () => false })
+        const gone = join(library, 'drive')
+        const target = join(gone, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        for (const [id, file] of [['whole', 'video'], ['cut', 'vid']]) {
+            const copy = join(gone, `${id}.rabbitdock-part`)
+            leave(cacheDir, { id, ...video, copy: { path: copy, made: true }, move: { from: copy, to: target } }, file)
+        }
+        const media = manager()
+        await media.recovered
+        expect(media.state().waiting).toHaveLength(2)
+        media.retry('whole')
+        expect((await ended(states)).last).toMatchObject({ id: 'whole', outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4' })
+        expect(rows()).toEqual([expect.objectContaining({ path: join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4') })])
+        media.retry('cut')
+        expect((await ended(states)).waiting).toEqual([{ id: 'cut', title: 'Me at the zoo', reason: `Media cannot reach ${gone}, so it cannot tell whether the video reached the library` }])
+    })
+
+    it('keeps waiting for the library it moved to, while that is still the library, and then goes on there', async () => {
+        const { library, cacheDir, rows, states, options, manager } = downloads({ sameVolume: () => false })
+        const gone = join(library, 'drive')
+        options.library = () => gone
+        const copy = join(gone, 'kept.rabbitdock-part')
+        const target = join(gone, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        leave(cacheDir, { id: 'kept', ...video, copy: { path: copy, made: true }, move: { from: copy, to: target } }, 'video')
+        const media = manager()
+        await media.recovered
+        media.retry('kept')
+        expect((await ended(states)).waiting).toEqual([{ id: 'kept', title: 'Me at the zoo', reason: `Media cannot reach ${gone}, so it cannot tell whether the video reached the library` }])
+        // The drive comes back with the copy that did not move, which goes, since Media made it.
+        mkdirSync(gone)
+        writeFileSync(copy, 'video')
+        media.retry('kept')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4' })
+        expect(readdirSync(gone)).toEqual(['Me at the zoo [jNQXAC9IVRw] 1080p.mp4'])
+        expect(rows()).toEqual([expect.objectContaining({ path: target })])
     })
 
     it('leaves for the next start a download that fails along the way, and checks the others', async () => {

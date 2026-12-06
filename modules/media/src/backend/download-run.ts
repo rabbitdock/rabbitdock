@@ -30,7 +30,8 @@ export function downloadArgs(paths: ToolPaths, dir: string, selector: string, jo
         'media.%(ext)s',
         // The file is dated when it arrives, not when the site last changed it.
         '--no-mtime',
-        // A connection that stops sending fails after half a minute instead of hanging.
+        // A connection that stops sending fails after half a minute, and yt-dlp tries again, ten times
+        // at most, so that a download that stalls fails instead of hanging.
         '--socket-timeout',
         '30',
         // --print makes yt-dlp quiet, and --progress keeps the progress, a line every half second.

@@ -10,13 +10,16 @@
 // reach the library, like when its drive is gone, waits in the cache until the user tries again or
 // discards it, also after the app starts again.
 //
-// The journal notes each move before it starts, see moveOutcome, and each copy, which Media removes
-// only once it made it. A download's files go only once the processes of yt-dlp are confirmed gone,
-// and what cannot go now, or a journal that cannot be written, stays for the next start, see recover.
-// A later version of Media reads the journals that an earlier one left, so they only gain fields.
+// The journal notes each move before it starts, see moveOutcome, and each copy once Media made it,
+// which Media alone removes. A copy that the app stopped right as it made it, before the journal
+// said so, or that an uninstall stopped, which takes the cache with it, stays in the library, since
+// nothing tells it for Media's then. A download's files go only once the processes of yt-dlp are
+// confirmed gone, and what cannot go now, or a journal that cannot be written, stays for the next
+// start, see recover. A later version of Media reads the journals that an earlier one left, so they
+// only gain fields.
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { open, statfs } from 'node:fs/promises'
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { open, rm, statfs } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import type { Database, ModuleProcess } from '@rabbitdock/contract'
 import { sizeOf, type ActiveDownload, type DownloadResult, type DownloadsState } from '../downloads'
@@ -65,9 +68,9 @@ interface Journal {
     move?: { from: string; to: string }
     // Why the file waits in the cache, which only a download that does has.
     reason?: string
-    // A download that was canceled or discarded, whose files the next start removes, should they
-    // not all go now.
-    dropped?: true
+    // A download that is over, in the library, canceled or discarded, whose files the next start
+    // removes, should they not all go now.
+    closed?: true
 }
 
 export interface DownloadsOptions {
@@ -132,41 +135,49 @@ export function createDownloads(options: DownloadsOptions) {
 
     const folderOf = (id: string) => join(root, id)
 
-    // Writes the journal beside the one before and renames it over it, so that it is always whole,
-    // again a little later while another program holds it, like an antivirus on Windows.
+    // Writes the journal beside the one before, onto the disk, so that a power cut never leaves it
+    // empty, and renames it over it, so that it is always whole. Like each removal below, it goes
+    // again a little later while another program holds the file, like an antivirus on Windows.
     async function save(journal: Journal): Promise<void> {
         const path = join(folderOf(journal.id), JOURNAL)
         await retrying(async () => {
-            writeFileSync(`${path}.new`, JSON.stringify(journal))
+            const file = await open(`${path}.new`, 'w')
+            try {
+                await file.writeFile(JSON.stringify(journal))
+                await file.sync()
+            } finally {
+                await file.close()
+            }
             renameSync(`${path}.new`, path)
         })
     }
 
     // Removes the copy that Media made, and only one it made.
-    function removeCopy(journal: Journal): void {
+    async function removeCopy(journal: Journal): Promise<void> {
+        const copy = journal.copy
         // Stryker disable next-line ObjectLiteral,BooleanLiteral: a copy that was moved is gone already
-        if (journal.copy?.made) rmSync(journal.copy.path, { force: true })
+        if (copy?.made) await retrying(() => rm(copy.path, { force: true }))
         delete journal.copy
     }
 
     // Removes what the download left, its copy and its folder. What it cannot remove now stays for
     // the next start, see recover.
-    function forget(journal: Journal): void {
+    async function forget(journal: Journal): Promise<void> {
         try {
-            removeCopy(journal)
+            await removeCopy(journal)
             // Stryker disable next-line BooleanLiteral
-            rmSync(folderOf(journal.id), { recursive: true, force: true })
+            await retrying(() => rm(folderOf(journal.id), { recursive: true, force: true }))
         } catch (error) {
             console.warn('Media could not remove what a download left', error)
         }
     }
 
-    // Forgets a download that the user dropped, which the journal says first, so that the next
-    // start removes what is left instead of making it wait again.
-    async function drop(journal: Journal): Promise<void> {
-        journal.dropped = true
+    // Forgets a download that is over, which the journal says first, so that the next start removes
+    // what is left instead of making it wait again, or noting it again.
+    async function close(journal: Journal): Promise<void> {
+        journal.closed = true
         await tryTo(() => save(journal))
-        forget(journal)
+        await forget(journal)
     }
 
     // Runs a step of a download in the background, and ends the download should the step fail in a
@@ -179,8 +190,14 @@ export function createDownloads(options: DownloadsOptions) {
         })
     }
 
-    async function start(inspected: Inspected, optionId: unknown): Promise<DownloadsState> {
+    // The downloads from before wait for the check of all of them, which may note one in the library
+    // and end the download that runs, see recover.
+    function refuseWhileRecovering(): void {
         if (recovering) throw new Error('Media is still checking the downloads from before it last closed, so try again in a moment')
+    }
+
+    async function start(inspected: Inspected, optionId: unknown): Promise<DownloadsState> {
+        refuseWhileRecovering()
         if (active) throw new Error('Media downloads one video at a time, so start this one once the other is done')
         const option = inspected.options.find((candidate) => candidate.id === optionId)
         const selector = option && formatSelector(option.id)
@@ -198,7 +215,7 @@ export function createDownloads(options: DownloadsOptions) {
             await save(journal)
         } catch (error) {
             active = undefined
-            forget(journal)
+            await forget(journal)
             throw error
         }
         last = null
@@ -261,7 +278,7 @@ export function createDownloads(options: DownloadsOptions) {
                 end({ id, title, outcome: 'failed', error: 'yt-dlp did not end when asked, so its files stay until the app starts again' })
                 return
             }
-            forget(job.journal)
+            await forget(job.journal)
             end({ id, title, ...(job.canceled ? { outcome: 'canceled' } : { outcome: 'failed', error: messageOf(error) }) })
             return
         }
@@ -286,13 +303,15 @@ export function createDownloads(options: DownloadsOptions) {
             const file = join(folderOf(journal.id), journal.file!)
             if (journal.move) {
                 const outcome = await moveOutcome(journal.move, journal)
-                if (outcome === 'moved') return done(journal, journal.move.to)
-                if (outcome === 'unreachable') throw new Error(unreachable(journal.move))
+                if (outcome === 'moved') return await done(journal, journal.move.to)
+                // A library chosen since the one that cannot be reached takes the file, while the
+                // cache still has it whole. Should the move have happened, the video is in both.
+                if (outcome === 'unreachable' && (options.library() === dirname(journal.move.to) || !(await holds(file, journal)))) throw new Error(unreachable(journal.move))
                 // A copy that was lost leaves the file in the cache, which goes again. Media takes the
                 // file out of the cache only after the copy, so one that did not move still has it.
                 // Stryker disable next-line ConditionalExpression: the same without the file
                 if (outcome === 'lost' && !isFile(file)) {
-                    forget(journal)
+                    await forget(journal)
                     end({ id: journal.id, title: journal.title, outcome: 'failed', error: `The video left Media's cache for ${journal.move.to}, where it no longer is` })
                     return
                 }
@@ -300,7 +319,7 @@ export function createDownloads(options: DownloadsOptions) {
             }
             // A copy that an earlier try made goes, since this one makes its own. The journal notes
             // the file of yt-dlp first, so that the download waits should the app close meanwhile.
-            removeCopy(journal)
+            await removeCopy(journal)
             await save(journal)
             const library = options.library()
             const size = statSync(file).size
@@ -314,13 +333,15 @@ export function createDownloads(options: DownloadsOptions) {
                 if (attempt > MAX_ATTEMPTS) throw new Error(`Every name for this video is taken in ${library}`)
                 if (job.canceled) throw new Canceled()
                 const target = join(library, fileName(journal.title, journal.videoId, journal.height, extname(journal.file!), attempt))
-                journal.move = { from: source, to: target }
-                await save(journal)
+                // Noted only once the journal on the disk says it, since a move starts only then.
+                const move = { from: source, to: target }
+                await save({ ...journal, move })
+                journal.move = move
                 const failure = await moveNew(source, target).then(
                     () => undefined,
                     (error: unknown) => error as NodeJS.ErrnoException,
                 )
-                if (!failure) return done(journal, target)
+                if (!failure) return await done(journal, target)
                 // moveNew moves at once or not at all, so nothing moved.
                 delete journal.move
                 // The volume of the cache, which said it was the library's, is not, so it is copied
@@ -336,7 +357,7 @@ export function createDownloads(options: DownloadsOptions) {
             // A move that may have happened keeps the journal and its source, which may be the copy,
             // also when the download was canceled, see moveOutcome.
             if (job.canceled && !journal.move) {
-                await drop(journal)
+                await close(journal)
                 end({ id: journal.id, title: journal.title, outcome: 'canceled' })
                 return
             }
@@ -364,7 +385,8 @@ export function createDownloads(options: DownloadsOptions) {
             let bytes = 0
             for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
                 if (job.canceled) throw new Canceled()
-                await output.write(chunk)
+                // A write may take less than the whole chunk.
+                for (let written = 0; written < chunk.length; ) written += (await output.write(chunk, written)).bytesWritten
                 bytes += chunk.length
                 progress(job, (size + bytes) / size / steps)
             }
@@ -377,11 +399,11 @@ export function createDownloads(options: DownloadsOptions) {
         return copy.path
     }
 
-    function done(journal: Journal, target: string): void {
+    async function done(journal: Journal, target: string): Promise<void> {
         record.run(target, journal.url, journal.title, journal.channel, journal.videoId, journal.format, journal.size!, journal.sha256!, new Date().toISOString())
         // The copy, if there was one, is the file in the library now.
         delete journal.copy
-        forget(journal)
+        await close(journal)
         end({ id: journal.id, title: journal.title, outcome: 'saved', name: basename(target) })
     }
 
@@ -410,6 +432,7 @@ export function createDownloads(options: DownloadsOptions) {
     }
 
     function retry(id: unknown): DownloadsState {
+        refuseWhileRecovering()
         const journal = waiting.get(id as string)
         if (!journal) throw new Error('That download does not wait for the library')
         if (active) throw new Error('Media downloads one video at a time, so try again once the other is done')
@@ -422,20 +445,21 @@ export function createDownloads(options: DownloadsOptions) {
     }
 
     async function discard(id: unknown): Promise<DownloadsState> {
+        refuseWhileRecovering()
         const journal = waiting.get(id as string)
         if (!journal) throw new Error('That download does not wait for the library')
         waiting.delete(journal.id)
-        await drop(journal)
+        await close(journal)
         changed()
         return state()
     }
 
-    // What a download from before the app last closed left in the cache. One that the user dropped
-    // goes. A move that it started is done, or waits for the library when that cannot be reached,
-    // which keeps the journal also when the file left the cache, see moveOutcome. Else one without
-    // the file of yt-dlp is gone, since it starts over anyway, and one with it waits, without the
-    // copy that Media made. A folder whose journal cannot be read, or that fails along the way, is
-    // left for the next start.
+    // What a download from before the app last closed left in the cache. One that is over goes. A
+    // move that it started is done, or waits for the library when that cannot be reached, which keeps
+    // the journal also when the file left the cache, see moveOutcome. Else one without the file of
+    // yt-dlp is gone, since it starts over anyway, and one with it waits, without the copy that Media
+    // made. A folder whose journal cannot be read, or is not JSON, like one that a power cut left
+    // empty, or that fails along the way, is left for the next start.
     async function recover(): Promise<void> {
         let ids: string[]
         try {
@@ -448,17 +472,17 @@ export function createDownloads(options: DownloadsOptions) {
             try {
                 const journal = journalIn(folderOf(id))
                 if (!journal) {
-                    forget({ id } as Journal)
+                    await forget({ id } as Journal)
                     continue
                 }
-                if (journal.dropped) {
-                    forget(journal)
+                if (journal.closed) {
+                    await forget(journal)
                     continue
                 }
                 if (journal.move) {
                     const outcome = await moveOutcome(journal.move, journal)
                     if (outcome === 'moved') {
-                        done(journal, journal.move.to)
+                        await done(journal, journal.move.to)
                         continue
                     }
                     if (outcome === 'unreachable') {
@@ -469,10 +493,10 @@ export function createDownloads(options: DownloadsOptions) {
                     delete journal.move
                 }
                 if (!journal.file || !isFile(join(folderOf(id), journal.file))) {
-                    forget(journal)
+                    await forget(journal)
                     continue
                 }
-                removeCopy(journal)
+                await removeCopy(journal)
                 journal.reason ??= 'The app closed before the video reached the library'
                 waiting.set(id, journal)
             } catch (error) {
@@ -505,8 +529,8 @@ async function moveOutcome(move: { from: string; to: string }, journal: Journal)
     return (await holds(move.to, journal)) ? 'moved' : 'lost'
 }
 
-// The journal in a download's folder, or nothing when there is none or it is not JSON. A journal
-// that cannot be read throws, so that its download is not taken for one that left nothing.
+// The journal in a download's folder, or nothing when there is none. A journal that cannot be read,
+// or is not JSON, throws, so that its download is not taken for one that left nothing.
 function journalIn(dir: string): Journal | undefined {
     let text: string
     try {
@@ -516,13 +540,7 @@ function journalIn(dir: string): Journal | undefined {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
         throw error
     }
-    // Stryker disable BlockStatement: a function that returns nothing returns undefined
-    try {
-        return JSON.parse(text) as Journal
-    } catch {
-        return undefined
-    }
-    // Stryker restore BlockStatement
+    return JSON.parse(text) as Journal
 }
 
 // Whether the file at path is the download's, by its SHA-256.
@@ -545,7 +563,7 @@ async function hashFile(path: string, job: Job | undefined, onBytes: (bytes: num
     return hash.digest('hex')
 }
 
-// Runs what may fail on the way to making a download wait or dropping it, which goes on all the
+// Runs what may fail on the way to making a download wait or closing it, which goes on all the
 // same, with what the journal on the disk said before, see recover.
 async function tryTo(action: () => Promise<void> | void): Promise<void> {
     try {
