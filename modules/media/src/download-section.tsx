@@ -1,7 +1,7 @@
 import type { BackendClient } from '@rabbitdock/contract'
 import { Button, Input, Label, Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@rabbitdock/ui'
 import { useEffect, useId, useState, type SubmitEvent } from 'react'
-import type { ActiveDownload, DownloadsState } from './downloads'
+import { progressOf, type ActiveDownload, type DownloadsState } from './downloads'
 import { formatDuration, type Inspected } from './formats'
 
 // The URL of a video, which Media checks with yt-dlp, the format to download it in, chosen from
@@ -156,7 +156,7 @@ export function DownloadSection({ backend }: { backend: BackendClient }) {
     )
 }
 
-// What the running download does, how far it got, and its Cancel.
+// What the running download does, how far it got, see progressOf, and its Cancel.
 function Progress({ download, onCancel }: { download: ActiveDownload; onCancel: () => void }) {
     const percent = download.fraction === null ? undefined : Math.round(download.fraction * 100)
     return (
@@ -164,10 +164,7 @@ function Progress({ download, onCancel }: { download: ActiveDownload; onCancel: 
             <div className="med:flex med:items-center med:gap-3">
                 <div className="med:grid med:min-w-0 med:flex-1">
                     <span className="med:truncate med:font-medium">{download.title}</span>
-                    <span className="med:text-sm med:text-muted-foreground">
-                        {phaseOf(download)}
-                        {percent === undefined ? '' : ` · ${percent}%`}
-                    </span>
+                    <span className="med:text-sm med:text-muted-foreground">{progressOf(download)}</span>
                 </div>
                 <Button onClick={onCancel}>Cancel</Button>
             </div>
@@ -178,10 +175,3 @@ function Progress({ download, onCancel }: { download: ActiveDownload; onCancel: 
     )
 }
 
-// The phase as the page says it. A joined format downloads its video first and then its audio.
-export function phaseOf(download: ActiveDownload): string {
-    if (download.phase === 'processing') return 'Processing'
-    if (download.phase === 'finishing') return 'Finishing'
-    if (!download.part) return 'Downloading'
-    return `Downloading the ${download.part.index === 1 ? 'video' : 'audio'} (${download.part.index} of ${download.part.count})`
-}

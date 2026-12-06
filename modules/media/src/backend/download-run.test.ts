@@ -26,12 +26,14 @@ describe('downloadArgs', () => {
             '-o',
             'media.%(ext)s',
             '--no-mtime',
+            '--socket-timeout',
+            '30',
             '--progress',
             '--newline',
             '--progress-delta',
             '0.5',
             '--progress-template',
-            'download:rabbitdock-download %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s',
+            'download:rabbitdock-download %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s',
             '--progress-template',
             'postprocess:rabbitdock-processing %(progress.postprocessor)s',
             '--print',
@@ -47,13 +49,14 @@ describe('downloadArgs', () => {
 })
 
 describe('parseLine', () => {
-    it('reads the progress of a format, with the estimate when the size is not known', () => {
-        expect(parseLine('rabbitdock-download 137 1048576 2097152 NA')).toEqual({ kind: 'progress', format: '137', downloaded: 1048576, total: 2097152 })
-        expect(parseLine('rabbitdock-download 140 512 NA 1000.6')).toEqual({ kind: 'progress', format: '140', downloaded: 512, total: 1001 })
-        expect(parseLine('rabbitdock-download hls-1 NA NA NA')).toEqual({ kind: 'progress', format: 'hls-1', downloaded: null, total: null })
-        expect(parseLine('rabbitdock-download 18 -1 Infinity ')).toEqual({ kind: 'progress', format: '18', downloaded: null, total: null })
-        expect(parseLine('rabbitdock-download 18 0 100 NA')).toEqual({ kind: 'progress', format: '18', downloaded: 0, total: 100 })
-        expect(parseLine('rabbitdock-download ')).toEqual({ kind: 'progress', format: '', downloaded: null, total: null })
+    it('reads the progress of a format, with the estimate when the size is not known, its speed and the time left', () => {
+        const unknown = { speed: null, eta: null }
+        expect(parseLine('rabbitdock-download 137 1048576 2097152 NA 524288.7 2')).toEqual({ kind: 'progress', format: '137', downloaded: 1048576, total: 2097152, speed: 524289, eta: 2 })
+        expect(parseLine('rabbitdock-download 140 512 NA 1000.6 NA NA')).toEqual({ kind: 'progress', format: '140', downloaded: 512, total: 1001, ...unknown })
+        expect(parseLine('rabbitdock-download hls-1 NA NA NA 0 0')).toEqual({ kind: 'progress', format: 'hls-1', downloaded: null, total: null, speed: 0, eta: 0 })
+        expect(parseLine('rabbitdock-download 18 -1 Infinity  -5 ')).toEqual({ kind: 'progress', format: '18', downloaded: null, total: null, ...unknown })
+        expect(parseLine('rabbitdock-download 18 0 100 NA')).toEqual({ kind: 'progress', format: '18', downloaded: 0, total: 100, ...unknown })
+        expect(parseLine('rabbitdock-download ')).toEqual({ kind: 'progress', format: '', downloaded: null, total: null, ...unknown })
     })
 
     it("reads FFmpeg's steps and where the file is", () => {

@@ -71,7 +71,7 @@ if (mode === 'fail') {
     console.error('ERROR: [youtube] x: Video unavailable')
     process.exit(1)
 }
-for (const format of [...value('-f').matchAll(/format_id='([^']+)'/g)].map((match) => match[1])) console.log('rabbitdock-download ' + format + ' 100 100 NA')
+for (const format of [...value('-f').matchAll(/format_id='([^']+)'/g)].map((match) => match[1])) console.log('rabbitdock-download ' + format + ' 50 100 NA 2500000 65')
 if (mode === 'hang') setInterval(() => {}, 1000)
 else {
     const file = join(value('-P'), 'media.mp4')
@@ -114,8 +114,8 @@ test('a video downloads into the library, and a download can be canceled or fail
 
         await check('https://example.com/hang')
         await download.getByRole('button', { name: 'Download' }).click()
-        await expect(download.getByRole('progressbar', { name: 'Download of Me at the zoo' })).toHaveAttribute('aria-valuenow', '100')
-        await expect(download).toContainText('Downloading the audio (2 of 2) · 100%')
+        await expect(download.getByRole('progressbar', { name: 'Download of Me at the zoo' })).toHaveAttribute('aria-valuenow', '50')
+        await expect(download).toContainText('Downloading the audio (2 of 2) · 50% · 2.5 MB/s · 1:05 left')
         await expect(download.getByRole('button', { name: 'Download' })).toBeDisabled()
         await download.getByRole('button', { name: 'Cancel' }).click()
         await expect(download.getByRole('status')).toHaveText('Canceled the download of Me at the zoo.')

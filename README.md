@@ -117,13 +117,21 @@ runs only when asked from the Actions tab, installs the real ones on Ubuntu with
 Media downloads one video at a time, into a folder of its own in its cache, and then moves it into
 the library, named like `Me at the zoo [jNQXAC9IVRw] 240p.mp4`, or without the resolution for an
 audio, with `(2)` and so on when the name is taken, since it never replaces a file there. It reads
-the file for its SHA-256 before the move, and copies it beside its name first when the library is
-on another volume, checking the copy, so that a file in the library is always whole, and a start
-after a crash knows by its SHA-256 whether a file there is the download's. The page shows each
-phase, yt-dlp downloading, FFmpeg processing and Media finishing. A file that cannot reach the
+the file for its SHA-256 before the move, and when the library is on another volume, copies it
+beside its name first, as `<download id>.rabbitdock-part`, and reads the copy back from the disk,
+which has to have the SHA-256, so that a file in the library is always whole. A journal in the
+cache notes each move before it starts, so that a start after a crash takes a move for done only
+once its source is gone and the file it went to has the SHA-256, which a file from an earlier
+download of the same video has too. Media removes only the copies that it made, and the files of a
+download only once the processes of its yt-dlp are confirmed gone. The page shows each phase,
+yt-dlp downloading, with its speed and the time left, FFmpeg processing and Media finishing, and
+yt-dlp gives up on a connection that sends nothing for 30 seconds. A file that cannot reach the
 library, like when its drive is gone, waits in the cache until the user tries again or discards it,
-also after the app starts again. yt-dlp selects each format by a condition on its id, in quotes, so
-that an id is never read as anything else, and Media offers only formats whose ids allow that.
+also after the app starts again. An import or an update stops a download like closing the app
+does, and the next start goes on from the journal, while an uninstall takes the cache with it, so
+a copy that it stopped stays in the library. yt-dlp selects each format by a condition on its id,
+in quotes, so that an id is never read as anything else, and Media offers only formats whose ids
+allow that.
 
 ## Releases
 

@@ -51,6 +51,7 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     const tools = await createTools(cacheDir, (state) => emit('tools', state), defaultDependencies(spawn), () => {
         if (inspecting > 0) return 'Media is checking a URL with the tools, so update them once it is done'
         if (downloads.busy()) return 'Media is downloading a video with the tools, so update them once it is done'
+        if (downloads.stuck()) return 'A yt-dlp that Media stopped did not end, so update the tools once the app starts again'
         return undefined
     })
     const run = runWith(spawn)

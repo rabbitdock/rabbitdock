@@ -30,13 +30,16 @@ export function downloadArgs(paths: ToolPaths, dir: string, selector: string, jo
         'media.%(ext)s',
         // The file is dated when it arrives, not when the site last changed it.
         '--no-mtime',
+        // A connection that stops sending fails after half a minute instead of hanging.
+        '--socket-timeout',
+        '30',
         // --print makes yt-dlp quiet, and --progress keeps the progress, a line every half second.
         '--progress',
         '--newline',
         '--progress-delta',
         '0.5',
         '--progress-template',
-        `download:${PROGRESS}%(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s`,
+        `download:${PROGRESS}%(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s`,
         '--progress-template',
         `postprocess:${PROCESSING}%(progress.postprocessor)s`,
         // In JSON, which writes every character that is not ASCII as an escape.
@@ -47,14 +50,14 @@ export function downloadArgs(paths: ToolPaths, dir: string, selector: string, jo
     ]
 }
 
-// A line of yt-dlp's that Media reads. The sizes are in bytes, and null when yt-dlp does not know
-// them, which it writes as NA.
-export type DownloadLine = { kind: 'progress'; format: string; downloaded: number | null; total: number | null } | { kind: 'processing' } | { kind: 'file'; path: string }
+// A line of yt-dlp's that Media reads. The sizes are in bytes, the speed in bytes a second and the
+// time left in seconds, and each is null when yt-dlp does not know it, which it writes as NA.
+export type DownloadLine = { kind: 'progress'; format: string; downloaded: number | null; total: number | null; speed: number | null; eta: number | null } | { kind: 'processing' } | { kind: 'file'; path: string }
 
 export function parseLine(line: string): DownloadLine | undefined {
     if (line.startsWith(PROGRESS)) {
-        const [format, downloaded, total, estimate] = line.slice(PROGRESS.length).split(' ')
-        return { kind: 'progress', format: format!, downloaded: size(downloaded), total: size(total) ?? size(estimate) }
+        const [format, downloaded, total, estimate, speed, eta] = line.slice(PROGRESS.length).split(' ')
+        return { kind: 'progress', format: format!, downloaded: size(downloaded), total: size(total) ?? size(estimate), speed: size(speed), eta: size(eta) }
     }
     if (line.startsWith(PROCESSING)) return { kind: 'processing' }
     if (line.startsWith(FILE)) {

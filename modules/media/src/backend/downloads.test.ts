@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import type { DownloadsState } from '../downloads'
@@ -9,9 +9,10 @@ import { spawnContained } from '../../../../src/main/module-process'
 import { moveNew } from '../../../../src/main/move-new'
 import { ProcessRecords } from '../../../../src/main/process-records'
 import { buildOptions, preferredOption, type Format, type Inspected } from '../formats'
-import { createDownloads, DOWNLOADS_MIGRATION, sizeOf, type DownloadsOptions } from './downloads'
+import { createDownloads, DOWNLOADS_MIGRATION, type DownloadsOptions } from './downloads'
 
-// Plays yt-dlp, as the path of the URL says. ok writes the progress of each format of -f, a step
+// Plays yt-dlp, as the path of the URL says. ok writes the progress of each format of -f, with the
+// speed and the time left in the middle, a step
 // of FFmpeg's when they are joined, the file and where it is, that last without a line break, which
 // only the end of the output ends. big does the same with a file of 32 MB. hang writes some progress
 // and waits to be stopped, fail fails, silent fails without a word, nofile says nothing of the file,
@@ -34,7 +35,7 @@ if (mode === 'fail') {
 if (mode === 'silent') process.exit(1)
 for (const format of formats) {
     console.log('rabbitdock-download ' + format + ' NA 100 NA')
-    console.log('rabbitdock-download ' + format + ' 50 100 NA')
+    console.log('rabbitdock-download ' + format + ' 50 100 NA 2500000.5 2')
     console.log('rabbitdock-download ' + format + ' 100 NA 100')
 }
 if (mode === 'hang') setInterval(() => {}, 1000)
@@ -126,6 +127,9 @@ describe('createDownloads', () => {
         expect(phases.indexOf('processing - null')).toBeLessThan(phases.findIndex((phase) => phase.startsWith('finishing')))
         // A size that yt-dlp does not know yet is no progress.
         expect(phases).not.toContain('downloading 1 0')
+        const speeds = states.flatMap(({ active }) => (active ? [`${active.phase} ${active.speed} ${active.eta}`] : []))
+        expect(speeds).toEqual(expect.arrayContaining(['downloading null null', 'downloading 2500001 2', 'processing null null', 'finishing null null']))
+        expect(speeds).not.toContain('processing 2500001 2')
         const content = 'video of https://example.com/ok'
         expect(readFileSync(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), 'utf8')).toBe(content)
         expect(rows()).toEqual([{ path: join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), url: 'https://example.com/ok', title: 'Me at the zoo', channel: 'jawed', video_id: 'jNQXAC9IVRw', format: '137+140', size: content.length, sha256: sha256(content) }])
@@ -149,7 +153,7 @@ describe('createDownloads', () => {
         const tries: [string, unknown][] = []
         let id = ''
         options.moveNew = async (from, to) => {
-            tries.push([to, journal(id)['target']])
+            tries.push([to, (journal(id)['move'] as { to: string }).to])
             if (tries.length === 1) throw Object.assign(new Error('taken'), { code: 'EEXIST' })
             await moveNew(from, to)
         }
@@ -190,21 +194,44 @@ describe('createDownloads', () => {
         await media.start(inspected(), '137+140')
         expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
         expect(readdirSync(library)).toEqual(['Me at the zoo [jNQXAC9IVRw] 1080p.mp4'])
-        // Reading the file takes the first half of finishing, and copying it the second.
-        const fractions = states.flatMap(({ active }) => (active?.phase === 'finishing' ? [active.fraction] : []))
-        expect(fractions).toEqual([0, 0.5, 1])
+        // Reading the file takes the first third of finishing, copying it the second, and reading
+        // the copy the last.
+        const fractions = states.flatMap(({ active }) => (active?.phase === 'finishing' ? [active.fraction!] : []))
+        expect(fractions).toHaveLength(4)
+        ;[0, 1 / 3, 2 / 3, 1].forEach((fraction, index) => expect(fractions[index]).toBeCloseTo(fraction))
     })
 
-    it('tells how far it read and copied a large file', async () => {
+    it('tells how far it read, copied and checked a large file', async () => {
         const { states, manager } = downloads({ sameVolume: () => false })
         const media = manager()
         await media.recovered
         await media.start(inspected('big'), '137+140')
         expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
         const fractions = states.flatMap(({ active }) => (active?.phase === 'finishing' ? [active.fraction!] : []))
-        expect(fractions.some((fraction) => fraction > 0 && fraction < 0.5)).toBe(true)
-        expect(fractions.some((fraction) => fraction > 0.5 && fraction < 1)).toBe(true)
+        expect(fractions.some((fraction) => fraction > 0 && fraction < 1 / 3)).toBe(true)
+        expect(fractions.some((fraction) => fraction > 1 / 3 && fraction < 2 / 3)).toBe(true)
+        expect(fractions.some((fraction) => fraction > 2 / 3 && fraction < 1)).toBe(true)
         expect(fractions.every((fraction, index) => fraction >= (fractions[index - 1] ?? 0) && fraction <= 1)).toBe(true)
+    })
+
+    it('checks the copy as the disk has it, and leaves out one that came out different', async () => {
+        const { states, library, cacheDir, options } = downloads({ sameVolume: () => false })
+        let changedCopy = false
+        options.emit = (state) => {
+            states.push(structuredClone(state))
+            // Once the last bytes are written, before the copy is read back.
+            if (!changedCopy && state.active?.phase === 'finishing' && state.active.fraction! > 0.6) {
+                changedCopy = true
+                const journal = JSON.parse(readFileSync(join(cacheDir, 'downloads', state.active.id, 'download.json'), 'utf8')) as { copy: { path: string } }
+                appendFileSync(journal.copy.path, 'more')
+            }
+        }
+        const media = createDownloads(options)
+        await media.recovered
+        await media.start(inspected(), '137+140')
+        expect((await ended(states)).waiting).toEqual([expect.objectContaining({ reason: `The copy in ${library} came out different from the video, so Media left it out` })])
+        expect(changedCopy).toBe(true)
+        expect(readdirSync(library)).toEqual([])
     })
 
     it('reads the file for the whole of finishing in a library on the same volume', async () => {
@@ -216,21 +243,39 @@ describe('createDownloads', () => {
         expect(states.flatMap(({ active }) => (active?.phase === 'finishing' ? [active.fraction] : []))).toEqual([0, 1])
     })
 
-    it('notes the copy it makes in the library before it makes it', async () => {
-        const { states, cacheDir, options } = downloads({ sameVolume: () => false })
+    it('notes the copy it makes in the library, and that it made it', async () => {
+        const { states, cacheDir, library, options } = downloads({ sameVolume: () => false })
         let noted: unknown
         options.emit = (state) => {
             states.push(structuredClone(state))
             if (noted === undefined && state.active?.phase === 'finishing' && state.active.fraction! > 0.5) {
-                const journal = JSON.parse(readFileSync(join(cacheDir, 'downloads', state.active.id, 'download.json'), 'utf8')) as { provisional: string }
-                noted = existsSync(journal.provisional) && journal.provisional
+                const journal = JSON.parse(readFileSync(join(cacheDir, 'downloads', state.active.id, 'download.json'), 'utf8')) as { copy: { path: string } }
+                noted = existsSync(journal.copy.path) && journal.copy
             }
         }
         const media = createDownloads(options)
         await media.recovered
-        await media.start(inspected('big'), '137+140')
+        const { active } = await media.start(inspected('big'), '137+140')
         await ended(states)
-        expect(noted).toMatch(/\.rabbitdock-part$/)
+        expect(noted).toEqual({ path: join(library, `${active!.id}.rabbitdock-part`), made: true })
+    })
+
+    it('never removes a file that has the name of its copy, which it did not make', async () => {
+        const { states, library, cacheDir, options } = downloads({ sameVolume: () => false })
+        let id = ''
+        // Asked right before the copy is made.
+        options.freeSpace = async () => {
+            writeFileSync(join(library, `${id}.rabbitdock-part`), 'not Media’s')
+            return 2 ** 40
+        }
+        const media = createDownloads(options)
+        await media.recovered
+        id = (await media.start(inspected(), '137+140')).active!.id
+        expect((await ended(states)).waiting).toEqual([expect.objectContaining({ reason: expect.stringContaining('EEXIST') })])
+        expect(readFileSync(join(library, `${id}.rabbitdock-part`), 'utf8')).toBe('not Media’s')
+        await media.discard(id)
+        expect(readFileSync(join(library, `${id}.rabbitdock-part`), 'utf8')).toBe('not Media’s')
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
     })
 
     it('updates the progress of finishing four times a second when it is not told', async () => {
@@ -410,15 +455,23 @@ describe('createDownloads', () => {
     it('stops reading the file once the download is canceled', async () => {
         const { final, after, library } = await cancelWhen((fraction) => fraction > 0 && fraction < 0.25, false)
         expect(final.last).toMatchObject({ outcome: 'canceled' })
-        expect(Math.max(...after)).toBeLessThan(0.5)
+        expect(Math.max(...after)).toBeLessThan(1 / 3)
         expect(readdirSync(library)).toEqual([])
     })
 
     it('stops copying the file once the download is canceled, and takes the copy out', async () => {
-        const { final, after, library } = await cancelWhen((fraction) => fraction > 0.5 && fraction < 0.75, false)
+        const { final, after, library } = await cancelWhen((fraction) => fraction > 0.4 && fraction < 0.6, false)
+        expect(final.last).toMatchObject({ outcome: 'canceled' })
+        expect(Math.max(...after)).toBeLessThan(2 / 3)
+        expect(readdirSync(library)).toEqual([])
+    })
+
+    it('stops checking the copy once the download is canceled, and takes the copy out', async () => {
+        const { final, after, library, cacheDir } = await cancelWhen((fraction) => fraction > 0.7 && fraction < 0.9, false)
         expect(final.last).toMatchObject({ outcome: 'canceled' })
         expect(Math.max(...after)).toBeLessThan(1)
         expect(readdirSync(library)).toEqual([])
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
     })
 
     it('moves nothing into the library once the download is canceled', async () => {
@@ -451,16 +504,16 @@ describe('createDownloads', () => {
         await again.recovered
         expect(again.state().waiting).toEqual(waiting.waiting)
         available = true
-        expect(media.retry(running.active!.id)).toEqual({ active: { id: running.active!.id, title: 'Me at the zoo', phase: 'finishing', fraction: 0, part: null }, waiting: [], last: null })
+        expect(media.retry(running.active!.id)).toEqual({ active: { id: running.active!.id, title: 'Me at the zoo', phase: 'finishing', fraction: 0, part: null, speed: null, eta: null }, waiting: [], last: null })
         expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
         expect(rows()).toHaveLength(1)
 
         const discarded = await media.start(inspected(), '140')
         available = false
         expect((await ended(states)).waiting).toHaveLength(1)
-        expect(media.discard(discarded.active!.id)).toMatchObject({ waiting: [] })
+        expect(await media.discard(discarded.active!.id)).toMatchObject({ waiting: [] })
         expect(states.at(-1)).toMatchObject({ waiting: [] })
-        expect(() => media.discard(discarded.active!.id)).toThrow('That download does not wait for the library')
+        await expect(media.discard(discarded.active!.id)).rejects.toThrow('That download does not wait for the library')
         expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
     })
 
@@ -583,6 +636,148 @@ describe('createDownloads', () => {
         await expect(media.start(inspected(), '140')).rejects.toThrow('Install the tools first, in Tools below')
         expect(media.busy()).toBe(false)
     })
+
+    it('leaves the files of a yt-dlp that is not confirmed gone, and says so, until the next start', async () => {
+        const { states, cacheDir, options, manager } = downloads()
+        const spawn = options.spawn
+        options.spawn = async (file, args, output) => {
+            const child = await spawn(file, args, output)
+            return { ...child, stop: () => child.stop().then(() => Promise.reject(new Error('Time ran out'))) }
+        }
+        const media = manager()
+        await media.recovered
+        expect(media.stuck()).toBe(false)
+        const { active } = await media.start(inspected('hang'), '137+140')
+        await vi.waitFor(() => expect(states.at(-1)?.active?.fraction).toBe(1))
+        media.cancel(active!.id)
+        expect((await ended(states)).last).toEqual({ id: active!.id, title: 'Me at the zoo', outcome: 'failed', error: 'yt-dlp did not end when asked, so its files stay until the app starts again' })
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([active!.id])
+        expect(media.stuck()).toBe(true)
+        expect(media.busy()).toBe(false)
+        const again = createDownloads({ ...options, spawn })
+        await again.recovered
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+        expect(again.stuck()).toBe(false)
+    })
+
+    // As it starts to finish, and right before the move, in a library on the same volume and on
+    // another, where the copy is ready by then and stays for the next try.
+    it.each([
+        ['as it starts to finish', true, (fraction: number) => fraction === 0],
+        ['before the move', true, (fraction: number) => fraction === 1],
+        ['before the move of the copy', false, (fraction: number) => fraction === 1],
+    ])('makes a download wait when its journal cannot be written %s, and finishes it on another try', async (_when, sameVolume, when) => {
+        const { states, cacheDir, library, rows, options } = downloads({ sameVolume: () => sameVolume })
+        let blocked = ''
+        options.emit = (state) => {
+            states.push(structuredClone(state))
+            if (!blocked && state.active?.phase === 'finishing' && when(state.active.fraction!)) {
+                blocked = join(cacheDir, 'downloads', state.active.id, 'download.json.new')
+                mkdirSync(blocked)
+            }
+        }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const media = createDownloads(options)
+        await media.recovered
+        const { active } = await media.start(inspected(), '137+140')
+        expect((await ended(states)).waiting).toEqual([{ id: active!.id, title: 'Me at the zoo', reason: expect.stringContaining('download.json.new') }])
+        expect(media.busy()).toBe(false)
+        expect(warn).toHaveBeenCalledWith('Media could not note a download, or take out its copy', expect.objectContaining({ code: 'EISDIR' }))
+        // The copy stays as long as a move from it may have started.
+        expect(readdirSync(library)).toEqual(sameVolume ? [] : [`${active!.id}.rabbitdock-part`])
+        rmSync(blocked, { recursive: true })
+        media.retry(active!.id)
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
+        expect(rows()).toHaveLength(1)
+        expect(readdirSync(library)).toEqual(['Me at the zoo [jNQXAC9IVRw] 1080p.mp4'])
+    })
+
+    it('notes the file of yt-dlp before it reads it, so that the download waits should the app close meanwhile', async () => {
+        const { states, cacheDir, options } = downloads()
+        let noted: unknown
+        options.emit = (state) => {
+            states.push(structuredClone(state))
+            if (noted === undefined && state.active?.phase === 'finishing' && state.active.fraction! > 0) {
+                noted = JSON.parse(readFileSync(join(cacheDir, 'downloads', state.active.id, 'download.json'), 'utf8')).file
+            }
+        }
+        const media = createDownloads(options)
+        await media.recovered
+        await media.start(inspected('big'), '137+140')
+        await ended(states)
+        expect(noted).toBe('media.mp4')
+    })
+
+    it('ends a download whose step fails in a way that it does not handle itself, like the page not hearing of it', async () => {
+        const { states, library, options } = downloads()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        let fail: ((state: DownloadsState) => boolean) | undefined = (state) => state.active?.phase === 'finishing'
+        options.emit = (state) => {
+            if (fail?.(state)) {
+                fail = undefined
+                throw new Error('The page is gone')
+            }
+            states.push(structuredClone(state))
+        }
+        const media = createDownloads(options)
+        await media.recovered
+        const { active } = await media.start(inspected(), '137+140')
+        expect((await ended(states)).last).toEqual({ id: active!.id, title: 'Me at the zoo', outcome: 'failed', error: 'The page is gone' })
+        expect(warn).toHaveBeenCalledWith('A download of Media failed', expect.objectContaining({ message: 'The page is gone' }))
+        expect(media.busy()).toBe(false)
+
+        // One that has ended already, like one that waits, stays as it ended.
+        let available = true
+        options.library = () => {
+            if (!available) throw new Error('No library')
+            return library
+        }
+        fail = (state) => state.waiting.length > 0
+        const again = createDownloads(options)
+        await again.recovered
+        await again.start(inspected(), '140')
+        available = false
+        await vi.waitFor(() => expect(again.busy()).toBe(false))
+        expect(again.state()).toMatchObject({ waiting: [expect.objectContaining({ reason: 'No library' })], last: null })
+    })
+
+    it('takes out the folder of a download whose journal cannot be written as it starts', async () => {
+        const { cacheDir, manager } = downloads()
+        const media = manager()
+        await media.recovered
+        // What JSON cannot write, like a journal that cannot be written.
+        await expect(media.start({ ...inspected(), channel: 1n as unknown as string }, '140')).rejects.toThrow('BigInt')
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+        expect(media.busy()).toBe(false)
+    })
+
+    it('finishes on the next start the removal of a download that was discarded, should it fail now', async () => {
+        const denied = Object.assign(new Error('Access is denied'), { code: 'EPERM' })
+        const { states, cacheDir, options, manager } = downloads({ sameVolume: () => false })
+        let copy = ''
+        // A copy that turns into a folder, which its removal fails on, like a file it may not remove.
+        options.moveNew = async (from) => {
+            copy = from
+            rmSync(from)
+            mkdirSync(join(from, 'inside'), { recursive: true })
+            throw denied
+        }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const media = manager()
+        await media.recovered
+        const { active } = await media.start(inspected(), '140')
+        expect((await ended(states)).waiting).toEqual([expect.objectContaining({ reason: 'Access is denied' })])
+        expect(await media.discard(active!.id)).toMatchObject({ waiting: [] })
+        expect(warn).toHaveBeenCalledWith('Media could not remove what a download left', expect.anything())
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([active!.id])
+        // Not waiting again, though its removal fails again.
+        const again = manager()
+        await again.recovered
+        expect(again.state().waiting).toEqual([])
+        rmSync(copy, { recursive: true })
+        await manager().recovered
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+    })
 })
 
 describe('the downloads from before the app last closed', () => {
@@ -590,47 +785,149 @@ describe('the downloads from before the app last closed', () => {
     function leave(cacheDir: string, journal: Record<string, unknown>, file?: string) {
         const dir = join(cacheDir, 'downloads', String(journal['id']))
         mkdirSync(dir, { recursive: true })
-        writeFileSync(join(dir, 'download.json'), JSON.stringify({ url: 'https://example.com/ok', title: 'Me at the zoo', channel: 'jawed', videoId: 'jNQXAC9IVRw', format: '137+140', audioOnly: false, height: 1080, ...journal }))
+        writeFileSync(join(dir, 'download.json'), JSON.stringify({ url: 'https://example.com/ok', title: 'Me at the zoo', channel: 'jawed', videoId: 'jNQXAC9IVRw', format: '137+140', height: 1080, ...journal }))
         if (file !== undefined) writeFileSync(join(dir, 'media.mp4'), file)
         return dir
     }
+    const video = { file: 'media.mp4', size: 5, sha256: sha256('video') }
 
-    it('notes one that reached the library before the app closed, by the SHA-256 of the file there', async () => {
+    it('notes one that a move put in the library, once its source is gone and the file there has its SHA-256', async () => {
         const { library, cacheDir, rows, states, manager } = downloads()
         const target = join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
         writeFileSync(target, 'video')
-        leave(cacheDir, { id: 'moved', phase: 'finishing', file: 'media.mp4', size: 5, sha256: sha256('video'), target })
+        const dir = leave(cacheDir, { id: 'moved', ...video, move: { from: join(cacheDir, 'downloads', 'moved', 'media.mp4'), to: target } })
         const media = manager()
         await media.recovered
         expect(rows()).toEqual([expect.objectContaining({ path: target, size: 5, sha256: sha256('video') })])
         expect(states.at(-1)).toMatchObject({ waiting: [], last: { outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4' } })
-        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+        expect(existsSync(dir)).toBe(false)
     })
 
-    it('makes one wait whose target holds another file of the same size, or none, and takes out its copy', async () => {
+    it('takes no file there for the download while the source of the move is still in its place, though they are alike', async () => {
         const { library, cacheDir, rows, states, manager } = downloads()
-        const target = join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
-        writeFileSync(target, 'other')
-        writeFileSync(join(library, 'copy.rabbitdock-part'), 'vid')
-        leave(cacheDir, { id: 'same-size', phase: 'finishing', file: 'media.mp4', size: 5, sha256: sha256('video'), target, provisional: join(library, 'copy.rabbitdock-part') }, 'video')
-        leave(cacheDir, { id: 'not-yet', phase: 'finishing', file: 'media.mp4', size: 5, sha256: sha256('video'), target: join(library, 'missing.mp4') }, 'video')
-        leave(cacheDir, { id: 'kept', phase: 'waiting', file: 'media.mp4', reason: 'No library' }, 'video')
+        // The same video, from an earlier download.
+        const earlier = join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        writeFileSync(earlier, 'video')
+        const dir = leave(cacheDir, { id: 'again', ...video, move: { from: join(cacheDir, 'downloads', 'again', 'media.mp4'), to: earlier } }, 'video')
         const media = manager()
         await media.recovered
         expect(rows()).toEqual([])
+        expect(states.at(-1)!.waiting).toEqual([{ id: 'again', title: 'Me at the zoo', reason: 'The app closed before the video reached the library' }])
+        media.retry('again')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p (2).mp4' })
+        expect(rows()).toEqual([expect.objectContaining({ path: join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p (2).mp4') })])
+        expect(existsSync(dir)).toBe(false)
+    })
+
+    it('keeps a move whose library cannot be reached, also with its file gone from the cache, until it can tell', async () => {
+        const { library, cacheDir, rows, states, manager } = downloads()
+        const gone = join(library, 'drive')
+        const target = join(gone, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        const dir = leave(cacheDir, { id: 'away', ...video, move: { from: join(cacheDir, 'downloads', 'away', 'media.mp4'), to: target } })
+        const media = manager()
+        await media.recovered
+        expect(states.at(-1)!.waiting).toEqual([{ id: 'away', title: 'Me at the zoo', reason: `Media cannot reach ${gone}, so it cannot tell whether the video reached the library` }])
+        expect(existsSync(join(dir, 'download.json'))).toBe(true)
+        // Tried while the drive is still away, it waits again.
+        media.retry('away')
+        expect((await ended(states)).waiting).toHaveLength(1)
+        mkdirSync(gone)
+        writeFileSync(target, 'video')
+        media.retry('away')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4' })
+        expect(rows()).toEqual([expect.objectContaining({ path: target })])
+    })
+
+    it('forgets a move whose file left the cache but is not in the library, and says so on another try', async () => {
+        const { library, cacheDir, rows, states, manager } = downloads()
+        // Another file of the same size.
+        const target = join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        writeFileSync(target, 'other')
+        leave(cacheDir, { id: 'lost', ...video, move: { from: join(cacheDir, 'downloads', 'lost', 'media.mp4'), to: target } })
+        const media = manager()
+        await media.recovered
+        expect(states.at(-1)).toMatchObject({ waiting: [] })
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+        expect(rows()).toEqual([])
+        rmSync(target)
+
+        // A move that could not tell when the app started, and is lost once it can.
+        const gone = join(library, 'drive')
+        leave(cacheDir, { id: 'away', ...video, move: { from: join(cacheDir, 'downloads', 'away', 'media.mp4'), to: join(gone, 'video.mp4') } })
+        const again = manager()
+        await again.recovered
+        mkdirSync(gone)
+        again.retry('away')
+        expect((await ended(states)).last).toEqual({ id: 'away', title: 'Me at the zoo', outcome: 'failed', error: `The video left Media's cache for ${join(gone, 'video.mp4')}, where it no longer is` })
+        expect(rows()).toEqual([])
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+    })
+
+    it('makes a download wait whose copy was lost, while the cache still has the file, and copies it again', async () => {
+        const { library, cacheDir, rows, states, manager } = downloads({ sameVolume: () => false })
+        const target = join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        const move = { from: join(library, 'lost.rabbitdock-part'), to: target }
+        leave(cacheDir, { id: 'at-start', ...video, move }, 'video')
+        const media = manager()
+        await media.recovered
+        expect(media.state().waiting).toEqual([{ id: 'at-start', title: 'Me at the zoo', reason: 'The app closed before the video reached the library' }])
+        media.retry('at-start')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
+
+        // And on another try, which finds it lost once it can tell.
+        leave(cacheDir, { id: 'on-a-try', ...video, move: { from: move.from, to: join(library, 'drive', 'video.mp4') } }, 'video')
+        const again = manager()
+        await again.recovered
+        mkdirSync(join(library, 'drive'))
+        again.retry('on-a-try')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p (2).mp4' })
+        expect(rows()).toHaveLength(2)
+    })
+
+    it('forgets one that the user dropped, whose files did not all go', async () => {
+        const { cacheDir, manager } = downloads()
+        leave(cacheDir, { id: 'dropped', ...video, reason: 'No library', dropped: true }, 'video')
+        const media = manager()
+        await media.recovered
+        expect(media.state().waiting).toEqual([])
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
+    })
+
+    it('goes on with the database and the library that the app has when it starts, like after an import', async () => {
+        const { library, cacheDir, rows, states, manager } = downloads()
+        // A library that the data before the import had.
+        const before = folder()
+        const target = join(before, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        writeFileSync(target, 'video')
+        writeFileSync(join(before, 'copied.rabbitdock-part'), 'vid')
+        leave(cacheDir, { id: 'a-moved', ...video, move: { from: join(before, 'gone.rabbitdock-part'), to: target } })
+        leave(cacheDir, { id: 'b-copied', ...video, copy: { path: join(before, 'copied.rabbitdock-part'), made: true } }, 'video')
+        const media = manager()
+        await media.recovered
+        // The file that reached the library before is noted where it is, and the copy goes.
+        expect(rows()).toEqual([expect.objectContaining({ path: target })])
+        expect(readdirSync(before)).toEqual(['Me at the zoo [jNQXAC9IVRw] 1080p.mp4'])
+        media.retry('b-copied')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
         expect(readdirSync(library)).toEqual(['Me at the zoo [jNQXAC9IVRw] 1080p.mp4'])
-        expect(states.at(-1)!.waiting.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
-            { id: 'kept', title: 'Me at the zoo', reason: 'No library' },
-            { id: 'not-yet', title: 'Me at the zoo', reason: 'The app closed before the video reached the library' },
-            { id: 'same-size', title: 'Me at the zoo', reason: 'The app closed before the video reached the library' },
-        ])
+    })
+
+    it('removes a copy in the library only when Media made it', async () => {
+        const { library, cacheDir, manager } = downloads()
+        writeFileSync(join(library, 'mine.rabbitdock-part'), 'vid')
+        writeFileSync(join(library, 'not-mine.rabbitdock-part'), 'someone else')
+        leave(cacheDir, { id: 'made', ...video, copy: { path: join(library, 'mine.rabbitdock-part'), made: true } }, 'video')
+        leave(cacheDir, { id: 'not-made', ...video, copy: { path: join(library, 'not-mine.rabbitdock-part'), made: false } }, 'video')
+        const media = manager()
+        await media.recovered
+        expect(readdirSync(library)).toEqual(['not-mine.rabbitdock-part'])
+        expect(media.state().waiting).toHaveLength(2)
     })
 
     it('forgets one that yt-dlp had not finished, one without its file, and a folder without a journal, but leaves one it cannot read', async () => {
         const { cacheDir, states, manager } = downloads()
-        leave(cacheDir, { id: 'downloading', phase: 'downloading' }, 'part')
-        leave(cacheDir, { id: 'no-file', phase: 'finishing', file: 'media.mp4' })
-        leave(cacheDir, { id: 'never-done', phase: 'finishing' })
+        leave(cacheDir, { id: 'downloading' }, 'part')
+        leave(cacheDir, { id: 'no-file', file: 'media.mp4' })
         mkdirSync(join(cacheDir, 'downloads', 'empty'))
         mkdirSync(join(cacheDir, 'downloads', 'broken'))
         writeFileSync(join(cacheDir, 'downloads', 'broken', 'download.json'), '{')
@@ -642,9 +939,24 @@ describe('the downloads from before the app last closed', () => {
         expect(states.at(-1)).toMatchObject({ waiting: [] })
     })
 
+    it('leaves for the next start a download that fails along the way, and checks the others', async () => {
+        const { library, cacheDir, db, manager, options } = downloads()
+        options.database = { ...db, prepare: (sql: string) => ({ ...db.prepare(sql), run: () => { throw new Error('database is locked') } }) } as typeof db
+        const target = join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4')
+        writeFileSync(target, 'video')
+        const dir = leave(cacheDir, { id: 'a-moved', ...video, move: { from: join(cacheDir, 'downloads', 'a-moved', 'media.mp4'), to: target } })
+        leave(cacheDir, { id: 'b-waiting', ...video, reason: 'No library' }, 'video')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const media = manager()
+        await media.recovered
+        expect(warn).toHaveBeenCalledWith('Media could not check a download from before', expect.objectContaining({ message: 'database is locked' }))
+        expect(existsSync(join(dir, 'download.json'))).toBe(true)
+        expect(media.state().waiting).toEqual([{ id: 'b-waiting', title: 'Me at the zoo', reason: 'No library' }])
+    })
+
     it('checks a copy against the SHA-256 of the video when it tries again, and keeps the file when they differ', async () => {
         const { library, cacheDir, states, manager } = downloads({ sameVolume: () => false })
-        leave(cacheDir, { id: 'wrong', phase: 'waiting', file: 'media.mp4', size: 5, sha256: sha256('other'), reason: 'No library' }, 'video')
+        leave(cacheDir, { id: 'wrong', file: 'media.mp4', size: 5, sha256: sha256('other'), reason: 'No library' }, 'video')
         const media = manager()
         await media.recovered
         media.retry('wrong')
@@ -664,11 +976,5 @@ describe('the downloads from before the app last closed', () => {
         await media.recovered
         expect(warn).toHaveBeenCalledWith('Media could not check the downloads from before', expect.objectContaining({ code: 'ENOTDIR' }))
         expect(broken.states.at(-1)).toEqual({ active: null, waiting: [], last: null })
-    })
-})
-
-describe('sizeOf', () => {
-    it('writes a size the way a person reads it', () => {
-        expect([0, 999, 1000, 1_500_000, 2 ** 30, 5e12, 7e15].map(sizeOf)).toEqual(['0 bytes', '999 bytes', '1.0 KB', '1.5 MB', '1.1 GB', '5.0 TB', '7000.0 TB'])
     })
 })

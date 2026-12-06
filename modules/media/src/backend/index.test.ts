@@ -175,6 +175,26 @@ describe('downloading with the media backend', () => {
         expect(await call('updateTools')).toMatchObject({ working: 'yt-dlp' })
     })
 
+    it('updates no tool while a yt-dlp that it stopped is not confirmed gone', async () => {
+        const stuck: BackendContext['spawn'] = async () => {
+            let fail = (_error: Error) => {}
+            const exited = new Promise<number | null>((_resolve, reject) => (fail = reject))
+            return {
+                pid: 1,
+                exited,
+                stop: async () => {
+                    fail(new Error('Time ran out'))
+                    throw new Error('Time ran out')
+                },
+            }
+        }
+        const { call, heard } = await ready(stuck)
+        const { active } = (await call('startDownload', { token: 1, format: '18' })) as DownloadsState
+        await call('cancelDownload', active!.id)
+        await vi.waitFor(() => expect(heard.at(-1)).toMatchObject({ active: null, last: { outcome: 'failed' } }))
+        await expect(call('updateTools')).rejects.toThrow('A yt-dlp that Media stopped did not end, so update the tools once the app starts again')
+    })
+
     it('checks the library before a download, and says why it cannot take one', async () => {
         const { call, library, dataDir } = await ready()
         rmSync(library, { recursive: true })

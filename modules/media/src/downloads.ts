@@ -1,5 +1,6 @@
 // What the page shows of Media's downloads, which the backend sends with each change, see
 // backend/downloads.ts.
+import { formatDuration } from './formats'
 
 // A download goes through three phases. In downloading, yt-dlp receives the video, and the audio
 // apart when they are joined. In processing, FFmpeg joins or fixes what it received. In finishing,
@@ -14,6 +15,10 @@ export interface ActiveDownload {
     fraction: number | null
     // In downloading a joined format, which of its two parts arrives, the video first.
     part: { index: number; count: number } | null
+    // In downloading, how fast it arrives, in bytes a second, and the seconds yt-dlp expects it to
+    // take still, or null when yt-dlp does not say.
+    speed: number | null
+    eta: number | null
 }
 
 // A download whose file is ready in Media's cache but did not reach the library, which stays until
@@ -31,4 +36,32 @@ export interface DownloadsState {
     active: ActiveDownload | null
     waiting: WaitingDownload[]
     last: DownloadResult | null
+}
+
+// What the running download does, as the page says it, how far it got, and while it downloads, how
+// fast and for how long still, like "Downloading the video (1 of 2) · 45% · 2.5 MB/s · 1:05 left".
+// A joined format downloads its video first and then its audio.
+export function progressOf(download: ActiveDownload): string {
+    const phase =
+        download.phase === 'processing' ? 'Processing'
+        : download.phase === 'finishing' ? 'Finishing'
+        : !download.part ? 'Downloading'
+        : `Downloading the ${download.part.index === 1 ? 'video' : 'audio'} (${download.part.index} of ${download.part.count})`
+    const parts = [phase]
+    if (download.fraction !== null) parts.push(`${Math.round(download.fraction * 100)}%`)
+    if (download.speed !== null) parts.push(`${sizeOf(download.speed)}/s`)
+    if (download.eta !== null) parts.push(`${formatDuration(download.eta)} left`)
+    return parts.join(' · ')
+}
+
+// A size the way a person reads it, like 1.5 GB.
+export function sizeOf(bytes: number): string {
+    const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
+    let value = bytes
+    let unit = 0
+    while (value >= 1000 && unit < units.length - 1) {
+        value /= 1000
+        unit++
+    }
+    return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`
 }
