@@ -1,12 +1,13 @@
 import type { BackendClient } from '@rabbitdock/contract'
 import { Button, Input, Label, Select, SelectContent, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@rabbitdock/ui'
-import { useId, useState, type SubmitEvent } from 'react'
+import { useEffect, useId, useState, type SubmitEvent } from 'react'
+import type { ActiveDownload, DownloadsState } from './downloads'
 import { formatDuration, type Inspected } from './formats'
 
-// The URL of a video, which Media checks with yt-dlp, and the format to download it in, chosen from
-// what yt-dlp said of that URL. Changing the URL drops what was checked, so that the format always
-// belongs to the URL in the field, and the field waits while yt-dlp answers, so that no answer
-// comes for a URL that is no longer there.
+// The URL of a video, which Media checks with yt-dlp, the format to download it in, chosen from
+// what yt-dlp said of that URL, and the downloads, see backend/downloads.ts. Changing the URL drops
+// what was checked, so that the format always belongs to the URL in the field, and the field waits
+// while yt-dlp answers, so that no answer comes for a URL that is no longer there.
 export function DownloadSection({ backend }: { backend: BackendClient }) {
     const titleId = useId()
     const urlId = useId()
@@ -15,6 +16,13 @@ export function DownloadSection({ backend }: { backend: BackendClient }) {
     const [format, setFormat] = useState<string>()
     const [checking, setChecking] = useState(false)
     const [error, setError] = useState('')
+    const [downloads, setDownloads] = useState<DownloadsState>({ active: null, waiting: [], last: null })
+
+    useEffect(() => {
+        const off = backend.on('downloads', (state) => setDownloads(state as DownloadsState))
+        void backend.call('downloads').then((state) => setDownloads(state as DownloadsState))
+        return off
+    }, [backend])
 
     function change(next: string) {
         setUrl(next)
@@ -38,7 +46,18 @@ export function DownloadSection({ backend }: { backend: BackendClient }) {
         }
     }
 
+    // Runs a call about the downloads, whose state comes back, or shows why it failed.
+    async function act(method: string, params: unknown) {
+        setError('')
+        try {
+            setDownloads((await backend.call(method, params)) as DownloadsState)
+        } catch (reason) {
+            setError((reason as Error).message)
+        }
+    }
+
     const items = checked?.options.map((option) => ({ value: option.id, label: option.label })) ?? []
+    const { active, waiting, last } = downloads
     return (
         <section aria-labelledby={titleId} className="med:rounded-lg med:border med:border-border">
             <h3 id={titleId} className="med:py-3 med:pr-3 med:pl-5 med:font-semibold">
@@ -90,9 +109,79 @@ export function DownloadSection({ backend }: { backend: BackendClient }) {
                                 ))}
                             </SelectContent>
                         </Select>
+                        <Button variant="primary" className="med:justify-self-start" disabled={active !== null} onClick={() => void act('startDownload', { token: checked.token, format })}>
+                            Download
+                        </Button>
+                    </div>
+                )}
+                {active && <Progress download={active} onCancel={() => void act('cancelDownload', active.id)} />}
+                {last?.outcome === 'saved' && (
+                    <p role="status" className="med:text-sm">
+                        Saved {last.name} in the library.
+                    </p>
+                )}
+                {last?.outcome === 'failed' && (
+                    <p role="alert" className="med:text-sm med:text-destructive">
+                        Could not download {last.title}: {last.error}
+                    </p>
+                )}
+                {last?.outcome === 'canceled' && (
+                    <p role="status" className="med:text-sm med:text-muted-foreground">
+                        Canceled the download of {last.title}.
+                    </p>
+                )}
+                {waiting.length > 0 && (
+                    <div className="med:grid med:gap-2">
+                        <h4 className="med:text-sm med:font-medium">Waiting for the library</h4>
+                        <ul aria-label="Waiting for the library" className="med:grid med:gap-2">
+                            {waiting.map((download) => (
+                                <li key={download.id} className="med:flex med:items-center med:gap-3">
+                                    <div className="med:grid med:min-w-0 med:flex-1">
+                                        <span className="med:truncate">{download.title}</span>
+                                        <span className="med:text-sm med:text-muted-foreground">{download.reason}</span>
+                                    </div>
+                                    <Button disabled={active !== null} onClick={() => void act('retryDownload', download.id)}>
+                                        Try again
+                                    </Button>
+                                    <Button variant="ghost" onClick={() => void act('discardDownload', download.id)}>
+                                        Discard
+                                    </Button>
+                                </li>
+                            ))}
+                        </ul>
                     </div>
                 )}
             </div>
         </section>
     )
+}
+
+// What the running download does, how far it got, and its Cancel.
+function Progress({ download, onCancel }: { download: ActiveDownload; onCancel: () => void }) {
+    const percent = download.fraction === null ? undefined : Math.round(download.fraction * 100)
+    return (
+        <div className="med:grid med:gap-2">
+            <div className="med:flex med:items-center med:gap-3">
+                <div className="med:grid med:min-w-0 med:flex-1">
+                    <span className="med:truncate med:font-medium">{download.title}</span>
+                    <span className="med:text-sm med:text-muted-foreground">
+                        {phaseOf(download)}
+                        {percent === undefined ? '' : ` · ${percent}%`}
+                    </span>
+                </div>
+                <Button onClick={onCancel}>Cancel</Button>
+            </div>
+            <div role="progressbar" aria-label={`Download of ${download.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="med:h-2 med:w-full med:overflow-hidden med:rounded-full med:bg-muted">
+                <div className={percent === undefined ? 'med:h-full med:w-1/3 med:animate-pulse med:bg-primary' : 'med:h-full med:bg-primary'} style={percent === undefined ? undefined : { width: `${percent}%` }} />
+            </div>
+        </div>
+    )
+}
+
+// The phase as the page says it. A joined format downloads its video first and then its audio.
+export function phaseOf(download: ActiveDownload): string {
+    if (download.phase === 'processing') return 'Processing'
+    if (download.phase === 'finishing') return 'Finishing'
+    if (!download.part) return 'Downloading'
+    return `Downloading the ${download.part.index === 1 ? 'video' : 'audio'} (${download.part.index} of ${download.part.count})`
 }

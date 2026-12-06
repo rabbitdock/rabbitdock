@@ -47,10 +47,10 @@ The app opens with no modules, and each one is built and installed on its own. T
 modules live in `modules/`. For now there is `finance`, which keeps track of income and recurring
 expenses, like a salary, subscriptions or a checkup every six months, and of what remains, in any
 currency, and follows investments, like CDBs, from the balance that the bank shows, typed in each
-day or whenever there is time. There is also `media`, which will download videos into a library
-folder of the user's choice, and so far asks for that folder, installs the tools it will run, see
-[Media's tools](#medias-tools), and checks a video's address for the formats it can be downloaded
-in, the way Kavynex chooses among them. To try one, run
+day or whenever there is time. There is also `media`, which downloads videos into a library folder
+of the user's choice with the tools it installs, see [Media's tools](#medias-tools), in a format
+chosen among those of the video's address the way Kavynex chooses, see
+[Media's downloads](#medias-downloads). To try one, run
 `npm run install:module -- modules/finance` and start the app with
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
@@ -111,6 +111,19 @@ checksums, which Media does not check yet.
 
 Each is in a version for Windows and for Linux, on x64 and on ARM64. The `tools` workflow, which
 runs only when asked from the Actions tab, installs the real ones on Ubuntu with Media's own code.
+
+### Media's downloads
+
+Media downloads one video at a time, into a folder of its own in its cache, and then moves it into
+the library, named like `Me at the zoo [jNQXAC9IVRw] 240p.mp4`, or without the resolution for an
+audio, with `(2)` and so on when the name is taken, since it never replaces a file there. It reads
+the file for its SHA-256 before the move, and copies it beside its name first when the library is
+on another volume, checking the copy, so that a file in the library is always whole, and a start
+after a crash knows by its SHA-256 whether a file there is the download's. The page shows each
+phase, yt-dlp downloading, FFmpeg processing and Media finishing. A file that cannot reach the
+library, like when its drive is gone, waits in the cache until the user tries again or discards it,
+also after the app starts again. yt-dlp selects each format by a condition on its id, in quotes, so
+that an id is never read as anything else, and Media offers only formats whose ids allow that.
 
 ## Releases
 
