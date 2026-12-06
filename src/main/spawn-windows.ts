@@ -2,17 +2,23 @@
 // contract. CreateProcessW makes the process suspended, the process goes in the job, and only then
 // its first thread resumes, so that nothing it starts can be outside the job. Node's spawn cannot
 // make a process suspended, which is why this calls CreateProcessW itself, and why what the process
-// writes comes through named pipes that this process makes and Node reads.
+// writes comes through named pipes that this process makes and Node reads. CreateProcessW gives a
+// child every handle of this process that may be inherited, unless a list names the ones it gets,
+// so a list names the three of its standard streams, and the child gets none of the others that
+// this process may hold, like those it got from whoever started it.
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { connect, type Socket } from 'node:net'
 import { basename } from 'node:path'
+import koffi from 'koffi'
 import type { ModuleProcess, ProcessOutput } from '../shared/module-contract'
 import { Job } from './process-job'
 import { relayOutput } from './process-output'
 import { isInvalidHandle, kernel32, win32Error, type Handle } from './windows-api'
 
 const CREATE_SUSPENDED = 0x4
+const EXTENDED_STARTUPINFO_PRESENT = 0x80000
+const PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002
 // No console window, like Node's windowsHide.
 const CREATE_NO_WINDOW = 0x08000000
 const STARTF_USESHOWWINDOW = 0x1
@@ -102,16 +108,38 @@ async function outputPipe(): Promise<{ server: Handle; socket: Socket }> {
     return { server, socket }
 }
 
-// Makes the process, suspended, with the handles for its standard input, output and error.
-function create(file: string, args: readonly string[], [stdin, stdout, stderr]: [Handle, Handle, Handle]): { process: Handle; thread: Handle; pid: number } {
+// Makes the process, suspended, with the handles for its standard input, output and error, which
+// are the only ones it gets.
+function create(file: string, args: readonly string[], handles: [Handle, Handle, Handle]): { process: Handle; thread: Handle; pid: number } {
     const api = kernel32()
-    for (const handle of [stdin, stdout, stderr]) {
+    for (const handle of handles) {
         if (!api.SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) throw win32Error('SetHandleInformation')
     }
-    const startup = { cb: api.startupInfoSize, dwFlags: STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW, wShowWindow: SW_HIDE, hStdInput: stdin, hStdOutput: stdout, hStdError: stderr }
-    const info: { hProcess?: Handle; hThread?: Handle; dwProcessId?: number } = {}
-    if (!api.CreateProcessW(file, commandLine(file, args), null, null, 1, CREATE_SUSPENDED | CREATE_NO_WINDOW, null, null, startup, info)) throw win32Error('CreateProcessW')
-    return { process: info.hProcess!, thread: info.hThread!, pid: info.dwProcessId! }
+    const inherited = koffi.alloc('HANDLE', handles.length)
+    koffi.encode(inherited, 'HANDLE', handles, handles.length)
+    // The first call only says how large the list is.
+    const size = [0]
+    api.InitializeProcThreadAttributeList(null, 1, 0, size)
+    const list = koffi.alloc('uint8_t', size[0]!)
+    try {
+        if (!api.InitializeProcThreadAttributeList(list, 1, 0, size)) throw win32Error('InitializeProcThreadAttributeList')
+        try {
+            if (!api.UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, api.handleSize * handles.length, null, null)) throw win32Error('UpdateProcThreadAttribute')
+            const [stdin, stdout, stderr] = handles
+            const startup = {
+                StartupInfo: { cb: api.startupInfoExSize, dwFlags: STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW, wShowWindow: SW_HIDE, hStdInput: stdin, hStdOutput: stdout, hStdError: stderr },
+                lpAttributeList: list,
+            }
+            const info: { hProcess?: Handle; hThread?: Handle; dwProcessId?: number } = {}
+            if (!api.CreateProcessW(file, commandLine(file, args), null, null, 1, CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, null, null, startup, info)) throw win32Error('CreateProcessW')
+            return { process: info.hProcess!, thread: info.hThread!, pid: info.dwProcessId! }
+        } finally {
+            api.DeleteProcThreadAttributeList(list)
+        }
+    } finally {
+        koffi.free(list)
+        koffi.free(inherited)
+    }
 }
 
 function watch(process: Handle, pid: number, job: Job, [stdout, stderr]: [Socket, Socket], output: ProcessOutput, timeoutMs: number): ModuleProcess {

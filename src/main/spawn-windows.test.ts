@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import koffi from 'koffi'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Job } from './process-job'
 import { commandLine, quoteArgument, spawnWindows } from './spawn-windows'
@@ -18,6 +19,14 @@ const SCRIPTS = {
     'marker.ts': "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.argv[2]!, 'ran')\n",
     'forever.ts': "process.stdout.write('started')\nsetInterval(() => {}, 1000)\n",
     'leaf.ts': "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.argv[2]!, String(process.pid))\nsetInterval(() => {}, 1000)\n",
+    // Writes the path of the file that the handle with the value given is to, if it is one.
+    'handle.ts': `import { createRequire } from 'node:module'
+const koffi = createRequire(process.argv[2]!)('koffi')
+const getPath = koffi.load('kernel32.dll').func('uint32_t __stdcall GetFinalPathNameByHandleW(uintptr_t file, void *path, uint32_t size, uint32_t flags)')
+const path = Buffer.alloc(4096)
+const length = getPath(BigInt(process.argv[3]!), path, 2048, 0)
+process.stdout.write(length > 0 && length < 2048 ? path.toString('utf16le', 0, length * 2) : '')
+`,
     // Starts cmd.exe, which starts leaf.ts, a grandchild that leaves the job Node gives cmd.exe, and
     // writes the grandchild's pid once it runs. With wait, it keeps running afterwards.
     'tree.ts': `import { spawn } from 'node:child_process'
@@ -123,13 +132,40 @@ describe.runIf(process.platform === 'win32')('spawnWindows', () => {
         const info = nextProcess()
         const close = vi.spyOn(api, 'CloseHandle')
         const wait = vi.spyOn(api, 'WaitForSingleObject')
+        const alloc = vi.spyOn(koffi, 'alloc')
+        const free = vi.spyOn(koffi, 'free')
         const { child } = await run('write.ts')
         await child.exited
+        // The memory of the list of handles is freed once the process is made.
+        expect(free.mock.calls.map(([pointer]) => pointer).sort()).toEqual(alloc.mock.results.map(({ value }) => value).sort())
+        expect(alloc).toHaveBeenCalledTimes(2)
         expect(pipes).toHaveBeenCalledTimes(2)
         expect(close).toHaveBeenCalledWith(info.hProcess)
         const checks = wait.mock.calls.length
         await new Promise((resolve) => setTimeout(resolve, 200))
         expect(wait).toHaveBeenCalledTimes(checks)
+    })
+
+    it('gives the process its three standard handles and none of the others that may be inherited', async () => {
+        const api = kernel32()
+        writeFileSync(join(scripts, 'held.txt'), '')
+        // GENERIC_READ, shared for reading, writing and deleting, and OPEN_EXISTING.
+        const held = api.CreateFileW(join(scripts, 'held.txt'), 0x80000000, 7, null, 3, 0, null) as object
+        expect(api.SetHandleInformation(held, 1, 1)).not.toBe(0)
+        try {
+            const pathIn = async () => {
+                const { child, written } = await run('handle.ts', [join(process.cwd(), 'package.json'), String(koffi.address(held))])
+                await child.exited
+                return written.stdout
+            }
+            // Without the list, the child gets the handle, which shows that it can tell.
+            const create = api.CreateProcessW
+            vi.spyOn(api, 'CreateProcessW').mockImplementationOnce((...args: unknown[]) => create(...args.slice(0, 5), (args[5] as number) & ~0x80000, ...args.slice(6)))
+            expect(await pathIn()).toMatch(/held\.txt$/)
+            expect(await pathIn()).not.toMatch(/held\.txt$/)
+        } finally {
+            api.CloseHandle(held)
+        }
     })
 
     it('reads and drops what nobody takes, so the process never waits on a full pipe', async () => {
@@ -257,5 +293,17 @@ describe.runIf(process.platform === 'win32')('spawnWindows', () => {
 
         vi.spyOn(api, 'SetHandleInformation').mockReturnValueOnce(0)
         await expect(spawnWindows(process.execPath, [], {}, 5000)).rejects.toThrow(/^SetHandleInformation failed with Windows error \d+$/)
+
+        // The first call only asks for the size, so the second is the one that fails.
+        const initialize = api.InitializeProcThreadAttributeList
+        const remove = vi.spyOn(api, 'DeleteProcThreadAttributeList')
+        vi.spyOn(api, 'InitializeProcThreadAttributeList').mockImplementationOnce((...args: unknown[]) => initialize(...args)).mockReturnValueOnce(0)
+        await expect(spawnWindows(process.execPath, [], {}, 5000)).rejects.toThrow(/^InitializeProcThreadAttributeList failed with Windows error \d+$/)
+        expect(remove).not.toHaveBeenCalled()
+        vi.spyOn(api, 'UpdateProcThreadAttribute').mockReturnValueOnce(0)
+        const free = vi.spyOn(koffi, 'free')
+        await expect(spawnWindows(process.execPath, [], {}, 5000)).rejects.toThrow(/^UpdateProcThreadAttribute failed with Windows error \d+$/)
+        expect(remove).toHaveBeenCalledOnce()
+        expect(free).toHaveBeenCalledTimes(2)
     })
 })

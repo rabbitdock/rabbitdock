@@ -66,11 +66,13 @@ function bind() {
         hStdOutput: 'HANDLE',
         hStdError: 'HANDLE',
     })
+    const startupInfoEx = koffi.struct('STARTUPINFOEXW', { StartupInfo: startupInfo, lpAttributeList: 'void *' })
     koffi.struct('PROCESS_INFORMATION', { hProcess: 'HANDLE', hThread: 'HANDLE', dwProcessId: 'uint32_t', dwThreadId: 'uint32_t' })
     return {
         extendedLimitSize: koffi.sizeof(extendedLimit),
         accountingSize: koffi.sizeof(accounting),
-        startupInfoSize: koffi.sizeof(startupInfo),
+        startupInfoExSize: koffi.sizeof(startupInfoEx),
+        handleSize: koffi.sizeof('HANDLE'),
         CreateJobObjectW: kernel32.func('HANDLE __stdcall CreateJobObjectW(void *attributes, const char16_t *name)'),
         SetInformationJobObject: kernel32.func('int __stdcall SetInformationJobObject(HANDLE job, int infoClass, _In_ JOBOBJECT_EXTENDED_LIMIT_INFORMATION *info, uint32_t length)'),
         QueryInformationJobObject: kernel32.func('int __stdcall QueryInformationJobObject(HANDLE job, int infoClass, _Out_ JOBOBJECT_BASIC_ACCOUNTING_INFORMATION *info, uint32_t length, void *returned)'),
@@ -78,7 +80,12 @@ function bind() {
         TerminateJobObject: kernel32.func('int __stdcall TerminateJobObject(HANDLE job, uint32_t exitCode)'),
         OpenProcess: kernel32.func('HANDLE __stdcall OpenProcess(uint32_t access, int inherit, uint32_t pid)'),
         // The command line is a buffer, since CreateProcessW may write to it.
-        CreateProcessW: kernel32.func('int __stdcall CreateProcessW(const char16_t *application, void *commandLine, void *processAttributes, void *threadAttributes, int inheritHandles, uint32_t flags, void *environment, const char16_t *directory, _In_ STARTUPINFOW *startup, _Out_ PROCESS_INFORMATION *info)'),
+        CreateProcessW: kernel32.func('int __stdcall CreateProcessW(const char16_t *application, void *commandLine, void *processAttributes, void *threadAttributes, int inheritHandles, uint32_t flags, void *environment, const char16_t *directory, _In_ STARTUPINFOEXW *startup, _Out_ PROCESS_INFORMATION *info)'),
+        // The list and the value of an attribute are memory that koffi.alloc gives, which stays put
+        // until CreateProcessW is done with it.
+        InitializeProcThreadAttributeList: kernel32.func('int __stdcall InitializeProcThreadAttributeList(void *list, uint32_t count, uint32_t flags, _Inout_ size_t *size)'),
+        UpdateProcThreadAttribute: kernel32.func('int __stdcall UpdateProcThreadAttribute(void *list, uint32_t flags, uintptr_t attribute, void *value, size_t size, void *previous, void *returnSize)'),
+        DeleteProcThreadAttributeList: kernel32.func('void __stdcall DeleteProcThreadAttributeList(void *list)'),
         ResumeThread: kernel32.func('uint32_t __stdcall ResumeThread(HANDLE thread)'),
         TerminateProcess: kernel32.func('int __stdcall TerminateProcess(HANDLE process, uint32_t exitCode)'),
         WaitForSingleObject: kernel32.func('uint32_t __stdcall WaitForSingleObject(HANDLE handle, uint32_t milliseconds)'),
