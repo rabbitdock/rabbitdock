@@ -4,6 +4,12 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bootId, endRecorded, groupOf, kill, processesWith, ProcessRecords } from './process-records'
 
+// readFileSync reads as ever, unless a test makes a note vanish as it is read.
+vi.mock(import('node:fs'), async (importOriginal) => {
+    const actual = await importOriginal()
+    return { ...actual, readFileSync: vi.fn(actual.readFileSync as (...args: unknown[]) => unknown) as unknown as typeof actual.readFileSync }
+})
+
 const folders: string[] = []
 
 afterEach(() => {
@@ -177,6 +183,37 @@ describe('endRecorded', () => {
     it('has nothing to end without notes', async () => {
         const { proc, notes } = system()
         await expect(endRecorded(notes, 1000, proc)).resolves.toBeUndefined()
+    })
+
+    it('rejects when a note cannot be read, and keeps it, while one that is not JSON is forgotten', async () => {
+        const { proc, notes } = system()
+        const records = new ProcessRecords(notes, proc)
+        const [unreadable, broken] = [records.add(), records.add()]
+        // A folder in place of the note, which reading fails on like a note it may not read.
+        rmSync(join(notes, `${unreadable}.json`))
+        mkdirSync(join(notes, `${unreadable}.json`))
+        note(notes, `${broken}.json`, '{')
+        await expect(endRecorded(notes, 1000, proc)).rejects.toThrow(expect.objectContaining({ code: 'EISDIR' }))
+        expect(readdirSync(notes)).toContain(`${unreadable}.json`)
+        rmSync(join(notes, `${unreadable}.json`), { recursive: true })
+        await endRecorded(notes, 1000, proc)
+        expect(readdirSync(notes)).toEqual([])
+    })
+
+    it('passes over a note that its backend removes as this reads it', async () => {
+        const { proc, notes } = system()
+        const token = new ProcessRecords(notes, proc).add()
+        const read = vi.mocked(readFileSync as (...args: unknown[]) => unknown)
+        const actual = read.getMockImplementation()!
+        read.mockImplementation((path: unknown, ...rest: unknown[]) => {
+            if (String(path).endsWith(`${token}.json`)) throw Object.assign(new Error('gone'), { code: 'ENOENT' })
+            return actual(path, ...rest)
+        })
+        try {
+            await expect(endRecorded(notes, 1000, proc)).resolves.toBeUndefined()
+        } finally {
+            read.mockImplementation(actual)
+        }
     })
 
     it('rejects when the folder of notes cannot be read, so that nothing goes on as if it had none', async () => {

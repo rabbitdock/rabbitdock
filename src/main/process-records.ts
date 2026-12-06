@@ -106,10 +106,21 @@ export async function endRecorded(dir: string, timeoutMs: number, proc = '/proc'
     for (const token of groups.keys()) rmSync(join(dir, `${token}.json`), { force: true })
 }
 
+// The note at path, or nothing when it is gone, which its backend removes as it ends, or when it is
+// not JSON. Any other failure to read it throws, so that a note that could not be read is never
+// taken for one to forget.
 function noteOf(path: string): { boot?: unknown; token?: unknown; group?: unknown } | undefined {
+    let text: string
+    try {
+        // Stryker disable next-line StringLiteral: JSON.parse reads the bytes as text all the same
+        text = readFileSync(path, 'utf8')
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+    }
     // Stryker disable BlockStatement: a function that returns nothing returns undefined
     try {
-        return JSON.parse(readFileSync(path, 'utf8')) as { boot?: unknown; token?: unknown; group?: unknown }
+        return JSON.parse(text) as { boot?: unknown; token?: unknown; group?: unknown }
     } catch {
         return undefined
     }
