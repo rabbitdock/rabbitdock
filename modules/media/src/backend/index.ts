@@ -3,6 +3,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { Inspected } from '../formats'
 import type { LibraryItem, LibrarySettings } from '../library'
+import { createComputers } from './computers'
 import { createDownloads, DETAILS_MIGRATION, DOWNLOADS_MIGRATION } from './downloads'
 import { checkUrl, inspect, runWith } from './inspect'
 import { createLibraryFiles, placeOf } from './library-files'
@@ -27,6 +28,8 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     const readSettings = db.prepare('SELECT library FROM settings WHERE id = 1')
     const writeLibrary = db.prepare('INSERT INTO settings (id, library) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET library = excluded.library')
 
+    const computers = createComputers(cacheDir)
+
     const settings = (): LibrarySettings => ({ library: (readSettings.get()?.['library'] as string | undefined) ?? null })
 
     // The library, checked again before each download and before a file goes in it, or why it
@@ -34,6 +37,7 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     function library(): string {
         const { library } = settings()
         if (library === null) throw new Error('Choose a folder for the library first')
+        if (!computers.mayLookAt(library)) throw new Error(`${library} is on another computer and was not chosen on this one, so choose the library again`)
         if (isAppFolder(library)) throw new Error(`${library} is in the folder where RabbitDock keeps its own files, so choose another folder for the library`)
         if (!isFolder(library)) throw new Error(`There is no folder at ${library}, so connect its drive or choose the library again`)
         if (!writable(library)) throw new Error(`Media cannot write in ${library}`)
@@ -44,7 +48,7 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     // LibraryItem gives what the database has of it.
     const readItems = db.prepare('SELECT id, title, channel, kind, duration, height, size, downloaded_at AS downloadedAt, path FROM downloads ORDER BY id')
     const items = () => readItems.all().map(({ path, ...item }) => ({ ...item, ...placeOf(path as string) }) as LibraryItem)
-    const files = createLibraryFiles({ items, library: () => settings().library, isAppFolder, emit: (found) => emit('files', found) })
+    const files = createLibraryFiles({ items, library: () => settings().library, isAppFolder, mayLookAt: (path) => computers.mayLookAt(path), emit: (found) => emit('files', found) })
 
     // Each URL checked gets a token, by which a download takes the format from what yt-dlp said of
     // that URL, see Inspected. Only the last few are kept.
@@ -70,7 +74,10 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
             const path = resolve(params)
             if (isAppFolder(path)) throw new Error(`${path} is in the folder where RabbitDock keeps its own files, so choose a folder outside it`)
             if (!isFolder(path)) throw new Error(`There is no folder at ${path}`)
+            computers.choose(path)
             writeLibrary.run(path)
+            // The same folder chosen again may be within reach only now.
+            files.check()
             return settings()
         },
         // The items of the library, whose event of the same name says that there is another.

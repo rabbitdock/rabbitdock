@@ -171,7 +171,7 @@ describe('what became of the files', () => {
 
     it('says of each folder why its items are out of reach, and that they stay', () => {
         const items = [here!, gone!, away!, bare!, item({ folder: 'F:\\Bare' })]
-        expect(noticesOf(files, items, 'E:\\Videos')).toEqual([
+        expect(noticesOf(files, items, 'E:\\Videos', 'en-US')).toEqual([
             { folder: 'D:\\Old', text: 'Media cannot reach D:\\Old, so its only item is out of reach for now. It stays in the library.', isLibrary: false },
             { folder: 'F:\\Bare', text: 'F:\\Bare has none of its 2 items now. They were moved or deleted, or another drive is in its place. They stay in the library.', isLibrary: false },
         ])
@@ -179,24 +179,32 @@ describe('what became of the files', () => {
 
     it('says of the library what to do about it, also when it has no items', () => {
         const unreachable = { ...files, missing: [], folders: [{ folder: 'E:\\Videos', state: 'unreachable' as const }] }
-        expect(noticesOf(unreachable, [], 'E:\\Videos')).toEqual([{ folder: 'E:\\Videos', text: 'Media cannot reach E:\\Videos. Connect its drive, or choose another folder.', isLibrary: true }])
-        expect(noticesOf(unreachable, [here!, gone!], 'E:\\Videos')).toEqual([
+        expect(noticesOf(unreachable, [], 'E:\\Videos', 'en-US')).toEqual([{ folder: 'E:\\Videos', text: 'Media cannot reach E:\\Videos. Connect its drive, or choose another folder.', isLibrary: true }])
+        expect(noticesOf(unreachable, [here!, gone!], 'E:\\Videos', 'en-US')).toEqual([
             { folder: 'E:\\Videos', text: 'Media cannot reach E:\\Videos, so its 2 items are out of reach for now. They stay in the library. Connect its drive, or choose another folder.', isLibrary: true },
         ])
         const emptied = { ...unreachable, folders: [{ folder: 'E:\\Videos', state: 'emptied' as const }] }
-        expect(noticesOf(emptied, [here!], 'E:\\Videos')).toEqual([
+        expect(noticesOf(emptied, [here!], 'E:\\Videos', 'en-US')).toEqual([
             { folder: 'E:\\Videos', text: 'E:\\Videos does not have its only item now. It was moved or deleted, or another drive is in its place. It stays in the library.', isLibrary: true },
         ])
     })
 
+    it('says of a folder on another computer that the user has to choose it here first', () => {
+        const unchosen: LibraryFiles = { ...files, missing: [], folders: [{ folder: '\\\\nas\\videos', state: 'unchosen' }] }
+        const text = (count: number, locale = 'en-US') => noticesOf(unchosen, Array.from({ length: count }, () => item({ folder: '\\\\nas\\videos' })), 'E:\\Videos', locale)[0]!.text
+        expect(text(0)).toBe('\\\\nas\\videos is on another computer, so Media looks there only once you choose it here.')
+        expect(text(1)).toBe('\\\\nas\\videos is on another computer, so Media looks there only once you choose it here, and its only item is out of reach until then. It stays in the library.')
+        expect(text(1234, 'pt-BR')).toBe('\\\\nas\\videos is on another computer, so Media looks there only once you choose it here, and its 1.234 items are out of reach until then. They stay in the library.')
+    })
+
     it('says that a library among the app’s own folders takes nothing', () => {
         const inside: LibraryFiles = { missing: [], folders: [], appFolder: 'C:\\Profile\\x' }
-        expect(noticesOf(inside, [], 'C:\\Profile\\x')).toEqual([
+        expect(noticesOf(inside, [], 'C:\\Profile\\x', 'en-US')).toEqual([
             { folder: 'C:\\Profile\\x', text: "C:\\Profile\\x is among RabbitDock's own files, which an uninstall or an import may delete, so Media puts nothing there. Choose another folder.", isLibrary: true },
         ])
         // And nothing of one chosen since then, which Media has yet to look at.
-        expect(noticesOf(inside, [here!], 'E:\\Videos')).toEqual([])
-        expect(noticesOf({ ...inside, appFolder: null }, [here!], 'E:\\Videos')).toEqual([])
-        expect(noticesOf(undefined, [here!], 'E:\\Videos')).toEqual([])
+        expect(noticesOf(inside, [here!], 'E:\\Videos', 'en-US')).toEqual([])
+        expect(noticesOf({ ...inside, appFolder: null }, [here!], 'E:\\Videos', 'en-US')).toEqual([])
+        expect(noticesOf(undefined, [here!], 'E:\\Videos', 'en-US')).toEqual([])
     })
 })

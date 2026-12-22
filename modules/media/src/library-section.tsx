@@ -24,8 +24,8 @@ interface LibrarySectionProps {
 
 // What Media downloaded, the last first, a page at a time, with the search and the order of a column.
 // The list comes from the database at once, and the backend looks for the files in the background,
-// when the page opens, when the window is used again and when another download arrives, see
-// library-files.ts. An item whose file is not found stays, and says so.
+// when the page opens, when the window is used again, when another download arrives and when another
+// folder is chosen, see library-files.ts. An item whose file is not found stays, and says so.
 export function LibrarySection({ backend, library, locale, onChangeFolder }: LibrarySectionProps) {
     const titleId = useId()
     const [items, setItems] = useState<LibraryItem[]>()
@@ -77,8 +77,7 @@ export function LibrarySection({ backend, library, locale, onChangeFolder }: Lib
             offFiles()
             window.removeEventListener('focus', look)
         }
-        // Another folder is looked at as soon as it is chosen.
-    }, [backend, load, look, library])
+    }, [backend, load, look])
 
     // Sorted before the search, so that a key typed only takes the search again.
     const sorted = useMemo(() => sortItems(items ?? [], sort, locale), [items, sort, locale])
@@ -127,7 +126,7 @@ export function LibrarySection({ backend, library, locale, onChangeFolder }: Lib
                     {error}
                 </p>
             )}
-            {noticesOf(files, items ?? [], library).map((notice) => (
+            {noticesOf(files, items ?? [], library, locale).map((notice) => (
                 <div key={notice.text} className="med:flex med:items-center med:justify-between med:gap-4 med:border-t med:border-border med:bg-sidebar med:py-3 med:pr-3 med:pl-5 med:text-sm">
                     <p role="status" className="med:min-w-0 med:break-words">
                         {notice.text}

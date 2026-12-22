@@ -38,8 +38,10 @@ export interface LibraryFiles {
     // The folders whose items are out of reach, which says nothing of each of them. An unreachable one
     // does not answer, like on a drive that is not connected. An emptied one answers and holds none of
     // its items, like where a drive was mounted, or where another drive took its letter, so nothing
-    // tells whether they are gone. The library is here also without items when it does not answer.
-    folders: { folder: string; state: 'unreachable' | 'emptied' }[]
+    // tells whether they are gone. An unchosen one is on another computer, where Media does not look
+    // before the user chooses a folder there, see backend/computers.ts. The library is here also
+    // without items, unless it answers.
+    folders: { folder: string; state: 'unreachable' | 'emptied' | 'unchosen' }[]
     // The library, when it is among the app's own folders, which only imported data could bring, and
     // which an uninstall or an import may delete, so that Media puts nothing there. Null otherwise.
     appFolder: string | null

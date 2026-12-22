@@ -26,7 +26,7 @@ const itemsOf = (...files: [folder: string, file: string][]) => files.map(([plac
 // The files of a library as the backend sets them up, with what each check found, the last at the end.
 function files(changes: Partial<FilesOptions> = {}) {
     const found: LibraryFiles[] = []
-    const options: FilesOptions = { items: () => [], library: () => null, isAppFolder: () => false, emit: (next) => found.push(next), ...changes }
+    const options: FilesOptions = { items: () => [], library: () => null, isAppFolder: () => false, mayLookAt: () => true, emit: (next) => found.push(next), ...changes }
     return { found, options, library: createLibraryFiles(options) }
 }
 
@@ -145,6 +145,27 @@ describe('createLibraryFiles', () => {
         await vi.waitFor(() => expect(found).toHaveLength(7))
         expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: gone, state: 'unreachable' }] })
         expect(isAppFolder).toHaveBeenCalledTimes(2)
+        // One that answers is, also with none of its items.
+        const bare = folder()
+        options.items = () => itemsOf([bare, 'a.mp4'])
+        options.library = () => bare
+        library.check()
+        await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: bare, state: 'emptied' }], appFolder: bare }))
+    })
+
+    it('does not look at a folder on another computer before the user chooses one there', async () => {
+        const place = folder('a.mp4')
+        const [list, isAppFolder] = [vi.fn(async () => listed('a.mp4')), vi.fn(() => true)]
+        const mayLookAt = vi.fn(() => false)
+        const { library, found, options } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4']), library: () => place, isAppFolder, mayLookAt, list })
+        library.check()
+        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, folders: [{ folder: place, state: 'unchosen' }] }]))
+        expect(mayLookAt).toHaveBeenCalledExactlyOnceWith(place)
+        expect(list).not.toHaveBeenCalled()
+        expect(isAppFolder).not.toHaveBeenCalled()
+        options.mayLookAt = () => true
+        library.check()
+        await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, missing: [2], appFolder: place }))
     })
 
     it('reads two folders at once at most, and one file of a folder at a time', async () => {

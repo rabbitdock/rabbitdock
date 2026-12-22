@@ -127,16 +127,19 @@ export interface Notice {
 }
 
 // What to say of the folders whose items are out of reach, and of a library that cannot take files.
-export function noticesOf(files: LibraryFiles | undefined, items: readonly LibraryItem[], library: string): Notice[] {
+export function noticesOf(files: LibraryFiles | undefined, items: readonly LibraryItem[], library: string, locale: string): Notice[] {
     if (!files) return []
     const notices = files.folders.map(({ folder, state }): Notice => {
         const count = items.filter((item) => item.folder === folder).length
         const one = count === 1
+        const total = numberIn(count, locale)
+        const itsItemsAre = one ? 'its only item is' : `its ${total} items are`
         const isLibrary = folder === library
-        const sentences =
-            state === 'emptied'
-                ? [one ? `${folder} does not have its only item now.` : `${folder} has none of its ${count} items now.`, `${one ? 'It was' : 'They were'} moved or deleted, or another drive is in its place.`]
-                : [count === 0 ? `Media cannot reach ${folder}.` : `Media cannot reach ${folder}, so ${one ? 'its only item is' : `its ${count} items are`} out of reach for now.`]
+        const sentences = {
+            unreachable: [count === 0 ? `Media cannot reach ${folder}.` : `Media cannot reach ${folder}, so ${itsItemsAre} out of reach for now.`],
+            emptied: [one ? `${folder} does not have its only item now.` : `${folder} has none of its ${total} items now.`, `${one ? 'It was' : 'They were'} moved or deleted, or another drive is in its place.`],
+            unchosen: [`${folder} is on another computer, so Media looks there only once you choose it here${count === 0 ? '' : `, and ${itsItemsAre} out of reach until then`}.`],
+        }[state]
         if (count > 0) sentences.push(`${one ? 'It stays' : 'They stay'} in the library.`)
         if (isLibrary && state === 'unreachable') sentences.push('Connect its drive, or choose another folder.')
         return { folder, isLibrary, text: sentences.join(' ') }

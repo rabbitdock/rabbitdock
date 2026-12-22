@@ -150,12 +150,18 @@ last one first, sorts them by each column, and finds them by the words of the ti
 without minding case or accents.
 
 The list comes from the database, and Media looks for the files in the background, when the page
-opens, when the window is used again and when another download arrives. It reads each folder once,
-two at a time at most, so that a drive that does not answer never keeps the page or a download
-waiting, and gives up on a folder after ten seconds, until it answers. No item leaves the list on
-its own. One whose file is gone says so, but only when its folder holds others of its items. When
-the folder does not answer, or holds none of them, like where a drive is not mounted or another one
-took its letter, its items are out of reach instead, and none of them is taken for missing.
+opens, when the window is used again, when another download arrives and when a folder is chosen. It
+reads each folder once, two at a time at most, so that a drive that does not answer never keeps the
+page or a download waiting, and gives up on a folder after ten seconds, until it answers. No item
+leaves the list on its own. One whose file is gone says so, but only when its folder holds others of
+its items. When the folder does not answer, or holds none of them, like where a drive is not mounted
+or another one took its letter, its items are out of reach instead, and none of them is taken for
+missing.
+
+Windows signs in to another computer as soon as anything looks at a path there, like `\\nas\videos`,
+which tells that computer who the user is, and imported data can bring any path. So Media looks at
+no other computer before the user chooses a folder there, and notes the ones chosen in its cache,
+which no backup holds.
 
 ## Releases
 

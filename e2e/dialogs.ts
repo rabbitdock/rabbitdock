@@ -10,18 +10,20 @@ interface Answers {
 }
 
 // Replaces the dialogs, which then count how many times each one showed, and keep the message of
-// each message box. The message that the app shows as it starts waits for these, since the tests
-// set RABBITDOCK_HOLD_NOTICES, see src/main/index.ts.
+// each message box and where each dialog to open something started, or null for wherever the system
+// chooses. The message that the app shows as it starts waits for these, since the tests set
+// RABBITDOCK_HOLD_NOTICES, see src/main/index.ts.
 export async function answerDialogs(app: ElectronApplication, answers: Answers) {
     await app.evaluate(({ dialog }, { save, open, message }) => {
-        const shown = { save: 0, open: 0, message: 0, messages: [] as string[] }
+        const shown = { save: 0, open: 0, message: 0, messages: [] as string[], starts: [] as (string | null)[] }
         Object.assign(globalThis, { dialogsShown: shown })
         Object.assign(dialog, {
             showSaveDialog: async () => {
                 const filePath = save![shown.save++]
                 return { canceled: filePath === null, filePath: filePath ?? '' }
             },
-            showOpenDialog: async () => {
+            showOpenDialog: async (...args: { defaultPath?: string }[]) => {
+                shown.starts.push(args.at(-1)!.defaultPath ?? null)
                 const filePath = open![shown.open++]
                 return { canceled: filePath === null, filePaths: filePath === null ? [] : [filePath] }
             },
@@ -35,6 +37,14 @@ export async function answerDialogs(app: ElectronApplication, answers: Answers) 
     }, { save: answers.save ?? [], open: answers.open ?? [], message: answers.message ?? [] })
 }
 
-export function dialogsShown(app: ElectronApplication): Promise<{ save: number; open: number; message: number; messages: string[] }> {
-    return app.evaluate(() => (globalThis as unknown as { dialogsShown: { save: number; open: number; message: number; messages: string[] } }).dialogsShown)
+interface Shown {
+    save: number
+    open: number
+    message: number
+    messages: string[]
+    starts: (string | null)[]
+}
+
+export function dialogsShown(app: ElectronApplication): Promise<Shown> {
+    return app.evaluate(() => (globalThis as unknown as { dialogsShown: Shown }).dialogsShown)
 }

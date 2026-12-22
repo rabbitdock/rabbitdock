@@ -33,6 +33,8 @@ export interface FilesOptions {
     // The folder chosen, which is checked also without items.
     library(): string | null
     isAppFolder(path: string): boolean
+    // Whether Media may look at a folder, see computers.ts.
+    mayLookAt(path: string): boolean
     // Hears what is known each time a folder answered, or Media gave up on one.
     emit(files: LibraryFiles): void
     // How the files are read, which the tests replace.
@@ -41,7 +43,7 @@ export interface FilesOptions {
 }
 
 interface Folder {
-    state: 'there' | 'unreachable' | 'emptied'
+    state: 'there' | LibraryFiles['folders'][number]['state']
     missing: number[]
 }
 
@@ -101,7 +103,8 @@ export function createLibraryFiles(options: FilesOptions) {
                 const seen = await look(folder, items)
                 known.set(folder, seen)
                 // Following the links of a path waits on its drive too, so only of one that answers.
-                if (folder === library) appFolder = seen.state !== 'unreachable' && options.isAppFolder(folder) ? folder : null
+                const answers = seen.state === 'there' || seen.state === 'emptied'
+                if (folder === library) appFolder = answers && options.isAppFolder(folder) ? folder : null
                 options.emit(found())
             }),
         )
@@ -112,6 +115,7 @@ export function createLibraryFiles(options: FilesOptions) {
         // A path of another system, which imported data can bring, would be read from the folder that
         // the backend runs in.
         if (!isAbsolute(folder) || silent.has(folder)) return unreachable
+        if (!options.mayLookAt(folder)) return { state: 'unchosen', missing: [] }
         const listed = await ask(folder, () => list(folder)).catch(() => undefined)
         if (!listed) return unreachable
         const files = new Set(listed.filter((entry) => entry.isFile()).map(({ name }) => name))

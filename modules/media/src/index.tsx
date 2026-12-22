@@ -41,7 +41,9 @@ export default function Media({ backend, locale, pickFolder }: ModulePageProps) 
     async function choose() {
         setFolderError('')
         try {
-            const path = await pickFolder({ title: 'Choose the folder for the videos', defaultPath: settings?.library ?? undefined })
+            // It starts where the system chooses, and not in the library, since the dialog looks at the
+            // folder that it starts in, and imported data can bring any, see backend/computers.ts.
+            const path = await pickFolder({ title: 'Choose the folder for the videos' })
             if (path === undefined) return
             const saved = (await backend.call('setLibrary', path)) as LibrarySettings
             chosen.current = true

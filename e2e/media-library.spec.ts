@@ -3,7 +3,7 @@ import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { launchApp, userDataDir } from './app'
-import { answerDialogs } from './dialogs'
+import { answerDialogs, dialogsShown } from './dialogs'
 
 // Media's library, from the page, with more items than a page holds, which the test notes in Media's
 // database itself, since each of them would take a download. The sizes have the decimals of the
@@ -178,6 +178,35 @@ test('the library keeps every item whose file it does not find, and tells a file
         await settings.getByRole('button', { name: 'Done' }).click()
         await expect(rows).toHaveCount(4)
         await expect(library.getByText('Not found in')).toHaveCount(1)
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('a library on another computer, which imported data can bring, is left alone until the user chooses it here', async () => {
+    test.skip(process.platform !== 'win32', 'Only Windows has paths on another computer')
+    const { app: before, library: folder } = await withItems([{ title: 'First' }, { title: 'Second' }])
+    await before.close()
+    // A name that no computer can have, in the place of the folder.
+    const elsewhere = '\\\\rabbitdock.invalid\\media\\videos'
+    const database = new DatabaseSync(join(userDataDir(), 'module-data', 'media', 'data.sqlite'))
+    database.prepare('UPDATE settings SET library = ?').run(elsewhere)
+    database.prepare('UPDATE downloads SET path = replace(path, ?, ?)').run(folder, elsewhere)
+    database.close()
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await openMedia(window)
+        const library = window.getByRole('region', { name: 'Library' })
+        await expect(library.getByRole('status')).toHaveText(`${elsewhere} is on another computer, so Media looks there only once you choose it here, and its 2 items are out of reach until then. They stay in the library.`)
+        await expect(library.getByText('Out of reach', { exact: true })).toHaveCount(2)
+        // The dialog is not told of it either, since it would look there too.
+        await answerDialogs(app, { open: [folder] })
+        await library.getByRole('button', { name: 'Change folder' }).click()
+        await expect(library.getByRole('button', { name: 'Change folder' })).toHaveCount(0)
+        expect((await dialogsShown(app)).starts).toEqual([null])
+        await expect(library.getByText('Out of reach', { exact: true })).toHaveCount(2)
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()

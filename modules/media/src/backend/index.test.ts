@@ -1,4 +1,4 @@
-import { accessSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackendContext } from '@rabbitdock/contract'
@@ -8,10 +8,11 @@ import type { DownloadsState } from '../downloads'
 import backend from './index'
 import type { Run } from './inspect'
 
-// accessSync checks as ever, unless a test says the library cannot be written in.
+// accessSync and statSync check as ever, unless a test says the library cannot be written in, or that
+// there is a folder on another computer.
 vi.mock(import('node:fs'), async (importOriginal) => {
     const actual = await importOriginal()
-    return { ...actual, accessSync: vi.fn(actual.accessSync) }
+    return { ...actual, accessSync: vi.fn(actual.accessSync), statSync: vi.fn(actual.statSync) as unknown as typeof actual.statSync }
 })
 
 // yt-dlp, which the tests answer for.
@@ -27,9 +28,13 @@ vi.mock(import('./tools'), async (importOriginal) => ({
 const folders = new Set<string>()
 const opened: ModuleDatabase[] = []
 
+// Media looks for the files in the background, also as a test ends, which closes the database that it
+// reads, of which it only warns, and removes the folder that it reads, which Windows can refuse for a
+// moment.
+vi.spyOn(console, 'warn').mockImplementation(() => {})
 afterEach(() => {
     for (const db of opened.splice(0)) db.close()
-    for (const folder of folders) rmSync(folder, { recursive: true, force: true })
+    for (const folder of folders) rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
     folders.clear()
 })
 
@@ -39,9 +44,10 @@ function folder(): string {
     return path
 }
 
-// Starts the backend the way the app's module host does, with its database in the given folder.
-// The app's profile is the given folder, or none.
+// Starts the backend the way the app's module host does, with its database in the given folder, and its
+// cache in a folder that is there. The app's profile is the given folder, or none.
 async function start(dataDir = folder(), emit: (event: string, data?: unknown) => void = () => {}, profile?: string, spawn?: BackendContext['spawn'], moveNew?: BackendContext['moveNew']) {
+    mkdirSync(join(dataDir, 'cache'), { recursive: true })
     const methods = await backend({
         dataDir,
         cacheDir: join(dataDir, 'cache'),
@@ -211,6 +217,11 @@ describe('downloading with the media backend', () => {
         installTools(fresh.dataDir)
         await fresh.call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
         await expect(fresh.call('startDownload', { token: 1, format: '18' })).rejects.toThrow('Choose a folder for the library first')
+        // Imported data can bring one on another computer, at which Media does not even look.
+        opened.at(-1)!.prepare('INSERT INTO settings (id, library) VALUES (1, ?)').run('\\\\rabbitdock.invalid\\media\\videos')
+        vi.mocked(statSync).mockClear()
+        await expect(fresh.call('startDownload', { token: 1, format: '18' })).rejects.toThrow('\\\\rabbitdock.invalid\\media\\videos is on another computer and was not chosen on this one, so choose the library again')
+        expect(statSync).not.toHaveBeenCalled()
     })
 })
 
@@ -238,7 +249,7 @@ describe('the items of the media backend', () => {
         ])
         // At once, with nothing found yet, and then as each folder answers.
         expect(await call('checkFiles')).toEqual({ missing: [], folders: [], appFolder: null })
-        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [2], folders: [], appFolder: null }]))
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [2], folders: [], appFolder: null }))
         rmSync(library, { recursive: true })
         expect(await call('checkFiles')).toEqual({ missing: [2], folders: [], appFolder: null })
         await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: library, state: 'unreachable' }], appFolder: null }))
@@ -261,6 +272,25 @@ describe('the items of the media backend', () => {
         expect(await call('items')).toEqual([expect.objectContaining({ id: 1, title: 'Me at the zoo', size: 5, folder: library, file })])
         expect(existsSync(join(library, file))).toBe(true)
     })
+
+    it('looks at the library as soon as it is chosen, also when it is the same one', async () => {
+        const { call, library, of } = await withLibrary()
+        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [], folders: [], appFolder: null }]))
+        await call('setLibrary', library)
+        await vi.waitFor(() => expect(of('files')).toHaveLength(2))
+    })
+
+    // Only Windows has such paths, and this computer answers for the other one, without the share.
+    it.runIf(process.platform === 'win32')('looks at another computer only once the user chooses a folder there', async () => {
+        const { call, of } = await withLibrary()
+        const elsewhere = '\\\\localhost\\no-such-share-of-rabbitdock\\videos'
+        opened.at(-1)!.prepare('UPDATE settings SET library = ?').run(elsewhere)
+        await call('checkFiles')
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: elsewhere, state: 'unchosen' }], appFolder: null }))
+        vi.mocked(statSync).mockImplementationOnce(() => ({ isDirectory: () => true }) as Stats)
+        expect(await call('setLibrary', elsewhere)).toEqual({ library: elsewhere })
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: elsewhere, state: 'unreachable' }], appFolder: null }), 15_000)
+    }, 20_000)
 
     it('says when the library that imported data brought is among the app’s own folders', async () => {
         const profile = folder()
