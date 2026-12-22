@@ -32,7 +32,7 @@ npm run dev
 | `npm run lint` | Checks the code with Oxlint |
 | `npm run test:unit` | Runs the unit tests with Vitest |
 | `npm run test:mutation` | Changes the code the unit tests cover in small ways with Stryker and reports each change the tests miss, in `reports/mutation/mutation.html`. Later runs only test what changed, so add `-- --force` after adding a test for code that did not change or after updating Tailwind or the app's CSS |
-| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that a module of each version of the contract runs beside the other, that Media keeps its library folder through an import of its data and its uninstall and shows its tools, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, that a second start with the same profile only brings the first window forward, and that the app stays locked down. Run `npm run build` first |
+| `npm run test:smoke` | Opens the built app and checks that its window loads, that it loads an installed example module, that the finance module's form and sorting work, that a module of each version of the contract runs beside the other, that Media keeps its library folder through an import of its data and its uninstall, shows its tools and lists its library, that the theme and the export and import of the data work, that modules install, update and uninstall from a list the tests serve and sign, that a second start with the same profile only brings the first window forward, and that the app stays locked down. Run `npm run build` first |
 | `npm run dist` | Builds and packages the app for the current system into `dist/`, as an installer on Windows and an AppImage on Linux |
 | `npm run brand` | Regenerates the logo and icon files in `brand/` |
 
@@ -50,7 +50,8 @@ currency, and follows investments, like CDBs, from the balance that the bank sho
 day or whenever there is time. There is also `media`, which downloads videos into a library folder
 of the user's choice with the tools it installs, see [Media's tools](#medias-tools), in a format
 chosen among those of the video's address the way Kavynex chooses, see
-[Media's downloads](#medias-downloads). To try one, run
+[Media's downloads](#medias-downloads), and lists what it downloaded, see
+[Media's library](#medias-library). To try one, run
 `npm run install:module -- modules/finance` and start the app with
 `npm run dev`. To work on it, keep `npm run install:module -- --watch modules/finance` running next
 to `npm run dev`, and the app shows each saved change. A module can bring an `icon.svg` next to its
@@ -138,6 +139,23 @@ right as it made it, before the journal said so, or that an uninstall stopped, w
 with it, stays in the library, since nothing tells it for Media's then. yt-dlp selects each format
 by a condition on its id, in quotes, so that an id is never read as anything else, and Media offers
 only formats whose ids allow that.
+
+### Media's library
+
+Each download that reaches the library is an item of its own, also of a video that is there in
+another format, which Media's database keeps with the title, the channel, the length, the quality,
+the size and the SHA-256 of its file, and with what the site alone knows, the day it was published
+and the ids of the site, the video and the channel. The page lists them a hundred at a time, the
+last one first, sorts them by each column, and finds them by the words of the title and the channel,
+without minding case or accents.
+
+The list comes from the database, and Media looks for the files in the background, when the page
+opens, when the window is used again and when another download arrives. It reads each folder once,
+two at a time at most, so that a drive that does not answer never keeps the page or a download
+waiting, and gives up on a folder after ten seconds, until it answers. No item leaves the list on
+its own. One whose file is gone says so, but only when its folder holds others of its items. When
+the folder does not answer, or holds none of them, like where a drive is not mounted or another one
+took its letter, its items are out of reach instead, and none of them is taken for missing.
 
 ## Releases
 

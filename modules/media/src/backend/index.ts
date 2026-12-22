@@ -27,19 +27,15 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     const readSettings = db.prepare('SELECT library FROM settings WHERE id = 1')
     const writeLibrary = db.prepare('INSERT INTO settings (id, library) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET library = excluded.library')
 
-    function settings(): LibrarySettings {
-        const library = (readSettings.get()?.['library'] as string | undefined) ?? null
-        if (library === null) return { library, problem: null }
-        return { library, problem: isAppFolder(library) ? 'appFolder' : isFolder(library) ? null : 'missing' }
-    }
+    const settings = (): LibrarySettings => ({ library: (readSettings.get()?.['library'] as string | undefined) ?? null })
 
     // The library, checked again before each download and before a file goes in it, or why it
     // cannot take one.
     function library(): string {
-        const { library, problem } = settings()
+        const { library } = settings()
         if (library === null) throw new Error('Choose a folder for the library first')
-        if (problem === 'appFolder') throw new Error(`${library} is in the folder where RabbitDock keeps its own files, so choose another folder for the library`)
-        if (problem === 'missing') throw new Error(`There is no folder at ${library}, so connect its drive or choose the library again`)
+        if (isAppFolder(library)) throw new Error(`${library} is in the folder where RabbitDock keeps its own files, so choose another folder for the library`)
+        if (!isFolder(library)) throw new Error(`There is no folder at ${library}, so connect its drive or choose the library again`)
         if (!writable(library)) throw new Error(`Media cannot write in ${library}`)
         return library
     }

@@ -163,7 +163,7 @@ describe('the tools of the media backend', () => {
         expect(defaultDependencies(appSpawn).api).toBe('http://127.0.0.1:9')
         vi.unstubAllEnvs()
         await expect(dependencies.run(process.execPath, ['-e', 'process.stdout.write("2.9.8")'])).resolves.toBe('2.9.8')
-        await expect(dependencies.run(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(3)'])).rejects.toThrow(`${basename(process.execPath)} failed: broken`)
+        await expect(dependencies.run(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(3)'])).rejects.toThrow(`${basename(process.execPath)} failed. broken`)
         await expect(dependencies.run(process.execPath, ['-e', 'process.stdout.write("x".repeat(2 ** 20 + 1)); setInterval(() => {}, 1000)'])).rejects.toThrow(`${basename(process.execPath)} wrote more than Media reads`)
         await expect(dependencies.run(process.execPath, ['-e', 'process.stdout.write("x".repeat(2 ** 20))'])).resolves.toHaveLength(2 ** 20)
     })
@@ -270,7 +270,7 @@ describe('the tools of the media backend', () => {
     it('says why fetch failed, which it keeps in the cause, and what else failed as it is', async () => {
         const refused = new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:9') })
         const { tools } = await updated(cacheDir(), windows(vi.fn(async () => Promise.reject(refused))))
-        expect(tools.state().failures['yt-dlp']).toBe('fetch failed: connect ECONNREFUSED 127.0.0.1:9')
+        expect(tools.state().failures['yt-dlp']).toBe('fetch failed. connect ECONNREFUSED 127.0.0.1:9')
         const { tools: odd } = await updated(cacheDir(), windows(vi.fn(async () => Promise.reject('down'))))
         expect(odd.state().failures['yt-dlp']).toBe('down')
         const { tools: plain } = await updated(cacheDir(), windows(vi.fn(async () => Promise.reject(new Error('down', { cause: 'busy' })))))
@@ -285,13 +285,13 @@ describe('the tools of the media backend', () => {
     it('says where each tool is once every one is in place, and nothing while they are updated', async () => {
         const dir = cacheDir()
         const tools = await createTools(dir, () => {}, windows(github(windowsReleases())))
-        expect(() => tools.paths()).toThrow('Install the tools first, in Tools below')
+        expect(() => tools.paths()).toThrow("Install the tools first, in Media's settings")
         tools.update()
         expect(() => tools.paths()).toThrow('The tools are being updated, so try again once they are')
         await vi.waitFor(() => expect(tools.state().working).toBeNull())
         expect(tools.paths()).toStrictEqual({ ytDlp: join(dir, 'tools', 'yt-dlp', 'yt-dlp.exe'), ffmpeg: join(dir, 'tools', 'ffmpeg'), deno: join(dir, 'tools', 'deno', 'deno.exe'), cache: join(dir, 'yt-dlp') })
         rmSync(join(dir, 'tools', 'ffmpeg', 'ffprobe.exe'))
-        expect(() => tools.paths()).toThrow('Install the tools first, in Tools below')
+        expect(() => tools.paths()).toThrow("Install the tools first, in Media's settings")
     })
 
     it('starts no update while something uses the tools, and says why, but answers one going on', async () => {
@@ -427,9 +427,9 @@ describe('the tools of the media backend', () => {
             const { tools } = await updated(cacheDir(), linux(plain, { maxFile: 5 }))
             expect(tools.state().failures).toMatchObject({ ffmpeg: 'ffmpeg is larger than the 5 bytes that Media keeps of a tool' })
             const broken = linux()
-            vi.mocked(broken.stream).mockRejectedValue(new Error('tar failed: broken'))
+            vi.mocked(broken.stream).mockRejectedValue(new Error('tar failed. broken'))
             const { tools: failed } = await updated(cacheDir(), broken)
-            expect(failed.state().failures).toStrictEqual({ ffmpeg: 'tar failed: broken' })
+            expect(failed.state().failures).toStrictEqual({ ffmpeg: 'tar failed. broken' })
         })
     })
 
@@ -530,8 +530,8 @@ describe('the dependencies of the tools', () => {
         const chunks: string[] = []
         await stream(process.execPath, ['-e', 'process.stdout.write("deno 2.9.8")'], (chunk) => chunks.push(Buffer.from(chunk).toString()))
         expect(chunks.join('')).toBe('deno 2.9.8')
-        await expect(stream(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(2)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed: broken` })
-        await expect(stream(process.execPath, ['-e', 'process.exit(3)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed: it ended with 3` })
+        await expect(stream(process.execPath, ['-e', 'process.stderr.write("broken\\n"); process.exit(2)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed. broken` })
+        await expect(stream(process.execPath, ['-e', 'process.exit(3)'], () => {})).rejects.toMatchObject({ message: `${basename(process.execPath)} failed. It ended with 3` })
         await expect(stream(join(tmpdir(), 'no-such-tool'), [], () => {})).rejects.toThrow(expect.objectContaining({ code: 'ENOENT' }))
     })
 

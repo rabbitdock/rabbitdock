@@ -100,7 +100,7 @@ describe('checking a URL with the media backend', () => {
         runYtDlp.mockReset()
         const { call } = await start()
         await expect(call('inspect', 'not a url')).rejects.toThrow('Write the whole address of a video, starting with https://')
-        await expect(call('inspect', 'https://example.com/video')).rejects.toThrow('Install the tools first, in Tools below')
+        await expect(call('inspect', 'https://example.com/video')).rejects.toThrow("Install the tools first, in Media's settings")
         expect(runYtDlp).not.toHaveBeenCalled()
     })
 
@@ -279,11 +279,11 @@ describe('the items of the media backend', () => {
 describe('the library of the media backend', () => {
     it('has no library until one is chosen, and keeps the one chosen', async () => {
         const { dataDir, call } = await start()
-        expect(await call('settings')).toEqual({ library: null, problem: null })
+        expect(await call('settings')).toEqual({ library: null })
         const library = folder()
-        expect(await call('setLibrary', library)).toEqual({ library, problem: null })
+        expect(await call('setLibrary', library)).toEqual({ library })
         const again = await start(dataDir)
-        expect(await again.call('settings')).toEqual({ library, problem: null })
+        expect(await again.call('settings')).toEqual({ library })
     })
 
     it('changes only the setting when another folder is chosen, leaving what the first one holds', async () => {
@@ -292,8 +292,8 @@ describe('the library of the media backend', () => {
         writeFileSync(join(first, 'video.mp4'), 'a video')
         await call('setLibrary', first)
         const second = folder()
-        expect(await call('setLibrary', second)).toEqual({ library: second, problem: null })
-        expect(await call('settings')).toEqual({ library: second, problem: null })
+        expect(await call('setLibrary', second)).toEqual({ library: second })
+        expect(await call('settings')).toEqual({ library: second })
         expect(readFileSync(join(first, 'video.mp4'), 'utf8')).toBe('a video')
     })
 
@@ -301,15 +301,15 @@ describe('the library of the media backend', () => {
         const { call } = await start()
         const library = folder()
         mkdirSync(join(library, 'inner'))
-        expect(await call('setLibrary', join(library, 'inner', '..'))).toEqual({ library, problem: null })
+        expect(await call('setLibrary', join(library, 'inner', '..'))).toEqual({ library })
     })
 
-    it('says when the folder is no longer there, like a drive that is not connected', async () => {
+    it('keeps the folder that is no longer there, like on a drive that is not connected', async () => {
         const { call } = await start()
         const library = folder()
         await call('setLibrary', library)
         rmSync(library, { recursive: true })
-        expect(await call('settings')).toEqual({ library, problem: 'missing' })
+        expect(await call('settings')).toEqual({ library })
     })
 
     it.each([
@@ -319,20 +319,16 @@ describe('the library of the media backend', () => {
     ])('refuses %s', async (_name, path, message) => {
         const { call } = await start()
         await expect(call('setLibrary', path)).rejects.toThrow(message)
-        expect(await call('settings')).toEqual({ library: null, problem: null })
+        expect(await call('settings')).toEqual({ library: null })
     })
 
-    it("refuses a folder among the app's own, and says that one which imported data brought cannot be used", async () => {
+    it("refuses a folder among the app's own", async () => {
         const profile = folder()
         const inside = join(profile, 'module-data', 'videos')
         mkdirSync(inside, { recursive: true })
-        const { dataDir, call } = await start(folder(), () => {}, profile)
+        const { call } = await start(folder(), () => {}, profile)
         await expect(call('setLibrary', inside)).rejects.toThrow(`${inside} is in the folder where RabbitDock keeps its own files, so choose a folder outside it`)
-        expect(await call('settings')).toStrictEqual({ library: null, problem: null })
-        // Data from a computer whose profile was elsewhere, imported here.
-        const elsewhere = await start(dataDir)
-        await elsewhere.call('setLibrary', inside)
-        expect(await (await start(dataDir, () => {}, profile)).call('settings')).toStrictEqual({ library: inside, problem: 'appFolder' })
+        expect(await call('settings')).toStrictEqual({ library: null })
     })
 
     it('refuses a path where there is no folder, or a file instead of one', async () => {
@@ -342,6 +338,6 @@ describe('the library of the media backend', () => {
         const file = join(folder(), 'video.mp4')
         writeFileSync(file, 'a video')
         await expect(call('setLibrary', file)).rejects.toThrow(`There is no folder at ${file}`)
-        expect(await call('settings')).toEqual({ library: null, problem: null })
+        expect(await call('settings')).toEqual({ library: null })
     })
 })

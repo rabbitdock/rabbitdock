@@ -22,7 +22,7 @@ async function start(): Promise<{ app: ElectronApplication; window: Page; librar
     await answerDialogs(app, { open: [library] })
     await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Media' }).click()
     await window.getByRole('button', { name: 'Choose a folder' }).click()
-    await expect(window.getByRole('region', { name: 'Library' })).toContainText(library)
+    await expect(window.getByRole('region', { name: 'Library' })).toContainText('No videos yet. What you download shows here.')
     return { app, window, library }
 }
 
@@ -45,6 +45,10 @@ test('a download that waits for the library goes into it on another try, or is d
         await waiting.getByRole('listitem').filter({ hasText: 'Me at the zoo' }).getByRole('button', { name: 'Try again' }).click()
         await expect(download.getByRole('status')).toHaveText('Saved Me at the zoo [jNQXAC9IVRw] 360p.mp4 in the library.')
         expect(await readFile(join(library, 'Me at the zoo [jNQXAC9IVRw] 360p.mp4'), 'utf8')).toBe('video first')
+        // The library lists it as it arrives, without the length, which its journal did not have.
+        const items = window.getByRole('region', { name: 'Library' }).getByRole('row')
+        await expect(items).toHaveCount(2)
+        await expect(items.nth(1)).toHaveText(/^Me at the zoojawed360p11 bytes/)
         await waiting.getByRole('button', { name: 'Discard' }).click()
         await expect(waiting).toHaveCount(0)
         expect(await readdir(join(cacheDir(), 'downloads'))).toEqual([])
@@ -59,7 +63,7 @@ const FAKE_YT_DLP = `import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const args = process.argv.slice(2)
 if (args.includes('--dump-single-json')) {
-    process.stdout.write(JSON.stringify({ id: 'jNQXAC9IVRw', title: 'Me at the zoo', channel: 'jawed', duration: 19, formats: [
+    process.stdout.write(JSON.stringify({ id: 'jNQXAC9IVRw', extractor_key: 'Youtube', title: 'Me at the zoo', channel: 'jawed', channel_id: 'UC4QobU6STFB0P71PMvOGN5A', upload_date: '20050424', duration: 19, formats: [
         { format_id: '137', ext: 'mp4', vcodec: 'avc1.640028', acodec: 'none', height: 1080, tbr: 2500 },
         { format_id: '140', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129 },
     ] }))
@@ -88,6 +92,7 @@ async function fakeTools() {
             await mkdir(join(tools, id), { recursive: true })
             await writeFile(join(tools, id, to), '')
         }
+        await writeFile(join(tools, id, 'tool.json'), JSON.stringify({ version: '1.0', sha256: 'a'.repeat(64) }))
     }
     const script = test.info().outputPath('yt-dlp.mjs')
     await writeFile(script, FAKE_YT_DLP)
@@ -111,11 +116,14 @@ test('a video downloads into the library, and a download can be canceled or fail
         await download.getByRole('button', { name: 'Download' }).click()
         await expect(download.getByRole('status')).toHaveText('Saved Me at the zoo [jNQXAC9IVRw] 1080p.mp4 in the library.')
         expect(await readFile(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), 'utf8')).toBe('video of ok')
+        const items = window.getByRole('region', { name: 'Library' }).getByRole('row')
+        await expect(items).toHaveCount(2)
+        await expect(items.nth(1)).toHaveText(/^Me at the zoojawed0:191080p11 bytes/)
 
         await check('https://example.com/hang')
         await download.getByRole('button', { name: 'Download' }).click()
         await expect(download.getByRole('progressbar', { name: 'Download of Me at the zoo' })).toHaveAttribute('aria-valuenow', '50')
-        await expect(download).toContainText('Downloading the audio (2 of 2) · 50% · 2.5 MB/s · 1:05 left')
+        await expect(download).toContainText(/Downloading the audio \(2 of 2\) · 50% · 2[.,]5 MB\/s · 1:05 left/)
         await expect(download.getByRole('button', { name: 'Download' })).toBeDisabled()
         await download.getByRole('button', { name: 'Cancel' }).click()
         await expect(download.getByRole('status')).toHaveText('Canceled the download of Me at the zoo.')
@@ -123,7 +131,9 @@ test('a video downloads into the library, and a download can be canceled or fail
 
         await check('https://example.com/fail')
         await download.getByRole('button', { name: 'Download' }).click()
-        await expect(download.getByRole('alert')).toHaveText('Could not download Me at the zoo: [youtube] x: Video unavailable')
+        await expect(download.getByRole('alert')).toHaveText('Could not download Me at the zoo. [youtube] x: Video unavailable')
+        // What was canceled or failed never reached the library.
+        await expect(items).toHaveCount(2)
         expect(await readdir(library)).toEqual(['Me at the zoo [jNQXAC9IVRw] 1080p.mp4'])
         expect(existsSync(join(cacheDir(), 'downloads'))).toBe(true)
         expect(await readdir(join(cacheDir(), 'downloads'))).toEqual([])

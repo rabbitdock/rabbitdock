@@ -23,6 +23,19 @@ async function openMedia(window: Page) {
     await window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Media' }).click()
 }
 
+// Media's own settings, apart from the app's, with the folder and the tools.
+async function openSettings(window: Page) {
+    await window.getByRole('button', { name: 'Media settings' }).click()
+    return window.getByRole('dialog', { name: 'Media settings' })
+}
+
+async function expectLibrary(window: Page, folder: string) {
+    const settings = await openSettings(window)
+    await expect(settings.getByRole('region', { name: 'Library folder' })).toContainText(folder)
+    await settings.getByRole('button', { name: 'Done' }).click()
+    await expect(settings).toBeHidden()
+}
+
 test('a module of the first contract runs beside Media, of the second, which asks for its library first', async () => {
     await install('finance')
     await install('media')
@@ -49,20 +62,72 @@ test('a module of the first contract runs beside Media, of the second, which ask
         const refused = window.getByRole('alert')
         for (const path of [inProfile, link]) {
             await welcome.getByRole('button', { name: 'Choose a folder' }).click()
-            await expect(refused).toHaveText(`Could not use that folder: ${path} is in the folder where RabbitDock keeps its own files, ${userDataDir()}, so choose a folder outside it`)
+            await expect(refused).toHaveText(`Could not use that folder. ${path} is in the folder where RabbitDock keeps its own files, ${userDataDir()}, so choose a folder outside it`)
         }
 
-        // A folder chosen becomes the library, whose button gets the focus that the welcome's had.
+        // A folder chosen becomes the library, and the settings, where it is from then on, get the
+        // focus that the welcome's button had.
         await welcome.getByRole('button', { name: 'Choose a folder' }).click()
         const library = window.getByRole('region', { name: 'Library' })
-        await expect(library).toContainText(first)
+        await expect(library).toContainText('No videos yet. What you download shows here.')
         await expect(refused).toHaveCount(0)
-        await expect(library.getByRole('button', { name: 'Change folder' })).toBeFocused()
-        // Without any tool yet, the button installs them.
-        await expect(window.getByRole('region', { name: 'Tools' }).getByRole('button', { name: 'Install tools' })).toBeVisible()
+        await expect(window.getByRole('button', { name: 'Media settings' })).toBeFocused()
+        // Without the tools, the button that installs them comes in place of the address.
+        const download = window.getByRole('region', { name: 'Download' })
+        await expect(download.getByRole('button', { name: 'Install tools' })).toBeEnabled()
+        await expect(download.getByLabel('Video address')).toHaveCount(0)
+        await window.reload()
+        await openMedia(window)
+        await expectLibrary(window, first)
 
-        // A video's address is checked only once there is one, and with the tools, which ask for
-        // themselves until then. Editing the address drops what was said of the one before.
+        // Another folder only changes the setting, and the videos of the first stay. One that is
+        // refused says so where it was chosen.
+        await answerDialogs(app, { open: [inProfile, second] })
+        const settings = await openSettings(window)
+        const folder = settings.getByRole('region', { name: 'Library folder' })
+        await expect(folder).toContainText('Changing the folder leaves the videos in this one where they are.')
+        await folder.getByRole('button', { name: 'Change folder' }).click()
+        await expect(folder.getByRole('alert')).toContainText(`Could not use that folder. ${inProfile} is in the folder where RabbitDock keeps its own files`)
+        await folder.getByRole('button', { name: 'Change folder' }).click()
+        await expect(folder).toContainText(second)
+        await expect(folder.getByRole('alert')).toHaveCount(0)
+        await window.keyboard.press('Escape')
+        await expect(settings).toBeHidden()
+        expect(await readFile(join(first, 'video.mp4'), 'utf8')).toBe('a video')
+
+        // A folder that is gone, like a drive that is not connected, says so where the videos show,
+        // with the button that chooses another.
+        await rm(second, { recursive: true })
+        await window.reload()
+        await openMedia(window)
+        await expect(library.getByRole('status')).toHaveText(`Media cannot reach ${second}. Connect its drive, or choose another folder.`)
+        await answerDialogs(app, { open: [first] })
+        await library.getByRole('button', { name: 'Change folder' }).click()
+        await expect(library.getByRole('status')).toHaveCount(0)
+        await expect(window.getByRole('button', { name: 'Media settings' })).toBeFocused()
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('Media checks the whole address of a video, with every tool in its place', async () => {
+    await install('media')
+    // The tools as an update left them, whose files went missing since.
+    for (const tool of ['yt-dlp', 'ffmpeg', 'deno']) {
+        const dir = join(userDataDir(), 'module-cache', 'media', 'tools', tool)
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, 'tool.json'), JSON.stringify({ version: '1.0', sha256: 'a'.repeat(64) }))
+    }
+    const folder = await libraryFolder('library')
+    const app = await launchApp()
+    try {
+        const window = await app.firstWindow()
+        await openMedia(window)
+        await answerDialogs(app, { open: [folder] })
+        await window.getByRole('button', { name: 'Choose a folder' }).click()
+        // An address is checked only once there is one, and editing it drops what was said of the one
+        // before.
         const download = window.getByRole('region', { name: 'Download' })
         const address = download.getByLabel('Video address')
         await expect(download.getByRole('button', { name: 'Check' })).toBeDisabled()
@@ -73,22 +138,7 @@ test('a module of the first contract runs beside Media, of the second, which ask
         await address.fill('https://www.youtube.com/watch?v=jNQXAC9IVRw')
         await expect(download.getByRole('alert')).toHaveCount(0)
         await address.press('Enter')
-        await expect(download.getByRole('alert')).toHaveText('Install the tools first, in Tools below')
-        await window.reload()
-        await openMedia(window)
-        await expect(library).toContainText(first)
-
-        // Another folder only changes the setting, and the videos of the first stay.
-        await library.getByRole('button', { name: 'Change folder' }).click()
-        await expect(library).toContainText(second)
-        await expect(library).toContainText('Changing the folder leaves the videos in this one where they are.')
-        expect(await readFile(join(first, 'video.mp4'), 'utf8')).toBe('a video')
-
-        // A folder that is gone, like a drive that is not connected, says so.
-        await rm(second, { recursive: true })
-        await window.reload()
-        await openMedia(window)
-        await expect(library).toContainText('This folder is not there, or its drive is not connected. Connect it, or choose another folder.')
+        await expect(download.getByRole('alert')).toHaveText("Install the tools first, in Media's settings")
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()
@@ -115,18 +165,22 @@ test("Media's tools say their versions, and an update that fails keeps them, say
         await openMedia(window)
         await answerDialogs(app, { open: [folder] })
         await window.getByRole('button', { name: 'Choose a folder' }).click()
-        const tools = window.getByRole('region', { name: 'Tools' })
-        await expect(tools.getByRole('row')).toHaveText(['ToolVersionLicense', 'yt-dlpNot installedGPL 3.0 or later', 'FFmpeg and FFprobeNot installedGPL 3.0 or later', 'Deno2.9.8MIT'])
-        await expect(tools.getByRole('status')).toHaveText("Downloaded from each project's own releases, checked against the checksums they publish, and kept out of backups.")
+        // Deno, installed before, keeps its version, and the others are not installed yet.
+        const failures = [
+            ...['yt-dlp/yt-dlp', 'yt-dlp/FFmpeg-Builds'].map((repo, index) => `Could not install ${['yt-dlp', 'FFmpeg and FFprobe'][index]}. ${api}/repos/${repo}/releases/latest answered 503`),
+            `Could not update Deno, so the version before stays. ${api}/repos/denoland/deno/releases/latest answered 503`,
+        ]
+        // Without every tool, the page installs them where the address goes.
+        const download = window.getByRole('region', { name: 'Download' })
+        await download.getByRole('button', { name: 'Install tools' }).click()
+        await expect(download.getByRole('alert')).toHaveText(failures)
+        await expect(download.getByRole('button', { name: 'Install tools' })).toBeEnabled()
 
+        const tools = (await openSettings(window)).getByRole('region', { name: 'Tools' })
+        await expect(tools.getByRole('row')).toHaveText(['ToolVersionLicense', 'yt-dlpNot installedGPL 3.0 or later', 'FFmpeg and FFprobeNot installedGPL 3.0 or later', 'Deno2.9.8MIT'])
+        await expect(tools).toContainText("Downloaded from each project's own releases, checked against the checksums they publish, and kept out of backups.")
         await tools.getByRole('button', { name: 'Update tools' }).click()
-        await expect(tools.getByRole('alert')).toHaveText(
-            // Deno, installed before, keeps its version, and the others are not installed yet.
-            [
-                ...['yt-dlp/yt-dlp', 'yt-dlp/FFmpeg-Builds'].map((repo, index) => `Could not install ${['yt-dlp', 'FFmpeg and FFprobe'][index]}. ${api}/repos/${repo}/releases/latest answered 503`),
-                `Could not update Deno, so the version before stays. ${api}/repos/denoland/deno/releases/latest answered 503`,
-            ],
-        )
+        await expect(tools.getByRole('alert')).toHaveText(failures)
         await expect(tools.getByRole('button', { name: 'Update tools' })).toBeEnabled()
         await expect(tools.getByRole('row').nth(3)).toHaveText('Deno2.9.8MIT')
         expect(await window.pageErrors()).toEqual([])
@@ -148,7 +202,7 @@ test("Media's library outlasts an import of its data and its uninstall, which ta
         await openMedia(window)
         await answerDialogs(app, { open: [folder], save: [exported] })
         await window.getByRole('button', { name: 'Choose a folder' }).click()
-        await expect(window.getByRole('region', { name: 'Library' })).toContainText(folder)
+        await expectLibrary(window, folder)
         expect(existsSync(cache)).toBe(true)
 
         const settings = window.getByRole('dialog', { name: 'Settings' })
@@ -175,7 +229,7 @@ test("Media's library outlasts an import of its data and its uninstall, which ta
         app = await launchApp()
         window = await app.firstWindow()
         await openMedia(window)
-        await expect(window.getByRole('region', { name: 'Library' })).toContainText(folder)
+        await expectLibrary(window, folder)
         await answerDialogs(app, { message: [1] })
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         await window.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Uninstall Media' }).click()

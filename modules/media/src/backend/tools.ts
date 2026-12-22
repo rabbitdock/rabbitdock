@@ -58,7 +58,7 @@ const RUN_TIMEOUT_MS = 60_000
 const RUN_MAX_BUFFER = 2 ** 20
 
 function failIfNotWell(file: string, code: number | null, stderr: string): void {
-    if (code !== 0) throw new Error(`${basename(file)} failed: ${stderr.trim() || `it ended with ${code}`}`)
+    if (code !== 0) throw new Error(`${basename(file)} failed. ${stderr.trim() || `It ended with ${code}`}`)
 }
 
 // GitHub answers its API only to a request that says who makes it.
@@ -108,7 +108,7 @@ export async function createTools(cacheDir: string, emit: (state: ToolsState) =>
         paths(): ToolPaths {
             if (state.working !== null) throw new Error('The tools are being updated, so try again once they are')
             const missing = TOOLS.some(({ id }) => !toolSource(id, dependencies.platform, dependencies.arch).files.every(({ to }) => existsSync(join(dir, id, to))))
-            if (missing) throw new Error('Install the tools first, in Tools below')
+            if (missing) throw new Error("Install the tools first, in Media's settings")
             const exe = dependencies.platform === 'win32' ? '.exe' : ''
             return { ytDlp: join(dir, 'yt-dlp', `yt-dlp${exe}`), ffmpeg: join(dir, 'ffmpeg'), deno: join(dir, 'deno', `deno${exe}`), cache: join(cacheDir, 'yt-dlp') }
         },
@@ -352,7 +352,7 @@ async function readInstalled(dir: string): Promise<ToolsState['installed']> {
 // connection refused, in the cause.
 function reason(error: unknown): string {
     if (!(error instanceof Error)) return String(error)
-    return error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message
+    return error.cause instanceof Error ? `${error.message}. ${error.cause.message}` : error.message
 }
 
 // Windows refuses for a moment to move a folder whose new files an antivirus is still reading, so

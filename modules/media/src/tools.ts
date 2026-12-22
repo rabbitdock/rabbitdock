@@ -29,6 +29,11 @@ export interface ToolsState {
     failures: Partial<Record<ToolId, string>>
 }
 
+// Whether Media has every tool, all of which it takes to download a video.
+export function hasEveryTool({ installed }: ToolsState): boolean {
+    return TOOLS.every(({ id }) => installed[id] !== undefined)
+}
+
 // Where a tool comes from on one system and processor, and what of it Media keeps.
 export interface ToolSource {
     // The GitHub repository, whose latest release holds the tool.

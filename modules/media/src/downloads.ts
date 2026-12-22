@@ -41,7 +41,7 @@ export interface DownloadsState {
 // What the running download does, as the page says it, how far it got, and while it downloads, how
 // fast and for how long still, like "Downloading the video (1 of 2) · 45% · 2.5 MB/s · 1:05 left".
 // A joined format downloads its video first and then its audio.
-export function progressOf(download: ActiveDownload): string {
+export function progressOf(download: ActiveDownload, locale: string): string {
     const phase =
         download.phase === 'processing' ? 'Processing'
         : download.phase === 'finishing' ? 'Finishing'
@@ -49,13 +49,14 @@ export function progressOf(download: ActiveDownload): string {
         : `Downloading the ${download.part.index === 1 ? 'video' : 'audio'} (${download.part.index} of ${download.part.count})`
     const parts = [phase]
     if (download.fraction !== null) parts.push(`${Math.round(download.fraction * 100)}%`)
-    if (download.speed !== null) parts.push(`${sizeOf(download.speed)}/s`)
+    if (download.speed !== null) parts.push(`${sizeOf(download.speed, locale)}/s`)
     if (download.eta !== null) parts.push(`${formatDuration(download.eta)} left`)
     return parts.join(' · ')
 }
 
-// A size the way a person reads it, like 1.5 GB.
-export function sizeOf(bytes: number): string {
+// A size the way a person reads it, like 1.5 GB, with the decimals of the system's regional format on
+// the page, while the backend, which does not know that, writes them in English like its messages.
+export function sizeOf(bytes: number, locale = 'en-US'): string {
     const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
     let value = bytes
     let unit = 0
@@ -63,5 +64,7 @@ export function sizeOf(bytes: number): string {
         value /= 1000
         unit++
     }
-    return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`
+    const decimals = unit === 0 ? 0 : 1
+    const number = new Intl.NumberFormat(locale, { numberingSystem: 'latn', useGrouping: false, minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+    return `${number.format(value)} ${units[unit]}`
 }

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { checksumOf, TOOLS, toolSource } from './tools'
+import { checksumOf, hasEveryTool, TOOLS, toolSource } from './tools'
+
+describe('hasEveryTool', () => {
+    it('is true only once each of them is installed', () => {
+        const tool = { version: '1', sha256: 'a' }
+        const state = (installed: Parameters<typeof hasEveryTool>[0]['installed']) => ({ installed, working: null, failures: {} })
+        expect(hasEveryTool(state({}))).toBe(false)
+        expect(hasEveryTool(state({ 'yt-dlp': tool, deno: tool }))).toBe(false)
+        expect(hasEveryTool(state({ 'yt-dlp': tool, ffmpeg: tool, deno: tool }))).toBe(true)
+    })
+})
 
 describe('toolSource', () => {
     it('takes each tool from its project, in the files for Windows on x64 and ARM', () => {
