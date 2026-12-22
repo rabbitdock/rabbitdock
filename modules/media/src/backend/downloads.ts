@@ -8,7 +8,8 @@
 // first copied beside its name, and the copy, read back from the disk, has to have the SHA-256
 // before it moves. Only then is the download in the library, and in the database. A file that cannot
 // reach the library, like when its drive is gone, waits in the cache until the user tries again or
-// discards it, also after the app starts again.
+// discards it, also after the app starts again, and another try goes on only while the file still
+// has the SHA-256.
 //
 // The journal notes each move before it starts, see moveOutcome, and each copy once Media made it,
 // which Media alone removes. A copy that the app stopped right as it made it, before the journal
@@ -118,7 +119,9 @@ export function createDownloads(options: DownloadsOptions) {
     let last: DownloadResult | null = null
     let recovering = true
     let lastUpdate = 0
-    // Whether a yt-dlp that was stopped is not confirmed gone, which may still use the tools.
+    // Whether a yt-dlp that was stopped is not confirmed gone, which may still download and use the
+    // tools, so that no other download starts, and no tool updates, see index.ts, until the app starts
+    // again.
     let stuck = false
 
     function state(): DownloadsState {
@@ -198,6 +201,7 @@ export function createDownloads(options: DownloadsOptions) {
 
     async function start(inspected: Inspected, optionId: unknown): Promise<DownloadsState> {
         refuseWhileRecovering()
+        if (stuck) throw new Error('A yt-dlp that Media stopped did not end, so download this video once the app starts again')
         if (active) throw new Error('Media downloads one video at a time, so start this one once the other is done')
         const option = inspected.options.find((candidate) => candidate.id === optionId)
         const selector = option && formatSelector(option.id)
@@ -325,7 +329,10 @@ export function createDownloads(options: DownloadsOptions) {
             const size = statSync(file).size
             // Reading the file, and on another volume, copying it and reading the copy back.
             const steps = sameVolume(file, library) ? 1 : 3
-            journal.sha256 ??= await hashFile(file, job, (bytes) => progress(job, bytes / size / steps))
+            // Each try reads the file, which may have waited long in the cache, and goes on only while
+            // it is the one that the first try read.
+            const sha256 = await hashFile(file, job, (bytes) => progress(job, bytes / size / steps))
+            if ((journal.sha256 ??= sha256) !== sha256) throw new Error("The video in Media's cache changed since it was downloaded, so discard it and download it again")
             journal.size = size
             delete journal.reason
             let source = steps === 1 ? file : await copyInto(job, file, library, steps)

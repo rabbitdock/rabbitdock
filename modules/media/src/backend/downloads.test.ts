@@ -115,6 +115,14 @@ function downloads(changes: Partial<DownloadsOptions> = {}) {
     return { cacheDir, library, db, states, rows, options, manager: () => createDownloads(options) }
 }
 
+// A spawn whose processes end when asked, but are never confirmed gone.
+function unconfirmed(spawn: DownloadsOptions['spawn']): DownloadsOptions['spawn'] {
+    return async (file, args, output) => {
+        const child = await spawn(file, args, output)
+        return { ...child, stop: () => child.stop().then(() => Promise.reject(new Error('Time ran out'))) }
+    }
+}
+
 // Waits until the download ends one way or another.
 async function ended(states: DownloadsState[]): Promise<DownloadsState> {
     await vi.waitFor(() => expect(states.at(-1)).toMatchObject({ active: null }), { timeout: 10_000 })
@@ -684,13 +692,10 @@ describe('createDownloads', () => {
         expect(rows()).toHaveLength(1)
     })
 
-    it('leaves the files of a yt-dlp that is not confirmed gone, and says so, until the next start', async () => {
+    it('leaves the files of a yt-dlp that is not confirmed gone, says so, and starts no other download until the next start', async () => {
         const { states, cacheDir, options, manager } = downloads()
         const spawn = options.spawn
-        options.spawn = async (file, args, output) => {
-            const child = await spawn(file, args, output)
-            return { ...child, stop: () => child.stop().then(() => Promise.reject(new Error('Time ran out'))) }
-        }
+        options.spawn = unconfirmed(spawn)
         const media = manager()
         await media.recovered
         expect(media.stuck()).toBe(false)
@@ -698,13 +703,18 @@ describe('createDownloads', () => {
         await vi.waitFor(() => expect(states.at(-1)?.active?.fraction).toBe(1))
         media.cancel(active!.id)
         expect((await ended(states)).last).toEqual({ id: active!.id, title: 'Me at the zoo', outcome: 'failed', error: 'yt-dlp did not end when asked, so its files stay until the app starts again' })
-        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([active!.id])
         expect(media.stuck()).toBe(true)
         expect(media.busy()).toBe(false)
+        await expect(media.start(inspected(), '140')).rejects.toThrow('A yt-dlp that Media stopped did not end, so download this video once the app starts again')
+        expect(media.busy()).toBe(false)
+        expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([active!.id])
+
         const again = createDownloads({ ...options, spawn })
         await again.recovered
         expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
         expect(again.stuck()).toBe(false)
+        await again.start(inspected(), '140')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved' })
     })
 
     // As it starts to finish, and right before the move, in a library on the same volume and on
@@ -1044,15 +1054,39 @@ describe('the downloads from before the app last closed', () => {
         expect(media.state().waiting).toEqual([{ id: 'b-waiting', title: 'Me at the zoo', reason: 'No library' }])
     })
 
-    it('checks a copy against the SHA-256 of the video when it tries again, and keeps the file when they differ', async () => {
-        const { library, cacheDir, states, manager } = downloads({ sameVolume: () => false })
-        leave(cacheDir, { id: 'wrong', file: 'media.mp4', size: 5, sha256: sha256('other'), reason: 'No library' }, 'video')
+    it.each([
+        ['on the same volume', true],
+        ['on another volume', false],
+    ])('puts none that changed in the cache since in a library %s, and keeps it until it is what was downloaded again', async (_where, sameVolume) => {
+        const move = vi.fn(moveNew)
+        const { library, cacheDir, rows, states, manager } = downloads({ sameVolume: () => sameVolume, moveNew: move })
+        // Another file of the same size.
+        const dir = leave(cacheDir, { id: 'changed', ...video, reason: 'No library' }, 'other')
         const media = manager()
         await media.recovered
-        media.retry('wrong')
-        expect((await ended(states)).waiting).toEqual([{ id: 'wrong', title: 'Me at the zoo', reason: `The copy in ${library} came out different from the video, so Media left it out` }])
+        media.retry('changed')
+        expect((await ended(states)).waiting).toEqual([{ id: 'changed', title: 'Me at the zoo', reason: "The video in Media's cache changed since it was downloaded, so discard it and download it again" }])
+        expect(move).not.toHaveBeenCalled()
         expect(readdirSync(library)).toEqual([])
-        expect(existsSync(join(cacheDir, 'downloads', 'wrong', 'media.mp4'))).toBe(true)
+        expect(rows()).toEqual([])
+        writeFileSync(join(dir, 'media.mp4'), 'video')
+        media.retry('changed')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4' })
+        expect(rows()).toEqual([expect.objectContaining({ size: 5, sha256: sha256('video') })])
+    })
+
+    it('puts one that waits in the library also while a yt-dlp that it stopped is not confirmed gone', async () => {
+        const { cacheDir, states, options, manager } = downloads()
+        leave(cacheDir, { id: 'ready', ...video, reason: 'No library' }, 'video')
+        options.spawn = unconfirmed(options.spawn)
+        const media = manager()
+        await media.recovered
+        const { active } = await media.start(inspected('hang'), '137+140')
+        media.cancel(active!.id)
+        await ended(states)
+        expect(media.stuck()).toBe(true)
+        media.retry('ready')
+        expect((await ended(states)).last).toMatchObject({ id: 'ready', outcome: 'saved' })
     })
 
     it('has nothing to check without downloads, and says so when it cannot read them', async () => {

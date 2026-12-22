@@ -123,18 +123,20 @@ which has to have the SHA-256, so that a file in the library is always whole. A 
 cache notes each move before it starts, so that a start after a crash takes a move for done only
 once its source is gone and the file it went to has the SHA-256, which a file from an earlier
 download of the same video has too. Media removes only the copies that it made, and the files of a
-download only once the processes of its yt-dlp are confirmed gone. The page shows each phase,
-yt-dlp downloading, with its speed and the time left, FFmpeg processing and Media finishing.
-yt-dlp waits at most 30 seconds for a connection that sends nothing, and then tries again, ten
-times at most, so that a download that stalls fails instead of hanging. A file that cannot reach
-the library, like when its drive is gone, waits in the cache until the user tries again or discards
-it, also after the app starts again, and goes into another library once one is chosen, which
-leaves the video in both should it have reached the first. An import or an update of Media stops a
-download like closing the app does, and the next start goes on from the journal. A copy that the
-app stopped right as it made it, before the journal said so, or that an uninstall stopped, which
-takes the cache with it, stays in the library, since nothing tells it for Media's then. yt-dlp
-selects each format by a condition on its id, in quotes, so that an id is never read as anything
-else, and Media offers only formats whose ids allow that.
+download only once the processes of its yt-dlp are confirmed gone. When they are not, the files
+stay, and no other download and no update of the tools starts, until the app starts again. The page
+shows each phase, yt-dlp downloading, with its speed and the time left, FFmpeg processing and Media
+finishing. yt-dlp waits at most 30 seconds for a connection that sends nothing, and then tries
+again, ten times at most, so that a download that stalls fails instead of hanging. A file that
+cannot reach the library, like when its drive is gone, waits in the cache until the user tries again
+or discards it, also after the app starts again, and goes into another library once one is chosen,
+which leaves the video in both should it have reached the first. Another try reads the file again,
+and goes on only while it still has the SHA-256. An import or an update of Media stops a download
+like closing the app does, and the next start goes on from the journal. A copy that the app stopped
+right as it made it, before the journal said so, or that an uninstall stopped, which takes the cache
+with it, stays in the library, since nothing tells it for Media's then. yt-dlp selects each format
+by a condition on its id, in quotes, so that an id is never read as anything else, and Media offers
+only formats whose ids allow that.
 
 ## Releases
 
