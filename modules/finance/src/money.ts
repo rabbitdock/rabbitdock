@@ -24,14 +24,16 @@ export interface Typed {
 // The text and the amount of a field for an amount, which shows the amount saved, if there is one,
 // in the money of the moment until the user types, and reads what they typed in the money they typed
 // it in, so that no change of the settings while the form is open changes an amount. Left as it was,
-// or typed as the field shows it, it is the amount as it was saved, which may have more decimals than
-// the currency shows, like 44,90 shown as 45 in yen, so that a change of currency and back keeps it,
-// as entries.ts promises.
+// or typed as the field showed it then, it is the amount as it was saved, which may have more
+// decimals than the currency shows, like 44,90 shown as 45 in yen, so that a change of currency and
+// back keeps it, as entries.ts promises. What was typed is never compared in another money, where
+// the same text can say another amount, like 1,234, a thousand in one format and one in another.
 export function amountIn(typed: Typed | undefined, money: Money, saved: number | undefined): { text: string; value: number | null } {
+    const written = typed?.money ?? money
     // Stryker disable next-line ConditionalExpression: text writes no part of a number that is not one
-    const shown = saved === undefined ? '' : money.text(saved)
-    const text = typed?.text ?? shown
-    return { text, value: saved !== undefined && text === shown ? saved : (typed?.money ?? money).parse(text) }
+    const original = saved === undefined ? '' : written.text(saved)
+    const text = typed?.text ?? original
+    return { text, value: saved !== undefined && text === original ? saved : written.parse(text) }
 }
 
 // Amounts in one currency, written the way one locale writes numbers, always with the digits 0 to 9,

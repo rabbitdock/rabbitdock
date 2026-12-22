@@ -139,17 +139,31 @@ describe('amountIn', () => {
     it('shows an amount saved in the money of the moment, and keeps it as it was saved', () => {
         expect(amountIn(undefined, us, saved)).toEqual({ text: '1.234', value: saved })
         expect(amountIn(undefined, br, saved)).toEqual({ text: '1,234', value: saved })
-        // Typed again as the field shows it.
-        expect(amountIn({ text: '1,234', money: us }, br, saved)).toEqual({ text: '1,234', value: saved })
         // With more decimals than the currency shows.
         expect(amountIn(undefined, money('JPY', 'en-US'), units(44.9))).toEqual({ text: '45', value: units(44.9) })
     })
 
     it('reads what was typed in the money it was typed in', () => {
-        expect(amountIn({ text: '1.234', money: us }, br, saved)).toEqual({ text: '1.234', value: saved })
         expect(amountIn({ text: '1.234', money: br }, br, saved)).toEqual({ text: '1.234', value: units(1234) })
         expect(amountIn({ text: '2', money: us }, br, undefined)).toEqual({ text: '2', value: units(2) })
         expect(amountIn({ text: 'abc', money: us }, br, saved)).toEqual({ text: 'abc', value: null })
+    })
+
+    it('takes a text whose separators read otherwise in the format of the moment for what it said when typed', () => {
+        // The amount saved is 1.234 in one format and 1,234 in the other, where each of them reads the
+        // text of the other as a thousand times as much.
+        expect(amountIn({ text: '1,234', money: us }, br, saved)).toEqual({ text: '1,234', value: units(1234) })
+        expect(amountIn({ text: '1.234', money: br }, us, saved)).toEqual({ text: '1.234', value: units(1234) })
+        expect(amountIn({ text: '1.234', money: us }, br, saved)).toEqual({ text: '1.234', value: saved })
+        expect(amountIn({ text: '1,234', money: br }, us, saved)).toEqual({ text: '1,234', value: saved })
+    })
+
+    it('keeps an amount typed again as the field showed it then, with the decimals that it did not show', () => {
+        const yen = money('JPY', 'en-US')
+        const dollar = money('USD', 'en-US')
+        expect(amountIn({ text: '45', money: yen }, yen, units(44.9))).toEqual({ text: '45', value: units(44.9) })
+        expect(amountIn({ text: '45', money: yen }, dollar, units(44.9))).toEqual({ text: '45', value: units(44.9) })
+        expect(amountIn({ text: '45', money: dollar }, yen, units(44.9))).toEqual({ text: '45', value: units(45) })
     })
 
     it('has no amount in the empty field of a new one', () => {
