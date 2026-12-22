@@ -340,6 +340,9 @@ export function createDownloads(options: DownloadsOptions) {
                 if (attempt > MAX_ATTEMPTS) throw new Error(`Every name for this video is taken in ${library}`)
                 if (job.canceled) throw new Canceled()
                 const target = join(library, fileName(journal.title, journal.videoId, journal.height, extname(journal.file!), attempt))
+                // A name that is taken already is passed over before its move is noted, which takes a
+                // write onto the disk, and one taken since is moveNew's to refuse.
+                if (existsSync(target)) continue
                 // Noted only once the journal on the disk says it, since a move starts only then.
                 const move = { from: source, to: target }
                 await save({ ...journal, move })

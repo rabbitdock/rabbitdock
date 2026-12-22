@@ -11,14 +11,14 @@ import { moveNew } from '../../../../src/main/move-new'
 import { ProcessRecords } from '../../../../src/main/process-records'
 import { buildOptions, preferredOption, type Format, type Inspected } from '../formats'
 import { createDownloads, DOWNLOADS_MIGRATION, type DownloadsOptions } from './downloads'
+import { fileName } from './naming'
 
 // Plays yt-dlp, as the path of the URL says. ok writes the progress of each format of -f, with the
-// speed and the time left in the middle, a step
-// of FFmpeg's when they are joined, the file and where it is, that last without a line break, which
-// only the end of the output ends. big does the same with a file of 32 MB. hang writes some progress
-// and waits to be stopped, fail fails, silent fails without a word, nofile says nothing of the file,
-// and elsewhere says it is outside the folder of -P. A format that is not joined is WEBM, unless the
-// URL says ext.
+// speed and the time left in the middle, a step of FFmpeg's when they are joined, the file and where
+// it is, that last without a line break, which only the end of the output ends. big does the same
+// with a file of 32 MB. hang writes some progress and waits to be stopped, fail fails, silent fails
+// without a word, nofile says nothing of the file, and elsewhere says it is outside the folder of
+// -P. A format that is not joined is WEBM, unless the URL says ext.
 const FAKE_YT_DLP = `import { writeFileSync } from 'node:fs'
 import { join, parse } from 'node:path'
 const args = process.argv.slice(2)
@@ -189,18 +189,23 @@ describe('createDownloads', () => {
 
     it('never replaces a file in the library, and takes the next name', async () => {
         const { states, library, manager, options } = downloads()
-        writeFileSync(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), 'mine')
-        writeFileSync(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p (2).mp4'), 'mine too')
-        const move = vi.fn(moveNew)
+        const [first, second, third] = [1, 2, 3].map((attempt) => join(library, fileName('Me at the zoo', 'jNQXAC9IVRw', 1080, '.mp4', attempt)))
+        writeFileSync(first!, 'mine')
+        // Taken once Media has looked, right before the move.
+        const move = vi.fn(async (from: string, to: string) => {
+            if (to === second) writeFileSync(to, 'mine too')
+            await moveNew(from, to)
+        })
         options.moveNew = move
         const media = manager()
         await media.recovered
         await media.start(inspected(), '137+140')
         expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p (3).mp4' })
-        // Each try moves the file of the cache, which a name that is taken does not copy.
-        expect(move.mock.calls.map(([from]) => from.endsWith('media.mp4'))).toEqual([true, true, true])
-        expect(readFileSync(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), 'utf8')).toBe('mine')
-        expect(readFileSync(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p (2).mp4'), 'utf8')).toBe('mine too')
+        // A name that is taken already gets no move, and each move takes the file of the cache.
+        expect(move.mock.calls).toEqual([second, third].map((to) => [expect.stringMatching(/media\.mp4$/), to]))
+        expect(readFileSync(first!, 'utf8')).toBe('mine')
+        expect(readFileSync(second!, 'utf8')).toBe('mine too')
+        expect(readFileSync(third!, 'utf8')).toBe('video of https://example.com/ok')
     })
 
     it('copies into a library on another volume beside the name, checks the copy and then moves it', async () => {
@@ -351,14 +356,20 @@ describe('createDownloads', () => {
         expect(readdirSync(library)).toEqual([])
     })
 
-    it('gives up once every name up to 999 is taken', async () => {
-        const move = vi.fn(() => Promise.reject(Object.assign(new Error('taken'), { code: 'EEXIST' })))
+    it('gives up once every name up to 999 is taken, and takes the last one once it is free', async () => {
+        const move = vi.fn(moveNew)
         const { states, library, manager } = downloads({ moveNew: move })
+        const names = Array.from({ length: 999 }, (_, index) => fileName('Me at the zoo', 'jNQXAC9IVRw', null, '.webm', index + 1))
+        for (const name of names) writeFileSync(join(library, name), '')
         const media = manager()
         await media.recovered
-        await media.start(inspected(), '140')
+        const { active } = await media.start(inspected(), '140')
         expect((await ended(states)).waiting).toEqual([expect.objectContaining({ reason: `Every name for this video is taken in ${library}` })])
-        expect(move).toHaveBeenCalledTimes(999)
+        expect(move).not.toHaveBeenCalled()
+        rmSync(join(library, names.at(-1)!))
+        media.retry(active!.id)
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] (999).webm' })
+        expect(move).toHaveBeenCalledOnce()
     })
 
     it('notes in the database a file that an earlier try moved, without moving it again', async () => {
