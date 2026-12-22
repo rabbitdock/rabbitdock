@@ -1,4 +1,4 @@
-import { accessSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackendContext } from '@rabbitdock/contract'
@@ -41,7 +41,7 @@ function folder(): string {
 
 // Starts the backend the way the app's module host does, with its database in the given folder.
 // The app's profile is the given folder, or none.
-async function start(dataDir = folder(), emit: (event: string, data?: unknown) => void = () => {}, profile?: string, spawn?: BackendContext['spawn']) {
+async function start(dataDir = folder(), emit: (event: string, data?: unknown) => void = () => {}, profile?: string, spawn?: BackendContext['spawn'], moveNew?: BackendContext['moveNew']) {
     const methods = await backend({
         dataDir,
         cacheDir: join(dataDir, 'cache'),
@@ -50,7 +50,7 @@ async function start(dataDir = folder(), emit: (event: string, data?: unknown) =
         // The tests answer for yt-dlp and the tools, see runYtDlp and defaultDependencies above,
         // and downloads.test.ts runs a fake yt-dlp for the downloads.
         spawn: spawn ?? (() => Promise.reject(new Error('Media starts no process in these tests'))),
-        moveNew: () => Promise.reject(new Error('Media moves no file yet')),
+        moveNew: moveNew ?? (() => Promise.reject(new Error('Media moves no file in this test'))),
         emit,
         database: (migrations) => {
             const db = openModuleDatabase(join(dataDir, 'data.sqlite'), migrations)
@@ -211,6 +211,68 @@ describe('downloading with the media backend', () => {
         installTools(fresh.dataDir)
         await fresh.call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
         await expect(fresh.call('startDownload', { token: 1, format: '18' })).rejects.toThrow('Choose a folder for the library first')
+    })
+})
+
+describe('the items of the media backend', () => {
+    // A backend with a library, and what the page heard of it.
+    async function withLibrary(dataDir = folder(), moveNew?: BackendContext['moveNew']) {
+        const heard: [string, unknown][] = []
+        const media = await start(dataDir, (event, data) => heard.push([event, structuredClone(data)]), undefined, undefined, moveNew)
+        const library = folder()
+        await media.call('setLibrary', library)
+        return { ...media, library, heard, of: (name: string) => heard.filter(([event]) => event === name).map(([, data]) => data) }
+    }
+
+    it('lists what it downloaded, with where each file went, and looks for the files when asked', async () => {
+        const { call, library, of } = await withLibrary()
+        expect(await call('items')).toEqual([])
+        const insert = opened.at(-1)!.prepare(`INSERT INTO downloads (path, url, title, channel, video_id, format, size, sha256, downloaded_at, duration, height, kind)
+            VALUES (?, 'https://example.com/ok', ?, ?, 'jNQXAC9IVRw', '18', 5, 'abc', ?, ?, ?, ?)`)
+        insert.run(join(library, 'a.mp4'), 'Me at the zoo', 'jawed', '2026-12-21T10:00:00.000Z', 19, 240, 'video')
+        insert.run(join(library, 'b.m4a'), 'A song', null, '2026-12-20T10:00:00.000Z', null, null, null)
+        writeFileSync(join(library, 'a.mp4'), 'video')
+        expect(await call('items')).toStrictEqual([
+            { id: 1, title: 'Me at the zoo', channel: 'jawed', kind: 'video', duration: 19, height: 240, size: 5, downloadedAt: '2026-12-21T10:00:00.000Z', folder: library, file: 'a.mp4' },
+            { id: 2, title: 'A song', channel: null, kind: null, duration: null, height: null, size: 5, downloadedAt: '2026-12-20T10:00:00.000Z', folder: library, file: 'b.m4a' },
+        ])
+        // At once, with nothing found yet, and then as each folder answers.
+        expect(await call('checkFiles')).toEqual({ missing: [], folders: [], appFolder: null })
+        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [2], folders: [], appFolder: null }]))
+        rmSync(library, { recursive: true })
+        expect(await call('checkFiles')).toEqual({ missing: [2], folders: [], appFolder: null })
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: library, state: 'unreachable' }], appFolder: null }))
+        // Not one of them leaves the list.
+        expect(await call('items')).toHaveLength(2)
+    })
+
+    it('tells the page of each download that reaches the library', async () => {
+        const dataDir = folder()
+        const waiting = join(dataDir, 'cache', 'downloads', 'waiting')
+        mkdirSync(waiting, { recursive: true })
+        writeFileSync(join(waiting, 'media.mp4'), 'video')
+        writeFileSync(join(waiting, 'download.json'), JSON.stringify({ id: 'waiting', url: 'https://example.com/ok', title: 'Me at the zoo', channel: 'jawed', videoId: 'jNQXAC9IVRw', format: '18', height: 240, file: 'media.mp4', reason: 'No library' }))
+        const { call, library, of } = await withLibrary(dataDir, async (from, to) => renameSync(from, to))
+        await vi.waitFor(async () => expect(await call('downloads')).toMatchObject({ waiting: [{ id: 'waiting' }] }))
+        expect(of('items')).toEqual([])
+        await call('retryDownload', 'waiting')
+        await vi.waitFor(() => expect(of('items')).toEqual([undefined]))
+        const file = 'Me at the zoo [jNQXAC9IVRw] 240p.mp4'
+        expect(await call('items')).toEqual([expect.objectContaining({ id: 1, title: 'Me at the zoo', size: 5, folder: library, file })])
+        expect(existsSync(join(library, file))).toBe(true)
+    })
+
+    it('says when the library that imported data brought is among the app’s own folders', async () => {
+        const profile = folder()
+        const inside = join(profile, 'module-data', 'videos')
+        mkdirSync(inside, { recursive: true })
+        // From a computer whose profile was elsewhere.
+        const { dataDir, call } = await start()
+        await call('setLibrary', inside)
+        const heard: unknown[] = []
+        const here = await start(dataDir, (event, data) => event === 'files' && heard.push(structuredClone(data)), profile)
+        await here.call('checkFiles')
+        await vi.waitFor(() => expect(heard).toEqual([{ missing: [], folders: [], appFolder: inside }]))
     })
 })
 

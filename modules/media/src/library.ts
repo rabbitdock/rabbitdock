@@ -10,3 +10,40 @@ export interface LibrarySettings {
     // folders, which only imported data could bring and which an uninstall or an import may delete.
     problem: 'missing' | 'appFolder' | null
 }
+
+// An item of the library, one for each download that reached it, also of a video that it has in
+// another format. What the site did not say is null, and so is what Media did not note yet when the
+// item was downloaded.
+export interface LibraryItem {
+    id: number
+    title: string
+    channel: string | null
+    kind: 'video' | 'audio' | null
+    // In seconds.
+    duration: number | null
+    // Of a video.
+    height: number | null
+    // Of its file, in bytes.
+    size: number
+    // When it was downloaded, as an ISO date and time in UTC.
+    downloadedAt: string
+    // Where its file went, whether or not it is there now, see LibraryFiles.
+    folder: string
+    file: string
+}
+
+// What Media found of the items' files, see backend/library-files.ts. It never takes an item out of
+// the library, which only the user does. An item that this says nothing of has its file in its
+// place, or was not looked for yet.
+export interface LibraryFiles {
+    // The ids of the items whose file is gone from its folder, where others of them still are.
+    missing: number[]
+    // The folders whose items are out of reach, which says nothing of each of them. An unreachable one
+    // does not answer, like on a drive that is not connected. An emptied one answers and holds none of
+    // its items, like where a drive was mounted, or where another drive took its letter, so nothing
+    // tells whether they are gone. The library is here also without items when it does not answer.
+    folders: { folder: string; state: 'unreachable' | 'emptied' }[]
+    // The library, when it is among the app's own folders, which only imported data could bring, and
+    // which an uninstall or an import may delete, so that Media puts nothing there. Null otherwise.
+    appFolder: string | null
+}
