@@ -34,11 +34,17 @@ export interface FormatOption extends Format {
 // What Media shows of a URL before the download.
 export interface Inspection {
     title: string
-    // The site's id of the video, which goes in the name of the file, or empty when it has none.
+    // The site's id of the video, which goes in the name of the file, or empty when it has none, and
+    // the site as yt-dlp names it, like Youtube, among whose videos the id is the only one.
     videoId: string
+    site: string | null
     channel: string | null
+    // The site's id of the channel, which stays when the channel changes its name.
+    channelId: string | null
     // In seconds.
     duration: number | null
+    // The day the site published the video, in UTC, like 2005-04-24.
+    publishedOn: string | null
     options: FormatOption[]
     // The option chosen unless the user chooses another.
     preferred: string
@@ -64,8 +70,11 @@ export function parseInspection(value: unknown): Inspection {
     return {
         title: text(info['title']) ?? 'Untitled',
         videoId: text(info['id']) ?? '',
+        site: text(info['extractor_key']),
         channel: text(info['channel']) ?? text(info['uploader']),
+        channelId: text(info['channel_id']) ?? text(info['uploader_id']),
         duration: count(info['duration']),
+        publishedOn: day(info['upload_date']),
         options,
         preferred: preferredOption(options),
     }
@@ -113,6 +122,15 @@ export function formatSelector(optionId: string): string | undefined {
 // Trimmed text, or null for anything else or nothing.
 function text(value: unknown): string | null {
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+}
+
+// A day that yt-dlp writes like 20050424, as 2005-04-24, or null for anything else, like one that is
+// not on the calendar, which a Date turns into another day or into none.
+function day(value: unknown): string | null {
+    const parts = /^(\d{4})(\d\d)(\d\d)$/.exec(String(text(value)))?.slice(1)
+    if (!parts) return null
+    const date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])))
+    return date.toISOString().startsWith(parts.join('-')) ? parts.join('-') : null
 }
 
 // Number.isFinite is false for anything that is not a number.

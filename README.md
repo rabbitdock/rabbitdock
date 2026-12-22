@@ -116,7 +116,8 @@ runs only when asked from the Actions tab, installs the real ones on Ubuntu with
 
 Media downloads one video at a time, into a folder of its own in its cache, and then moves it into
 the library, named like `Me at the zoo [jNQXAC9IVRw] 240p.mp4`, or without the resolution for an
-audio, with `(2)` and so on when the name is taken, since it never replaces a file there. It reads
+audio, with `(2)` and so on when the name is taken, since it never replaces a file there, nor takes
+the name of an item of the library, also while the file of that one is not there. It reads
 the file for its SHA-256 before the move, and when the library is on another volume, copies it
 beside its name first, as `<download id>.rabbitdock-part`, and reads the copy back from the disk,
 which has to have the SHA-256, so that a file in the library is always whole. A journal in the

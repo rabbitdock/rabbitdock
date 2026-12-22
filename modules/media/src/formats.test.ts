@@ -37,6 +37,19 @@ describe('parseInspection', () => {
         expect(parseInspection({ duration: '19', formats: [raw({})] }).duration).toBeNull()
     })
 
+    it('reads the site, the id of the channel and the day of publication, and what is missing or odd as nothing', () => {
+        const inspection = (fields: Record<string, unknown>) => parseInspection({ formats: [raw({})], ...fields })
+        expect(inspection({ extractor_key: 'Youtube', channel_id: 'UC4QobU6STFB0P71PMvOGN5A', uploader_id: '@jawed', upload_date: '20050424' })).toMatchObject({
+            site: 'Youtube',
+            channelId: 'UC4QobU6STFB0P71PMvOGN5A',
+            publishedOn: '2005-04-24',
+        })
+        expect(inspection({ uploader_id: '@jawed' })).toMatchObject({ site: null, channelId: '@jawed', publishedOn: null })
+        // A day that is not on the calendar, one in another form and what only holds a day are none.
+        const days = [' 20240229 ', '20050231', '20051301', '2005', '2005-04-24', 20050424, 'x20050424', '200504241']
+        expect(days.map((upload_date) => inspection({ upload_date }).publishedOn)).toEqual(['2024-02-29', ...Array(7).fill(null)])
+    })
+
     it('reads each field of a format, and an odd one as nothing, without losing the format', () => {
         const [option] = parseInspection({
             formats: [

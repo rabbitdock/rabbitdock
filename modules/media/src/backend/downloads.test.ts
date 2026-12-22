@@ -10,7 +10,7 @@ import { spawnContained } from '../../../../src/main/module-process'
 import { moveNew } from '../../../../src/main/move-new'
 import { ProcessRecords } from '../../../../src/main/process-records'
 import { buildOptions, preferredOption, type Format, type Inspected } from '../formats'
-import { createDownloads, DOWNLOADS_MIGRATION, type DownloadsOptions } from './downloads'
+import { createDownloads, DETAILS_MIGRATION, DOWNLOADS_MIGRATION, type DownloadsOptions } from './downloads'
 import { fileName } from './naming'
 
 // Plays yt-dlp, as the path of the URL says. ok writes the progress of each format of -f, with the
@@ -87,14 +87,28 @@ function format(fields: Partial<Format>): Format {
 // What yt-dlp said of the URL, with a video of 1080p and an audio, each of the given size.
 function inspected(path = 'ok', filesize: number | null = null): Inspected {
     const options = buildOptions([format({ id: '137', height: 1080, filesize }), format({ id: '140', ext: 'm4a', hasVideo: false, hasAudio: true, filesize })])
-    return { token: 1, url: `https://example.com/${path}`, title: 'Me at the zoo', videoId: 'jNQXAC9IVRw', channel: 'jawed', duration: 19, options, preferred: preferredOption(options) }
+    return {
+        token: 1,
+        url: `https://example.com/${path}`,
+        title: 'Me at the zoo',
+        videoId: 'jNQXAC9IVRw',
+        site: 'Youtube',
+        channel: 'jawed',
+        channelId: 'UC4QobU6STFB0P71PMvOGN5A',
+        duration: 19,
+        publishedOn: '2005-04-24',
+        options,
+        preferred: preferredOption(options),
+    }
 }
+// What the library notes of it besides the file.
+const details = { duration: 19, published_on: '2005-04-24', site: 'Youtube', channel_id: 'UC4QobU6STFB0P71PMvOGN5A' }
 
 // Downloads as the backend sets them up, with the fake yt-dlp through the app's own spawn.
 function downloads(changes: Partial<DownloadsOptions> = {}) {
     const cacheDir = folder()
     const library = folder()
-    const db = openModuleDatabase(join(folder(), 'data.sqlite'), [DOWNLOADS_MIGRATION])
+    const db = openModuleDatabase(join(folder(), 'data.sqlite'), [DOWNLOADS_MIGRATION, DETAILS_MIGRATION])
     opened.push(db)
     const states: DownloadsState[] = []
     const records = new ProcessRecords(join(cacheDir, 'processes'))
@@ -111,7 +125,7 @@ function downloads(changes: Partial<DownloadsOptions> = {}) {
         finishingUpdateMs: 0,
         ...changes,
     }
-    const rows = () => db.prepare('SELECT path, url, title, channel, video_id, format, size, sha256 FROM downloads ORDER BY id').all()
+    const rows = () => db.prepare('SELECT path, url, title, channel, video_id, format, size, sha256, duration, height, kind, published_on, site, channel_id FROM downloads ORDER BY id').all()
     return { cacheDir, library, db, states, rows, options, manager: () => createDownloads(options) }
 }
 
@@ -148,12 +162,30 @@ describe('createDownloads', () => {
         expect(speeds).not.toContain('processing 2500001 2')
         const content = 'video of https://example.com/ok'
         expect(readFileSync(join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), 'utf8')).toBe(content)
-        expect(rows()).toEqual([{ path: join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), url: 'https://example.com/ok', title: 'Me at the zoo', channel: 'jawed', video_id: 'jNQXAC9IVRw', format: '137+140', size: content.length, sha256: sha256(content) }])
+        expect(rows()).toEqual([
+            { path: join(library, 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4'), url: 'https://example.com/ok', title: 'Me at the zoo', channel: 'jawed', video_id: 'jNQXAC9IVRw', format: '137+140', size: content.length, sha256: sha256(content), height: 1080, kind: 'video', ...details },
+        ])
         expect(readdirSync(join(cacheDir, 'downloads'))).toEqual([])
     })
 
+    it('says each time that a download reached the library, once it is noted there', async () => {
+        const noted: number[] = []
+        const { states, options, rows } = downloads()
+        options.saved = () => noted.push(rows().length)
+        const media = createDownloads(options)
+        await media.recovered
+        await media.start(inspected('fail'), '140')
+        await ended(states)
+        expect(noted).toEqual([])
+        await media.start(inspected(), '140')
+        await ended(states)
+        await media.start(inspected(), '137+140')
+        await ended(states)
+        expect(noted).toEqual([1, 2])
+    })
+
     it('names an audio by its title and id, in its own kind of file', async () => {
-        const { states, library, manager } = downloads()
+        const { states, library, rows, manager } = downloads()
         const media = manager()
         await media.recovered
         const started = await media.start({ ...inspected('ok?ext=m4a') }, '140')
@@ -161,6 +193,7 @@ describe('createDownloads', () => {
         expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw].m4a' })
         expect(states.every(({ active }) => active === null || active.part === null)).toBe(true)
         expect(existsSync(join(library, 'Me at the zoo [jNQXAC9IVRw].m4a'))).toBe(true)
+        expect(rows()).toEqual([expect.objectContaining({ height: null, kind: 'audio', ...details })])
     })
 
     it('notes the download in its folder as it starts, and the name in the library before each try', async () => {
@@ -176,7 +209,20 @@ describe('createDownloads', () => {
         const media = manager()
         await media.recovered
         id = (await media.start(inspected('hang'), '137+140')).active!.id
-        expect(journal(id)).toEqual({ id, url: 'https://example.com/hang', title: 'Me at the zoo', channel: 'jawed', videoId: 'jNQXAC9IVRw', format: '137+140', height: 1080 })
+        expect(journal(id)).toEqual({
+            id,
+            url: 'https://example.com/hang',
+            title: 'Me at the zoo',
+            channel: 'jawed',
+            videoId: 'jNQXAC9IVRw',
+            format: '137+140',
+            height: 1080,
+            kind: 'video',
+            duration: 19,
+            publishedOn: '2005-04-24',
+            site: 'Youtube',
+            channelId: 'UC4QobU6STFB0P71PMvOGN5A',
+        })
         media.cancel(id)
         await ended(states)
         id = (await media.start(inspected(), '137+140')).active!.id
@@ -206,6 +252,25 @@ describe('createDownloads', () => {
         expect(readFileSync(first!, 'utf8')).toBe('mine')
         expect(readFileSync(second!, 'utf8')).toBe('mine too')
         expect(readFileSync(third!, 'utf8')).toBe('video of https://example.com/ok')
+    })
+
+    it('leaves the name of an item to it also while its file is not there, like on a drive that is not connected', async () => {
+        const { states, library, rows, manager } = downloads()
+        const media = manager()
+        await media.recovered
+        const [first, second] = [1, 2].map((attempt) => join(library, fileName('Me at the zoo', 'jNQXAC9IVRw', 1080, '.mp4', attempt)))
+        await media.start(inspected(), '137+140')
+        await ended(states)
+        rmSync(first!)
+        await media.start(inspected('ok?again'), '137+140')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p (2).mp4' })
+        expect(readdirSync(library)).toHaveLength(1)
+        expect(rows()).toEqual([expect.objectContaining({ path: first, url: 'https://example.com/ok' }), expect.objectContaining({ path: second, url: 'https://example.com/ok?again' })])
+
+        // On Windows a name in another case is the same name.
+        rmSync(second!)
+        await media.start({ ...inspected(), title: 'ME AT THE ZOO' }, '137+140')
+        expect((await ended(states)).last).toMatchObject({ outcome: 'saved', name: 'ME AT THE ZOO [jNQXAC9IVRw] 1080p (3).mp4' })
     })
 
     it('copies into a library on another volume beside the name, checks the copy and then moves it', async () => {
@@ -658,9 +723,9 @@ describe('createDownloads', () => {
         await expect(media.start(inspected(), '140')).rejects.toThrow('Media is still checking the downloads from before it last closed, so try again in a moment')
         await media.recovered
         options.toolPaths = () => {
-            throw new Error('Install the tools first, in Tools below')
+            throw new Error('Install the tools first')
         }
-        await expect(media.start(inspected(), '140')).rejects.toThrow('Install the tools first, in Tools below')
+        await expect(media.start(inspected(), '140')).rejects.toThrow('Install the tools first')
         expect(media.busy()).toBe(false)
     })
 
@@ -847,6 +912,19 @@ describe('createDownloads', () => {
     })
 })
 
+describe('DETAILS_MIGRATION', () => {
+    it('keeps the downloads from before, which know nothing of what it adds', () => {
+        const path = join(folder(), 'data.sqlite')
+        const before = openModuleDatabase(path, [DOWNLOADS_MIGRATION])
+        before.prepare("INSERT INTO downloads (path, url, title, video_id, format, size, sha256, downloaded_at) VALUES ('E:/a.mp4', 'https://example.com/ok', 'Me at the zoo', 'jNQXAC9IVRw', '18', 5, 'abc', '2026-12-06T10:00:00.000Z')").run()
+        before.close()
+        const db = openModuleDatabase(path, [DOWNLOADS_MIGRATION, DETAILS_MIGRATION])
+        opened.push(db)
+        expect(db.prepare('SELECT title, duration, height, kind, published_on, site, channel_id FROM downloads').all()).toEqual([{ title: 'Me at the zoo', duration: null, height: null, kind: null, published_on: null, site: null, channel_id: null }])
+        expect(() => db.prepare("UPDATE downloads SET kind = 'picture'").run()).toThrow('CHECK constraint failed')
+    })
+})
+
 describe('the downloads from before the app last closed', () => {
     // A download's folder with its journal and file as an earlier run left them.
     function leave(cacheDir: string, journal: Record<string, unknown>, file?: string) {
@@ -865,7 +943,8 @@ describe('the downloads from before the app last closed', () => {
         const dir = leave(cacheDir, { id: 'moved', ...video, move: { from: join(cacheDir, 'downloads', 'moved', 'media.mp4'), to: target } })
         const media = manager()
         await media.recovered
-        expect(rows()).toEqual([expect.objectContaining({ path: target, size: 5, sha256: sha256('video') })])
+        // A journal from before Media noted the details has none of them.
+        expect(rows()).toEqual([expect.objectContaining({ path: target, size: 5, sha256: sha256('video'), height: 1080, kind: null, duration: null, published_on: null, site: null, channel_id: null })])
         expect(states.at(-1)).toMatchObject({ waiting: [], last: { outcome: 'saved', name: 'Me at the zoo [jNQXAC9IVRw] 1080p.mp4' } })
         expect(existsSync(dir)).toBe(false)
     })

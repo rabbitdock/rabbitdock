@@ -3,7 +3,7 @@ import { accessSync, constants, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { Inspected } from '../formats'
 import type { LibrarySettings } from '../library'
-import { createDownloads, DOWNLOADS_MIGRATION } from './downloads'
+import { createDownloads, DETAILS_MIGRATION, DOWNLOADS_MIGRATION } from './downloads'
 import { checkUrl, inspect, runWith } from './inspect'
 import { createTools, defaultDependencies } from './tools'
 
@@ -15,6 +15,7 @@ const MIGRATIONS = [
         library TEXT NOT NULL CHECK (library <> '')
     ) STRICT`,
     DOWNLOADS_MIGRATION,
+    DETAILS_MIGRATION,
 ]
 
 // The URLs checked that Media keeps, by their tokens, enough for a few pages open at once.

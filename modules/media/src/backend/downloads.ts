@@ -22,7 +22,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { open, rm, statfs } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import type { Database, ModuleProcess } from '@rabbitdock/contract'
+import type { Database, ModuleProcess, SqlValue } from '@rabbitdock/contract'
 import { sizeOf, type ActiveDownload, type DownloadResult, type DownloadsState } from '../downloads'
 import { formatSelector, type Inspected } from '../formats'
 import { downloadArgs, lineReader, parseLine } from './download-run'
@@ -31,8 +31,8 @@ import { fileName } from './naming'
 import type { Spawn } from './processes'
 import { retrying } from './tools'
 
-// Only ever appended, see the migrations in index.ts. Each download that reached the library, by its
-// path there, which a download that gets the same path replaces.
+// Only ever appended, see the migrations in index.ts. Each download that reached the library, an item
+// of it, by its path there.
 export const DOWNLOADS_MIGRATION = `CREATE TABLE downloads (
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL UNIQUE,
@@ -46,6 +46,20 @@ export const DOWNLOADS_MIGRATION = `CREATE TABLE downloads (
     downloaded_at TEXT NOT NULL
 ) STRICT`
 
+// What the library lists of a download besides its file, and what the site alone knows, which nobody
+// says again once the video is gone from there, see Inspection in formats.ts. The downloads from
+// before have none of it.
+export const DETAILS_MIGRATION = `
+    ALTER TABLE downloads ADD COLUMN duration INTEGER;
+    ALTER TABLE downloads ADD COLUMN height INTEGER;
+    ALTER TABLE downloads ADD COLUMN kind TEXT CHECK (kind IN ('video', 'audio'));
+    ALTER TABLE downloads ADD COLUMN published_on TEXT;
+    ALTER TABLE downloads ADD COLUMN site TEXT;
+    ALTER TABLE downloads ADD COLUMN channel_id TEXT;
+`
+
+const COLUMNS = ['path', 'url', 'title', 'channel', 'video_id', 'format', 'size', 'sha256', 'downloaded_at', 'duration', 'height', 'kind', 'published_on', 'site', 'channel_id'] as const
+
 // What a download notes in its folder as it goes, so that a start after the app closed or crashed
 // in the middle knows what is left, see recover.
 interface Journal {
@@ -57,6 +71,12 @@ interface Journal {
     format: string
     // Of the video, and null for an audio, which has none.
     height: number | null
+    // What else the library notes of it, see DETAILS_MIGRATION, which a journal from before has not.
+    kind?: 'video' | 'audio'
+    duration?: number | null
+    publishedOn?: string | null
+    site?: string | null
+    channelId?: string | null
     // Once yt-dlp is done, the name of its file in the folder, and once Media read it, its size and
     // SHA-256.
     file?: string
@@ -78,6 +98,8 @@ export interface DownloadsOptions {
     cacheDir: string
     database: Database
     emit(state: DownloadsState): void
+    // Hears of each download that reached the library, once the database has it.
+    saved?(): void
     spawn: Spawn
     moveNew(from: string, to: string): Promise<void>
     // Where the tools are, or why they cannot run now, see paths in tools.ts.
@@ -112,8 +134,12 @@ export function createDownloads(options: DownloadsOptions) {
     const sameVolume = options.sameVolume ?? defaultSameVolume
     const finishingUpdateMs = options.finishingUpdateMs ?? 250
     const root = join(cacheDir, 'downloads')
-    const record = database.prepare(`INSERT INTO downloads (path, url, title, channel, video_id, format, size, sha256, downloaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (path) DO UPDATE SET url = excluded.url, title = excluded.title, channel = excluded.channel, video_id = excluded.video_id, format = excluded.format, size = excluded.size, sha256 = excluded.sha256, downloaded_at = excluded.downloaded_at`)
+    // A download that is noted already, like one that the app closed on before its journal said it was
+    // over, is noted again as the item it is.
+    const record = database.prepare(`INSERT INTO downloads (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})
+        ON CONFLICT (path) DO UPDATE SET ${COLUMNS.map((column) => `${column} = excluded.${column}`).join(', ')}`)
+    // Whether an item has this path, in any case, since Windows reads names in any case.
+    const itemAt = database.prepare('SELECT 1 FROM downloads WHERE path = ? COLLATE NOCASE')
     let active: Job | undefined
     const waiting = new Map<string, Journal>()
     let last: DownloadResult | null = null
@@ -209,7 +235,20 @@ export function createDownloads(options: DownloadsOptions) {
         const paths = options.toolPaths()
         const library = options.library()
         const parts = option.id.split('+').length
-        const journal: Journal = { id: randomUUID(), url: inspected.url, title: inspected.title, channel: inspected.channel, videoId: inspected.videoId, format: option.id, height: option.height }
+        const journal: Journal = {
+            id: randomUUID(),
+            url: inspected.url,
+            title: inspected.title,
+            channel: inspected.channel,
+            videoId: inspected.videoId,
+            format: option.id,
+            height: option.height,
+            kind: option.hasVideo ? 'video' : 'audio',
+            duration: inspected.duration,
+            publishedOn: inspected.publishedOn,
+            site: inspected.site,
+            channelId: inspected.channelId,
+        }
         // Taken before the checks below wait, so that a second start meanwhile is refused.
         const job: Job = { journal, view: { id: journal.id, title: journal.title, phase: 'downloading', fraction: null, part: parts > 1 ? { index: 1, count: parts } : null, speed: null, eta: null }, canceled: false }
         active = job
@@ -341,8 +380,10 @@ export function createDownloads(options: DownloadsOptions) {
                 if (job.canceled) throw new Canceled()
                 const target = join(library, fileName(journal.title, journal.videoId, journal.height, extname(journal.file!), attempt))
                 // A name that is taken already is passed over before its move is noted, which takes a
-                // write onto the disk, and one taken since is moveNew's to refuse.
-                if (existsSync(target)) continue
+                // write onto the disk, and one taken since is moveNew's to refuse. The name of an item
+                // stays its own also while its file is not there, like on a drive that is not
+                // connected, so that no download ever takes the place of another in the library.
+                if (existsSync(target) || itemAt.get(target)) continue
                 // Noted only once the journal on the disk says it, since a move starts only then.
                 const move = { from: source, to: target }
                 await save({ ...journal, move })
@@ -410,10 +451,28 @@ export function createDownloads(options: DownloadsOptions) {
     }
 
     async function done(journal: Journal, target: string): Promise<void> {
-        record.run(target, journal.url, journal.title, journal.channel, journal.videoId, journal.format, journal.size!, journal.sha256!, new Date().toISOString())
+        const item: Record<(typeof COLUMNS)[number], SqlValue> = {
+            path: target,
+            url: journal.url,
+            title: journal.title,
+            channel: journal.channel,
+            video_id: journal.videoId,
+            format: journal.format,
+            size: journal.size!,
+            sha256: journal.sha256!,
+            downloaded_at: new Date().toISOString(),
+            duration: journal.duration ?? null,
+            height: journal.height,
+            kind: journal.kind ?? null,
+            published_on: journal.publishedOn ?? null,
+            site: journal.site ?? null,
+            channel_id: journal.channelId ?? null,
+        }
+        record.run(...COLUMNS.map((column) => item[column]))
         // The copy, if there was one, is the file in the library now.
         delete journal.copy
         await close(journal)
+        options.saved?.()
         end({ id: journal.id, title: journal.title, outcome: 'saved', name: basename(target) })
     }
 
