@@ -127,10 +127,10 @@ export interface Notice {
     isLibrary: boolean
 }
 
-// What to say of the folders whose items are out of reach, and of a library that cannot take files.
+// What to say of the folders whose items are out of reach.
 export function noticesOf(files: LibraryFiles | undefined, items: readonly LibraryItem[], library: string, locale: string): Notice[] {
     if (!files) return []
-    const notices = files.folders.map(({ folder, state }): Notice => {
+    return files.folders.map(({ folder, state }): Notice => {
         const count = items.filter((item) => item.folder === folder).length
         const one = count === 1
         const total = numberIn(count, locale)
@@ -146,8 +146,4 @@ export function noticesOf(files: LibraryFiles | undefined, items: readonly Libra
         if (isLibrary && state === 'unchosen') sentences.push('Choose it again, or another folder.')
         return { folder, isLibrary, text: sentences.join(' ') }
     })
-    if (files.appFolder === library) {
-        notices.push({ folder: library, isLibrary: true, text: `${library} is among RabbitDock's own files, which an uninstall or an import may delete, so Media puts nothing there. Choose another folder.` })
-    }
-    return notices
 }

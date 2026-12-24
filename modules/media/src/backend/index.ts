@@ -33,7 +33,10 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     const settings = (): LibrarySettings => ({ library: (readSettings.get()?.['library'] as string | undefined) ?? null })
 
     // The library, checked again before each download and before a file goes in it, or why it
-    // cannot take one.
+    // cannot take one. These looks at the disk keep the whole backend waiting until the system answers,
+    // which for a computer that does not took 21 seconds where that was measured. Windows guarantees no
+    // such limit, so one can also pass the 30 after which the app gives up on a call and stops the
+    // backend, see docs/media-library.md.
     function library(): string {
         const { library } = settings()
         if (library === null) throw new Error('Choose a folder for the library first')
@@ -48,7 +51,7 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     // LibraryItem gives what the database has of it.
     const readItems = db.prepare('SELECT id, title, channel, kind, duration, height, size, downloaded_at AS downloadedAt, path FROM downloads ORDER BY id')
     const items = () => readItems.all().map(({ path, ...item }) => ({ ...item, ...placeOf(path as string) }) as LibraryItem)
-    const files = createLibraryFiles({ items, library: () => settings().library, isAppFolder, isChosen: chosen.has, emit: (found) => emit('files', found) })
+    const files = createLibraryFiles({ items, library: () => settings().library, isChosen: chosen.has, emit: (found) => emit('files', found) })
 
     // Each URL checked gets a token, by which a download takes the format from what yt-dlp said of
     // that URL, see Inspected. Only the last few are kept.
@@ -68,7 +71,9 @@ const backend: Backend = async ({ database, cacheDir, emit, isAppFolder, spawn, 
     return {
         settings,
         // Takes the whole path of the folder. Only the setting changes, so the videos in the folder
-        // chosen before stay where they are.
+        // chosen before stay where they are. One among the app's own folders, which an uninstall or an
+        // import may delete, never counts as chosen, so that nothing else has to ask that of a folder
+        // but library, before a file goes in it, since a link in its path can change.
         setLibrary(params): LibrarySettings {
             if (typeof params !== 'string' || !isAbsolute(params)) throw new Error('The library must be the whole path of a folder')
             const path = resolve(params)

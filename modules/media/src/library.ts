@@ -45,7 +45,4 @@ export interface LibraryFiles {
     // computer, like one that imported data brought, see backend/chosen-folders.ts. The library is
     // here also without items, unless it answers.
     folders: { folder: string; state: 'unreachable' | 'emptied' | 'unchosen' }[]
-    // The library, when it is among the app's own folders, which only imported data could bring, and
-    // which an uninstall or an import may delete, so that Media puts nothing there. Null otherwise.
-    appFolder: string | null
 }

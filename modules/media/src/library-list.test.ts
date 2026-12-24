@@ -162,7 +162,7 @@ describe('summaryOf', () => {
 
 describe('what became of the files', () => {
     const [here, gone, away, bare, unread] = [item(), item(), item({ folder: 'D:\\Old' }), item({ folder: 'F:\\Bare' }), item()]
-    const files: LibraryFiles = { missing: [gone!.id], unknown: [unread!.id], folders: [{ folder: 'D:\\Old', state: 'unreachable' }, { folder: 'F:\\Bare', state: 'emptied' }], appFolder: null }
+    const files: LibraryFiles = { missing: [gone!.id], unknown: [unread!.id], folders: [{ folder: 'D:\\Old', state: 'unreachable' }, { folder: 'F:\\Bare', state: 'emptied' }] }
 
     it('tells a file that is gone from one that is out of reach', () => {
         expect([here, gone, away, bare, unread].map((one) => fileStates(files)(one!))).toEqual([undefined, 'missing', 'outOfReach', 'outOfReach', 'outOfReach'])
@@ -198,14 +198,8 @@ describe('what became of the files', () => {
         expect(text(1234, 'F:\\', 'pt-BR')).toBe('Media looks at E:\\Videos only once you choose it on this computer, so its 1.234 items are out of reach until then. They stay in the library.')
     })
 
-    it('says that a library among the app’s own folders takes nothing', () => {
-        const inside: LibraryFiles = { missing: [], unknown: [], folders: [], appFolder: 'C:\\Profile\\x' }
-        expect(noticesOf(inside, [], 'C:\\Profile\\x', 'en-US')).toEqual([
-            { folder: 'C:\\Profile\\x', text: "C:\\Profile\\x is among RabbitDock's own files, which an uninstall or an import may delete, so Media puts nothing there. Choose another folder.", isLibrary: true },
-        ])
-        // And nothing of one chosen since then, which Media has yet to look at.
-        expect(noticesOf(inside, [here!], 'E:\\Videos', 'en-US')).toEqual([])
-        expect(noticesOf({ ...inside, appFolder: null }, [here!], 'E:\\Videos', 'en-US')).toEqual([])
+    it('says nothing before Media looked, nor when every folder has its items', () => {
         expect(noticesOf(undefined, [here!], 'E:\\Videos', 'en-US')).toEqual([])
+        expect(noticesOf({ missing: [gone!.id], unknown: [], folders: [] }, [here!, gone!], 'E:\\Videos', 'en-US')).toEqual([])
     })
 })

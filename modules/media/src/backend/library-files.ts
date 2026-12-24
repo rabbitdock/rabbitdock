@@ -36,7 +36,6 @@ export interface FilesOptions {
     items(): readonly Placed[]
     // The folder chosen, which is checked also without items.
     library(): string | null
-    isAppFolder(path: string): boolean
     // Whether the user chose a folder on this computer, which Media looks at no other than, see
     // chosen-folders.ts.
     isChosen(folder: string): boolean
@@ -59,7 +58,6 @@ export function createLibraryFiles(options: FilesOptions) {
     const turn = turns(MAX_AT_ONCE)
     // What the last check found of each folder, which stays until the next one finds otherwise.
     const known = new Map<string, Folder>()
-    let appFolder: string | null = null
     // The folders that still owe an answer that Media gave up on, see ask.
     const silent = new Set<string>()
     let checking = false
@@ -70,7 +68,6 @@ export function createLibraryFiles(options: FilesOptions) {
             missing: [...known.values()].flatMap(({ missing }) => missing),
             unknown: [...known.values()].flatMap(({ unknown }) => unknown),
             folders: [...known].flatMap(([folder, { state }]) => (state === 'there' ? [] : [{ folder, state }])),
-            appFolder,
         }
     }
 
@@ -104,14 +101,9 @@ export function createLibraryFiles(options: FilesOptions) {
             else folders.set(item.folder, [item])
         }
         for (const folder of known.keys()) if (!folders.has(folder)) known.delete(folder)
-        if (appFolder !== library) appFolder = null
         await Promise.all(
             [...folders].map(async ([folder, items]) => {
-                const seen = await look(folder, items)
-                known.set(folder, seen)
-                // Following the links of a path waits on its drive too, so only of one that answers.
-                const answers = seen.state === 'there' || seen.state === 'emptied'
-                if (folder === library) appFolder = answers && options.isAppFolder(folder) ? folder : null
+                known.set(folder, await look(folder, items))
                 options.emit(found())
             }),
         )

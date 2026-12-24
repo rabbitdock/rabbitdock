@@ -26,7 +26,7 @@ const itemsOf = (...files: [folder: string, file: string][]) => files.map(([plac
 // The files of a library as the backend sets them up, with what each check found, the last at the end.
 function files(changes: Partial<FilesOptions> = {}) {
     const found: LibraryFiles[] = []
-    const options: FilesOptions = { items: () => [], library: () => null, isAppFolder: () => false, isChosen: () => true, emit: (next) => found.push(next), ...changes }
+    const options: FilesOptions = { items: () => [], library: () => null, isChosen: () => true, emit: (next) => found.push(next), ...changes }
     return { found, options, library: createLibraryFiles(options) }
 }
 
@@ -41,7 +41,7 @@ function held<T>() {
     return { reading, end, fail }
 }
 
-const nothing: LibraryFiles = { missing: [], unknown: [], folders: [], appFolder: null }
+const nothing: LibraryFiles = { missing: [], unknown: [], folders: [] }
 const listed = (...names: string[]): Listed[] => names.map((name) => ({ name, isFile: () => true }))
 // What lstat says of a path.
 const kind = (is: 'file' | 'link' | 'folder') => ({ isFile: () => is === 'file', isSymbolicLink: () => is === 'link' })
@@ -140,32 +140,6 @@ describe('createLibraryFiles', () => {
         await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: join(place, 'gone'), state: 'unreachable' }] }))
     })
 
-    it('says that the library is among the app’s folders, until another one is chosen', async () => {
-        const [place, other] = [folder('a.mp4'), folder('b.mp4')]
-        const isAppFolder = vi.fn(() => true)
-        const { library, found, options } = files({ items: () => itemsOf([place, 'a.mp4'], [other, 'b.mp4']), library: () => place, isAppFolder })
-        library.check()
-        await vi.waitFor(() => expect(found).toHaveLength(2))
-        expect(found.at(-1)).toEqual({ ...nothing, appFolder: place })
-        // Only the library takes new files, so it asks of no other folder.
-        expect(isAppFolder).toHaveBeenCalledExactlyOnceWith(place)
-        // It still says so while it looks again.
-        expect(library.check()).toEqual({ ...nothing, appFolder: place })
-        await vi.waitFor(() => expect(found).toHaveLength(4))
-        // One that does not answer is not asked about more, since that would wait on it too.
-        const gone = join(place, 'gone')
-        options.library = () => gone
-        expect(library.check()).toEqual(nothing)
-        await vi.waitFor(() => expect(found).toHaveLength(7))
-        expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: gone, state: 'unreachable' }] })
-        expect(isAppFolder).toHaveBeenCalledTimes(2)
-        // One that answers is, also with none of its items.
-        const bare = folder()
-        options.items = () => itemsOf([bare, 'a.mp4'])
-        options.library = () => bare
-        library.check()
-        await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: bare, state: 'emptied' }], appFolder: bare }))
-    })
 
     it('looks at no folder before the user chooses it on this computer, also at none of its files', async () => {
         const [place, other] = ['place', 'other'].map((name) => join(tmpdir(), name)) as [string, string]
