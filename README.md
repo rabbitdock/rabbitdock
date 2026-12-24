@@ -169,6 +169,11 @@ folder led when it was chosen. The library of the data that comes from another c
 stayed after an uninstall, has to be chosen again, and until then its items are out of reach and
 stay in the list.
 
+Before each download, and before a file goes in the library, Media looks at the folder itself, and
+its backend does nothing else until the system answers, for which no system guarantees a limit. The
+tests behind this, of the paths that lead to another computer, of how long a look can wait and of
+what the system's trash does with a file, are in [docs/media-library.md](docs/media-library.md).
+
 ## Releases
 
 1. Raise the version in `package.json`, and in the manifest of each module that changed, since an
