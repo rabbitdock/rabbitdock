@@ -184,29 +184,37 @@ test('the library keeps every item whose file it does not find, and tells a file
     }
 })
 
-test('a library on another computer, which imported data can bring, is left alone until the user chooses it here', async () => {
-    test.skip(process.platform !== 'win32', 'Only Windows has paths on another computer')
-    const { app: before, library: folder } = await withItems([{ title: 'First' }, { title: 'Second' }])
+test('the folders that came with the data of another computer are left alone until the user chooses them here', async () => {
+    const { app: before, library: folder } = await withItems([{ title: 'First' }, { title: 'Second' }, { title: 'Third' }])
     await before.close()
-    // A name that no computer can have, in the place of the folder.
+    // The cache, which no data brings, is where Media notes the folders chosen.
+    await rm(join(userDataDir(), 'module-cache', 'media'), { recursive: true })
+    await rm(join(folder, '1.mp4'))
+    // The last one went to a computer whose name none can have.
     const elsewhere = '\\\\rabbitdock.invalid\\media\\videos'
     const database = new DatabaseSync(join(userDataDir(), 'module-data', 'media', 'data.sqlite'))
-    database.prepare('UPDATE settings SET library = ?').run(elsewhere)
-    database.prepare('UPDATE downloads SET path = replace(path, ?, ?)').run(folder, elsewhere)
+    database.prepare("UPDATE downloads SET path = ? WHERE title = 'Third'").run(`${elsewhere}\\2.mp4`)
     database.close()
     const app = await launchApp()
     try {
         const window = await app.firstWindow()
         await openMedia(window)
         const library = window.getByRole('region', { name: 'Library' })
-        await expect(library.getByRole('status')).toHaveText(`${elsewhere} is on another computer, so Media looks there only once you choose it here, and its 2 items are out of reach until then. They stay in the library.`)
-        await expect(library.getByText('Out of reach', { exact: true })).toHaveCount(2)
-        // The dialog is not told of it either, since it would look there too.
+        const notices = library.getByRole('status')
+        const ofElsewhere = `Media looks at ${elsewhere} only once you choose it on this computer, so its only item is out of reach until then. It stays in the library.`
+        await expect(notices).toHaveText([
+            `Media looks at ${folder} only once you choose it on this computer, so its 2 items are out of reach until then. They stay in the library. Choose it again, or another folder.`,
+            ofElsewhere,
+        ])
+        await expect(library.getByText('Out of reach', { exact: true })).toHaveCount(3)
+        await expect(library.getByText('Not found in')).toHaveCount(0)
+        // The dialog is not told of the folder either, since it would look there too.
         await answerDialogs(app, { open: [folder] })
         await library.getByRole('button', { name: 'Change folder' }).click()
-        await expect(library.getByRole('button', { name: 'Change folder' })).toHaveCount(0)
+        await expect(notices).toHaveText([ofElsewhere])
         expect((await dialogsShown(app)).starts).toEqual([null])
-        await expect(library.getByText('Out of reach', { exact: true })).toHaveCount(2)
+        await expect(library.getByText('Not found in')).toHaveCount(1)
+        await expect(library.getByText('Out of reach', { exact: true })).toHaveCount(1)
         expect(await window.pageErrors()).toEqual([])
     } finally {
         await app.close()

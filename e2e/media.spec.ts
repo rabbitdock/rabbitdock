@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchApp, userDataDir } from './app'
 import { answerDialogs, dialogsShown } from './dialogs'
@@ -214,6 +214,17 @@ test("Media's library outlasts an import of its data and its uninstall, which ta
         await expect(settings.getByRole('status')).toHaveText(/^Imported Media/)
         expect(await readFile(join(folder, 'video.mp4'), 'utf8')).toBe('a video')
 
+        // Media still looks at the library, chosen on this computer before, which the folder being
+        // gone for a while tells. Another program may have it open for a moment, like an antivirus.
+        const move = (from: string, to: string) => expect.poll(() => rename(from, to).then(() => true, () => false)).toBe(true)
+        await move(folder, `${folder} elsewhere`)
+        await window.reload()
+        await openMedia(window)
+        const library = window.getByRole('region', { name: 'Library' })
+        await expect(library.getByRole('status')).toHaveText(`Media cannot reach ${folder}. Connect its drive, or choose another folder.`)
+        await move(`${folder} elsewhere`, folder)
+        await window.getByRole('button', { name: 'Settings', exact: true }).click()
+
         // Uninstalled with its data kept, its cache goes, and the library stays.
         await answerDialogs(app, { message: [0] })
         await settings.getByRole('button', { name: 'Uninstall Media' }).click()
@@ -223,14 +234,19 @@ test("Media's library outlasts an import of its data and its uninstall, which ta
         expect(await readFile(join(folder, 'video.mp4'), 'utf8')).toBe('a video')
         await app.close()
 
-        // Installed again, it finds its library, and uninstalled with its data deleted, the library
-        // still stays.
+        // Installed again, it knows its library, and looks at it once the user chooses it again, since
+        // the cache said that it was chosen here. Uninstalled with its data deleted, the library still
+        // stays.
         await install('media')
         app = await launchApp()
         window = await app.firstWindow()
         await openMedia(window)
+        const again = window.getByRole('region', { name: 'Library' })
+        await expect(again.getByRole('status')).toHaveText(`Media looks at ${folder} only once you choose it on this computer. Choose it again, or another folder.`)
+        await answerDialogs(app, { open: [folder], message: [1] })
+        await again.getByRole('button', { name: 'Change folder' }).click()
+        await expect(again.getByRole('status')).toHaveCount(0)
         await expectLibrary(window, folder)
-        await answerDialogs(app, { message: [1] })
         await window.getByRole('button', { name: 'Settings', exact: true }).click()
         await window.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Uninstall Media' }).click()
         await expect(window.getByRole('navigation', { name: 'Modules' }).getByRole('button', { name: 'Media' })).toHaveCount(0)

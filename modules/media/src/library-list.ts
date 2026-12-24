@@ -139,10 +139,11 @@ export function noticesOf(files: LibraryFiles | undefined, items: readonly Libra
         const sentences = {
             unreachable: [count === 0 ? `Media cannot reach ${folder}.` : `Media cannot reach ${folder}, so ${itsItemsAre} out of reach for now.`],
             emptied: [one ? `${folder} does not have its only item now.` : `${folder} has none of its ${total} items now.`, `${one ? 'It was' : 'They were'} moved or deleted, or another drive is in its place.`],
-            unchosen: [`${folder} is on another computer, so Media looks there only once you choose it here${count === 0 ? '' : `, and ${itsItemsAre} out of reach until then`}.`],
+            unchosen: [`Media looks at ${folder} only once you choose it on this computer${count === 0 ? '' : `, so ${itsItemsAre} out of reach until then`}.`],
         }[state]
         if (count > 0) sentences.push(`${one ? 'It stays' : 'They stay'} in the library.`)
         if (isLibrary && state === 'unreachable') sentences.push('Connect its drive, or choose another folder.')
+        if (isLibrary && state === 'unchosen') sentences.push('Choose it again, or another folder.')
         return { folder, isLibrary, text: sentences.join(' ') }
     })
     if (files.appFolder === library) {

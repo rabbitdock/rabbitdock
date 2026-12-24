@@ -160,10 +160,14 @@ not mounted or another one took its letter, its items are out of reach instead, 
 taken for missing. So is an item whose file the system fails to read, and one with a link in the
 place of its file, which Media does not follow.
 
-Windows signs in to another computer as soon as anything looks at a path there, like `\\nas\videos`,
-which tells that computer who the user is, and imported data can bring any path. So Media looks at
-no other computer before the user chooses a folder there, and notes the ones chosen in its cache,
-which no backup holds.
+Media looks only at folders that the user chose on this computer. Imported data can bring any path,
+and Windows signs in to another computer as soon as anything looks at a path there, like
+`\\nas\videos`, or at a drive letter or a link that leads there, which tells that computer who the
+user is. So Media tells the folders chosen by the text of their paths, before it touches the disk,
+from a note in its cache, which no backup holds and no import changes, and which also has where each
+folder led when it was chosen. The library of the data that comes from another computer, or that
+stayed after an uninstall, has to be chosen again, and until then its items are out of reach and
+stay in the list.
 
 ## Releases
 

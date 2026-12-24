@@ -5,7 +5,7 @@
 // items being there tells. Of any other the page says that it is out of reach, see LibraryFiles.
 import type { Stats } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
-import { isAbsolute, join, posix, win32 } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import type { LibraryFiles } from '../library'
 
 // Node does all the backend's work on files, also that of the downloads, on four threads, and a drive
@@ -37,8 +37,9 @@ export interface FilesOptions {
     // The folder chosen, which is checked also without items.
     library(): string | null
     isAppFolder(path: string): boolean
-    // Whether Media may look at a folder, see computers.ts.
-    mayLookAt(path: string): boolean
+    // Whether the user chose a folder on this computer, which Media looks at no other than, see
+    // chosen-folders.ts.
+    isChosen(folder: string): boolean
     // Hears what is known each time a folder answered, or Media gave up on one.
     emit(files: LibraryFiles): void
     // How the files are read, which the tests replace. Neither follows a link in the folder.
@@ -118,10 +119,8 @@ export function createLibraryFiles(options: FilesOptions) {
 
     async function look(folder: string, items: readonly Placed[]): Promise<Folder> {
         const unreachable: Folder = { state: 'unreachable', missing: [], unknown: [] }
-        // A path of another system, which imported data can bring, would be read from the folder that
-        // the backend runs in.
-        if (!isAbsolute(folder) || silent.has(folder)) return unreachable
-        if (!options.mayLookAt(folder)) return { state: 'unchosen', missing: [], unknown: [] }
+        if (!options.isChosen(folder)) return { state: 'unchosen', missing: [], unknown: [] }
+        if (silent.has(folder)) return unreachable
         const listed = await ask(folder, () => list(folder)).catch(() => undefined)
         if (!listed) return unreachable
         const files = new Set(listed.filter((entry) => entry.isFile()).map(({ name }) => name))

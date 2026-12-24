@@ -26,7 +26,7 @@ const itemsOf = (...files: [folder: string, file: string][]) => files.map(([plac
 // The files of a library as the backend sets them up, with what each check found, the last at the end.
 function files(changes: Partial<FilesOptions> = {}) {
     const found: LibraryFiles[] = []
-    const options: FilesOptions = { items: () => [], library: () => null, isAppFolder: () => false, mayLookAt: () => true, emit: (next) => found.push(next), ...changes }
+    const options: FilesOptions = { items: () => [], library: () => null, isAppFolder: () => false, isChosen: () => true, emit: (next) => found.push(next), ...changes }
     return { found, options, library: createLibraryFiles(options) }
 }
 
@@ -125,14 +125,6 @@ describe('createLibraryFiles', () => {
         await vi.waitFor(() => expect(found).toEqual([{ ...nothing, unknown: [1, 2, 3] }]))
     })
 
-    it('looks for no folder that this system has no such path for, like one from data of another', async () => {
-        const list = vi.fn(async () => listed('a.mp4'))
-        const foreign = process.platform === 'win32' ? 'videos' : 'E:\\Videos'
-        const { library, found } = files({ items: () => itemsOf([foreign, 'a.mp4']), list })
-        library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, folders: [{ folder: foreign, state: 'unreachable' }] }]))
-        expect(list).not.toHaveBeenCalled()
-    })
 
     it('checks the library also without items, and nothing before one is chosen', async () => {
         const { library, found, options } = files()
@@ -175,19 +167,21 @@ describe('createLibraryFiles', () => {
         await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: bare, state: 'emptied' }], appFolder: bare }))
     })
 
-    it('does not look at a folder on another computer before the user chooses one there', async () => {
-        const place = folder('a.mp4')
-        const [list, isAppFolder] = [vi.fn(async () => listed('a.mp4')), vi.fn(() => true)]
-        const mayLookAt = vi.fn(() => false)
-        const { library, found, options } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4']), library: () => place, isAppFolder, mayLookAt, list })
+    it('looks at no folder before the user chooses it on this computer, also at none of its files', async () => {
+        const [place, other] = ['place', 'other'].map((name) => join(tmpdir(), name)) as [string, string]
+        const list = vi.fn(async (_place: string) => listed('a.mp4'))
+        const lstat = vi.fn(async (_path: string) => kind('folder'))
+        const chosen = new Set([place])
+        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [other, 'a.mp4'], [other, 'b.mp4']), library: () => other, isChosen: (path) => chosen.has(path), list, lstat })
         library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, folders: [{ folder: place, state: 'unchosen' }] }]))
-        expect(mayLookAt).toHaveBeenCalledExactlyOnceWith(place)
-        expect(list).not.toHaveBeenCalled()
-        expect(isAppFolder).not.toHaveBeenCalled()
-        options.mayLookAt = () => true
+        await vi.waitFor(() => expect(found).toHaveLength(2))
+        expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: other, state: 'unchosen' }] })
+        expect(list.mock.calls).toEqual([[place]])
+        expect(lstat).not.toHaveBeenCalled()
+        chosen.add(other)
         library.check()
-        await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, missing: [2], appFolder: place }))
+        await vi.waitFor(() => expect(found).toHaveLength(4))
+        expect(found.at(-1)).toEqual({ ...nothing, missing: [3] })
     })
 
     it('reads two folders at once at most, and one file of a folder at a time', async () => {

@@ -189,12 +189,13 @@ describe('what became of the files', () => {
         ])
     })
 
-    it('says of a folder on another computer that the user has to choose it here first', () => {
-        const unchosen: LibraryFiles = { ...files, missing: [], folders: [{ folder: '\\\\nas\\videos', state: 'unchosen' }] }
-        const text = (count: number, locale = 'en-US') => noticesOf(unchosen, Array.from({ length: count }, () => item({ folder: '\\\\nas\\videos' })), 'E:\\Videos', locale)[0]!.text
-        expect(text(0)).toBe('\\\\nas\\videos is on another computer, so Media looks there only once you choose it here.')
-        expect(text(1)).toBe('\\\\nas\\videos is on another computer, so Media looks there only once you choose it here, and its only item is out of reach until then. It stays in the library.')
-        expect(text(1234, 'pt-BR')).toBe('\\\\nas\\videos is on another computer, so Media looks there only once you choose it here, and its 1.234 items are out of reach until then. They stay in the library.')
+    it('says of a folder that the user did not choose here that Media waits for that', () => {
+        const unchosen: LibraryFiles = { ...files, missing: [], unknown: [], folders: [{ folder: 'E:\\Videos', state: 'unchosen' }] }
+        const text = (count: number, library: string, locale = 'en-US') => noticesOf(unchosen, Array.from({ length: count }, () => item()), library, locale)[0]!.text
+        expect(text(0, 'E:\\Videos')).toBe('Media looks at E:\\Videos only once you choose it on this computer. Choose it again, or another folder.')
+        expect(text(1, 'E:\\Videos')).toBe('Media looks at E:\\Videos only once you choose it on this computer, so its only item is out of reach until then. It stays in the library. Choose it again, or another folder.')
+        // One from before has nothing to do about it here, see library-section.tsx.
+        expect(text(1234, 'F:\\', 'pt-BR')).toBe('Media looks at E:\\Videos only once you choose it on this computer, so its 1.234 items are out of reach until then. They stay in the library.')
     })
 
     it('says that a library among the app’s own folders takes nothing', () => {

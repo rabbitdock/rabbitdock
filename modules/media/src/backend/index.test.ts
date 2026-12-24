@@ -1,4 +1,4 @@
-import { accessSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs'
+import { accessSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackendContext } from '@rabbitdock/contract'
@@ -8,8 +8,8 @@ import type { DownloadsState } from '../downloads'
 import backend from './index'
 import type { Run } from './inspect'
 
-// accessSync and statSync check as ever, unless a test says the library cannot be written in, or that
-// there is a folder on another computer.
+// accessSync and statSync check as ever, unless a test says that the library cannot be written in, and
+// tell the tests what was looked at.
 vi.mock(import('node:fs'), async (importOriginal) => {
     const actual = await importOriginal()
     return { ...actual, accessSync: vi.fn(actual.accessSync), statSync: vi.fn(actual.statSync) as unknown as typeof actual.statSync }
@@ -217,10 +217,18 @@ describe('downloading with the media backend', () => {
         installTools(fresh.dataDir)
         await fresh.call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
         await expect(fresh.call('startDownload', { token: 1, format: '18' })).rejects.toThrow('Choose a folder for the library first')
-        // Imported data can bring one on another computer, at which Media does not even look.
-        opened.at(-1)!.prepare('INSERT INTO settings (id, library) VALUES (1, ?)').run('\\\\rabbitdock.invalid\\media\\videos')
+    })
+
+    it('looks in no way at a library that the user did not choose on this computer, like one that imported data brought', async () => {
+        // Even whether it is among the app's folders, which this one would be, takes a look.
+        const elsewhere = '\\\\rabbitdock.invalid\\media\\videos'
+        const { call, dataDir } = await start(folder(), () => {}, elsewhere)
+        installTools(dataDir)
+        runYtDlp.mockReset().mockResolvedValue(answer)
+        await call('inspect', 'https://www.youtube.com/watch?v=jNQXAC9IVRw')
+        opened.at(-1)!.prepare('INSERT INTO settings (id, library) VALUES (1, ?)').run(elsewhere)
         vi.mocked(statSync).mockClear()
-        await expect(fresh.call('startDownload', { token: 1, format: '18' })).rejects.toThrow('\\\\rabbitdock.invalid\\media\\videos is on another computer and was not chosen on this one, so choose the library again')
+        await expect(call('startDownload', { token: 1, format: '18' })).rejects.toThrow(`Media looks at ${elsewhere} only once you choose it on this computer, so choose the library again`)
         expect(statSync).not.toHaveBeenCalled()
     })
 })
@@ -280,17 +288,25 @@ describe('the items of the media backend', () => {
         await vi.waitFor(() => expect(of('files')).toHaveLength(2))
     })
 
-    // Only Windows has such paths, and this computer answers for the other one, without the share.
-    it.runIf(process.platform === 'win32')('looks at another computer only once the user chooses a folder there', async () => {
-        const { call, of } = await withLibrary()
-        const elsewhere = '\\\\localhost\\no-such-share-of-rabbitdock\\videos'
-        opened.at(-1)!.prepare('UPDATE settings SET library = ?').run(elsewhere)
-        await call('checkFiles')
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], unknown: [], folders: [{ folder: elsewhere, state: 'unchosen' }], appFolder: null }))
-        vi.mocked(statSync).mockImplementationOnce(() => ({ isDirectory: () => true }) as Stats)
-        expect(await call('setLibrary', elsewhere)).toEqual({ library: elsewhere })
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], unknown: [], folders: [{ folder: elsewhere, state: 'unreachable' }], appFolder: null }), 15_000)
-    }, 20_000)
+    it('looks at the library of its data only once the user chooses it on this computer', async () => {
+        const { dataDir, call } = await start()
+        const library = folder()
+        await call('setLibrary', library)
+        // The data of another computer comes without the cache, which an uninstall takes too.
+        rmSync(join(dataDir, 'cache'), { recursive: true })
+        const heard: unknown[] = []
+        const hear = (event: string, data?: unknown) => event === 'files' && heard.push(structuredClone(data))
+        const here = await start(dataDir, hear)
+        expect(await here.call('settings')).toEqual({ library })
+        await here.call('checkFiles')
+        await vi.waitFor(() => expect(heard).toEqual([{ missing: [], unknown: [], folders: [{ folder: library, state: 'unchosen' }], appFolder: null }]))
+        await here.call('setLibrary', library)
+        await vi.waitFor(() => expect(heard.slice(1)).toEqual([{ missing: [], unknown: [], folders: [], appFolder: null }]))
+        // From then on it does also after the app starts again.
+        const again = await start(dataDir, hear)
+        await again.call('checkFiles')
+        await vi.waitFor(() => expect(heard.slice(2)).toEqual([{ missing: [], unknown: [], folders: [], appFolder: null }]))
+    })
 
     it('says when the library that imported data brought is among the app’s own folders', async () => {
         const profile = folder()
@@ -356,18 +372,21 @@ describe('the library of the media backend', () => {
         const profile = folder()
         const inside = join(profile, 'module-data', 'videos')
         mkdirSync(inside, { recursive: true })
-        const { call } = await start(folder(), () => {}, profile)
+        const { call, dataDir } = await start(folder(), () => {}, profile)
         await expect(call('setLibrary', inside)).rejects.toThrow(`${inside} is in the folder where RabbitDock keeps its own files, so choose a folder outside it`)
         expect(await call('settings')).toStrictEqual({ library: null })
+        // Nor does it count as chosen, should the data bring it later.
+        expect(existsSync(join(dataDir, 'cache', 'chosen-folders.json'))).toBe(false)
     })
 
     it('refuses a path where there is no folder, or a file instead of one', async () => {
-        const { call } = await start()
+        const { call, dataDir } = await start()
         const missing = join(folder(), 'missing')
         await expect(call('setLibrary', missing)).rejects.toThrow(`There is no folder at ${missing}`)
         const file = join(folder(), 'video.mp4')
         writeFileSync(file, 'a video')
         await expect(call('setLibrary', file)).rejects.toThrow(`There is no folder at ${file}`)
         expect(await call('settings')).toEqual({ library: null })
+        expect(existsSync(join(dataDir, 'cache', 'chosen-folders.json'))).toBe(false)
     })
 })
