@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -23,7 +23,8 @@ async function openMedia(window: Page) {
 }
 
 // Media with a library of these items, the last of them the newest, each with a file in the folder.
-async function withItems(items: Item[]) {
+// The app can be prepared before Media opens.
+async function withItems(items: Item[], prepare = async (_app: ElectronApplication) => {}) {
     await cp(join('out', 'modules', 'media'), join(userDataDir(), 'modules', 'media'), { recursive: true })
     const library = test.info().outputPath('Videos')
     await mkdir(library, { recursive: true })
@@ -50,9 +51,30 @@ async function withItems(items: Item[]) {
     database.close()
     app = await launchApp()
     const window = await app.firstWindow()
+    await prepare(app)
     await openMedia(window)
     return { app, window, library }
 }
+
+// Keeps what Media finds of the files from the page, like a drive that takes long to answer, until
+// releaseFiles. The main process hands the page each event of a backend, see src/main/index.ts.
+async function holdFiles(app: ElectronApplication) {
+    await app.evaluate(({ BrowserWindow }) => {
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents
+        const send = contents.send.bind(contents)
+        const held: Parameters<typeof send>[] = []
+        contents.send = (...message) => {
+            if (message[2] === 'files') held.push(message)
+            else send(...message)
+        }
+        const releaseFiles = () => {
+            contents.send = send
+            for (const message of held.splice(0)) send(...message)
+        }
+        Object.assign(globalThis, { releaseFiles })
+    })
+}
+const releaseFiles = (app: ElectronApplication) => app.evaluate(() => (globalThis as unknown as { releaseFiles(): void }).releaseFiles())
 
 test('the library lists what was downloaded a page at a time, and finds it by its words and by each column', async () => {
     const { app, window } = await withItems([
@@ -177,6 +199,28 @@ test('the library keeps every item whose file it does not find, and tells a file
         await expect(settings).toContainText(other)
         await settings.getByRole('button', { name: 'Done' }).click()
         await expect(rows).toHaveCount(4)
+        await expect(library.getByText('Not found in')).toHaveCount(1)
+        expect(await window.pageErrors()).toEqual([])
+    } finally {
+        await app.close()
+    }
+})
+
+test('an item says that its file was not checked yet until its folder answers', async () => {
+    const { app, window, library: folder } = await withItems([{ title: 'First' }, { title: 'Second' }], holdFiles)
+    try {
+        const library = window.getByRole('region', { name: 'Library' })
+        const rows = library.getByRole('table').getByRole('row')
+        await expect(rows).toHaveText([/^TitleLength/, /^Secondjawed · Not checked yet1:00240p/, /^Firstjawed · Not checked yet1:00240p/])
+        const height = async () => (await rows.nth(1).boundingBox())!.height
+        const before = await height()
+        // The file goes while nothing was said of it, and the one that stays keeps the height of its row.
+        await rm(join(folder, '0.mp4'))
+        await releaseFiles(app)
+        await expect(rows.nth(1)).toHaveText(/^Secondjawed1:00240p/)
+        expect(await height()).toBe(before)
+        await expect(library.getByText('Not checked yet')).toHaveCount(0)
+        await window.evaluate("void window.dispatchEvent(new Event('focus'))")
         await expect(library.getByText('Not found in')).toHaveCount(1)
         expect(await window.pageErrors()).toEqual([])
     } finally {

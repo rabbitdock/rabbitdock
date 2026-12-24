@@ -161,12 +161,27 @@ describe('summaryOf', () => {
 })
 
 describe('what became of the files', () => {
-    const [here, gone, away, bare, unread] = [item(), item(), item({ folder: 'D:\\Old' }), item({ folder: 'F:\\Bare' }), item()]
-    const files: LibraryFiles = { missing: [gone!.id], unknown: [unread!.id], folders: [{ folder: 'D:\\Old', state: 'unreachable' }, { folder: 'F:\\Bare', state: 'emptied' }] }
+    const [here, gone, unread, away, bare] = [item(), item(), item(), item({ folder: 'D:\\Old' }), item({ folder: 'F:\\Bare' })]
+    const files: LibraryFiles = {
+        folders: [{ folder: 'E:\\Videos', state: 'there' }, { folder: 'D:\\Old', state: 'unreachable' }, { folder: 'F:\\Bare', state: 'emptied' }],
+        missing: [gone!.id],
+        unknown: [unread!.id],
+    }
 
     it('tells a file that is gone from one that is out of reach', () => {
-        expect([here, gone, away, bare, unread].map((one) => fileStates(files)(one!))).toEqual([undefined, 'missing', 'outOfReach', 'outOfReach', 'outOfReach'])
-        expect(fileStates(undefined)(here!)).toBeUndefined()
+        const nas = item({ folder: '\\\\nas\\videos' })
+        const state = fileStates({ ...files, folders: [...files.folders, { folder: '\\\\nas\\videos', state: 'unchosen' }] })
+        expect([here!, gone!, unread!, away!, bare!, nas].map(state)).toEqual([undefined, 'missing', 'outOfReach', 'outOfReach', 'outOfReach', 'outOfReach'])
+    })
+
+    it('takes no file for one that is there before its folder answered', () => {
+        // Neither before the first answer, nor in a folder that is yet to answer, nor in one that the
+        // last check did not come to.
+        expect(fileStates(undefined)(here!)).toBe('unchecked')
+        expect(fileStates({ folders: [], missing: [], unknown: [] })(here!)).toBe('unchecked')
+        const waiting = item({ folder: 'G:\\Waits' })
+        expect(fileStates({ ...files, folders: [...files.folders, { folder: 'G:\\Waits', state: 'unchecked' }] })(waiting)).toBe('unchecked')
+        expect(noticesOf({ ...files, folders: [{ folder: 'G:\\Waits', state: 'unchecked' }] }, [waiting], 'G:\\Waits', 'en-US')).toEqual([])
     })
 
     it('says of each folder why its items are out of reach, and that they stay', () => {
@@ -200,6 +215,6 @@ describe('what became of the files', () => {
 
     it('says nothing before Media looked, nor when every folder has its items', () => {
         expect(noticesOf(undefined, [here!], 'E:\\Videos', 'en-US')).toEqual([])
-        expect(noticesOf({ missing: [gone!.id], unknown: [], folders: [] }, [here!, gone!], 'E:\\Videos', 'en-US')).toEqual([])
+        expect(noticesOf({ ...files, folders: [{ folder: 'E:\\Videos', state: 'there' }] }, [here!, gone!, unread!], 'E:\\Videos', 'en-US')).toEqual([])
     })
 })

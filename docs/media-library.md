@@ -43,10 +43,10 @@ it shorter or longer. Nothing stops a look that has started.
 - `library()`, in `modules/media/src/backend/index.ts`, looks at the library before each download
   and before a file goes in it, on the only thread of the backend, which answers nothing else until
   the system does. Its looks at a `\\host\share` that does not answer took 21 seconds together,
-  since Windows answers at once what comes right after a look that failed, and by a drive letter they
-  failed at once the only time they were tried. Should they take longer than the 30 seconds that the
-  app gives a call, the app stops the backend, which starts again at the next call, and a download
-  that was on its way into the library then waits for another try.
+  since Windows answers at once what comes right after a look that failed, and by a drive letter
+  they failed at once the only time they were tried. Should they take longer than the 30 seconds
+  that the app gives a call, the app stops the backend, which starts again at the next call, and a
+  download that was on its way into the library then waits for another try.
 
 ## The system's trash
 

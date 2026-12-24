@@ -151,14 +151,24 @@ without minding case or accents.
 
 The list comes from the database, and Media looks for the files in the background, when the page
 opens, when the window is used again, when another download arrives and when a folder is chosen. It
-reads each folder once, two at a time at most, so that a drive that does not answer never keeps the
-page or a download waiting, and gives up on a folder after ten seconds, until it answers.
+reads the list of each folder, and then, one by one, the files that the list does not have, two
+folders at a time at most. Each of these readings has ten seconds, and not the folder as a whole, so
+one with many files gone can take longer. When a reading takes more than that, the items of its
+folder are out of reach. Nothing can stop the reading, so its folder keeps its turn and is not read
+again until it ends, after which Media checks once more. While two folders are held up like this, no
+other is read, and none waits for them either.
 
-No item leaves the list on its own. One whose file is gone says so, but only when its folder holds
-others of its items. When the folder does not answer, or holds none of them, like where a drive is
-not mounted or another one took its letter, its items are out of reach instead, and none of them is
-taken for missing. So is an item whose file the system fails to read, and one with a link in the
-place of its file, which Media does not follow.
+No item leaves the list on its own, and one says what Media knows of its file.
+
+- **Not checked yet**, until its folder answers, and also when the folder had no turn in the last
+  check, since two others did not answer.
+- **Not found**, when the system says that nothing is there, and the folder has the file of another
+  of its items.
+- **Out of reach**, when that cannot be told, since the folder does not answer, was not chosen on
+  this computer, or has the file of none of its items, like where a drive is not mounted or another
+  one took its letter, or since the system fails to read the file, or has a link in its place, which
+  Media does not follow.
+- Nothing more, when the file is in its place.
 
 Media looks only at folders that the user chose on this computer. Imported data can bring any path,
 and Windows signs in to another computer as soon as anything looks at a path there, like

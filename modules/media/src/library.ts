@@ -30,19 +30,30 @@ export interface LibraryItem {
 }
 
 // What Media found of the items' files, see backend/library-files.ts. It never takes an item out of
-// the library, which only the user does. An item that this says nothing of has its file in its
-// place, or was not looked for yet.
+// the library, which only the user does.
 export interface LibraryFiles {
+    // The folders of the items, and the library also without items. One that is not here has not
+    // answered yet, so nothing is known of its items.
+    folders: { folder: string; state: FolderState }[]
     // The ids of the items whose file is gone from its folder, where others of them still are.
     missing: number[]
     // The ids of the items whose file Media can call neither there nor gone, like one that the system
     // fails to read, or one with a link in its place, which Media does not follow.
     unknown: number[]
-    // The folders whose items are out of reach, which says nothing of each of them. An unreachable one
-    // does not answer, like on a drive that is not connected. An emptied one answers and holds none of
-    // its items, like where a drive was mounted, or where another drive took its letter, so nothing
-    // tells whether they are gone. An unchosen one is not looked at before the user chooses it on this
-    // computer, like one that imported data brought, see backend/chosen-folders.ts. The library is
-    // here also without items, unless it answers.
-    folders: { folder: string; state: 'unreachable' | 'emptied' | 'unchosen' }[]
 }
+
+// What a folder says of its items.
+export type FolderState =
+    // It has the file of each of them that is neither missing nor unknown, also of one that came after
+    // it answered, since Media had just put that there.
+    | 'there'
+    // It does not answer, like on a drive that is not connected.
+    | 'unreachable'
+    // It answers and has none of them, like where a drive was mounted, or where another drive took its
+    // letter, so nothing tells whether they are gone.
+    | 'emptied'
+    // The user did not choose it on this computer, like one that imported data brought, so Media does
+    // not look at it, see backend/chosen-folders.ts.
+    | 'unchosen'
+    // Media could not look at it this time, while others that do not answer held it up.
+    | 'unchecked'

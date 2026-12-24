@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { sizeOf } from './downloads'
 import { formatDuration } from './formats'
 import type { LibraryFiles, LibraryItem } from './library'
-import { dayOf, DEFAULT_SORT, fileStates, foundOf, nextSort, noticesOf, pageOf, qualityOf, rangeOf, searchItems, sortItems, summaryOf, type SortColumn } from './library-list'
+import { dayOf, DEFAULT_SORT, fileStates, foundOf, nextSort, noticesOf, pageOf, qualityOf, rangeOf, searchItems, sortItems, summaryOf, type FileState, type SortColumn } from './library-list'
 import { SortableHeader } from './sortable-header'
 
 // Like the lists of Finance, the card's padding at the edges and a gap between the columns, which keep
@@ -25,7 +25,8 @@ interface LibrarySectionProps {
 // What Media downloaded, the last first, a page at a time, with the search and the order of a column.
 // The list comes from the database at once, and the backend looks for the files in the background,
 // when the page opens, when the window is used again, when another download arrives and when another
-// folder is chosen, see library-files.ts. An item whose file is not found stays, and says so.
+// folder is chosen, see library-files.ts. An item whose file is not found stays, and says so, as does
+// one whose file was not looked for yet.
 export function LibrarySection({ backend, library, locale, onChangeFolder }: LibrarySectionProps) {
     const titleId = useId()
     const [items, setItems] = useState<LibraryItem[]>()
@@ -61,9 +62,11 @@ export function LibrarySection({ backend, library, locale, onChangeFolder }: Lib
     }, [backend])
 
     useEffect(() => {
+        // What is known of the files comes before the items, so that none shows as not checked when it
+        // was before.
         const refresh = () => {
-            void load()
             look()
+            void load()
         }
         const offItems = backend.on('items', refresh)
         const offFiles = backend.on('files', (found) => {
@@ -199,13 +202,15 @@ export function LibrarySection({ backend, library, locale, onChangeFolder }: Lib
 
 // An item, whose title has its channel under it, and what became of its file when it is not in its
 // place. One out of reach is greyed out, mostly with the rest of its folder, whose notice above says
-// why.
-function Row({ item, state, locale }: { item: LibraryItem; state: 'missing' | 'outOfReach' | undefined; locale: string }) {
+// why. That its file was not looked for yet goes beside the channel, so that the rows keep their
+// height when their folder answers, which mostly takes no more than a moment.
+function Row({ item, state, locale }: { item: LibraryItem; state: FileState; locale: string }) {
+    const underTitle = [item.channel, state === 'unchecked' && 'Not checked yet'].filter(Boolean).join(' · ')
     return (
         <tr className={`med:border-t med:border-border med:align-top med:transition-colors med:hover:bg-accent/50${state === 'outOfReach' ? ' med:text-muted-foreground' : ''}`}>
             <td className={FIRST_CELL}>
                 <span className="med:block med:font-medium med:break-words">{item.title}</span>
-                {item.channel && <span className="med:block med:text-xs med:text-muted-foreground">{item.channel}</span>}
+                {underTitle && <span className="med:block med:text-xs med:text-muted-foreground">{underTitle}</span>}
                 {state === 'missing' && <span className="med:block med:text-xs med:break-words med:text-destructive">Not found in {item.folder}</span>}
                 {state === 'outOfReach' && <span className="med:block med:text-xs">Out of reach</span>}
             </td>

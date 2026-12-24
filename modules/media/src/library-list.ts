@@ -111,13 +111,21 @@ export function summaryOf(items: readonly LibraryItem[], locale: string): string
     return [...counted(items.length - audios, 'video'), ...counted(audios, 'audio file'), sizeOf(size, locale)].join(', ')
 }
 
+// What to say of an item's file, unless it is in its place.
+export type FileState = 'missing' | 'outOfReach' | 'unchecked' | undefined
+
 // Tells of each item whether its file is gone, or out of reach, on its own or with the rest of its
-// folder, or nothing, see LibraryFiles.
-export function fileStates(files: LibraryFiles | undefined): (item: LibraryItem) => 'missing' | 'outOfReach' | undefined {
+// folder, or was not looked for yet, see LibraryFiles.
+export function fileStates(files: LibraryFiles | undefined): (item: LibraryItem) => FileState {
     const missing = new Set(files?.missing)
     const unknown = new Set(files?.unknown)
-    const folders = new Set(files?.folders.map(({ folder }) => folder))
-    return ({ id, folder }) => (missing.has(id) ? 'missing' : unknown.has(id) || folders.has(folder) ? 'outOfReach' : undefined)
+    const folders = new Map(files?.folders.map(({ folder, state }) => [folder, state]))
+    return ({ id, folder }) => {
+        const state = folders.get(folder) ?? 'unchecked'
+        if (state === 'unchecked') return state
+        if (state !== 'there' || unknown.has(id)) return 'outOfReach'
+        return missing.has(id) ? 'missing' : undefined
+    }
 }
 
 export interface Notice {
@@ -130,7 +138,8 @@ export interface Notice {
 // What to say of the folders whose items are out of reach.
 export function noticesOf(files: LibraryFiles | undefined, items: readonly LibraryItem[], library: string, locale: string): Notice[] {
     if (!files) return []
-    return files.folders.map(({ folder, state }): Notice => {
+    return files.folders.flatMap(({ folder, state }): Notice[] => {
+        if (state === 'there' || state === 'unchecked') return []
         const count = items.filter((item) => item.folder === folder).length
         const one = count === 1
         const total = numberIn(count, locale)
@@ -144,6 +153,6 @@ export function noticesOf(files: LibraryFiles | undefined, items: readonly Libra
         if (count > 0) sentences.push(`${one ? 'It stays' : 'They stay'} in the library.`)
         if (isLibrary && state === 'unreachable') sentences.push('Connect its drive, or choose another folder.')
         if (isLibrary && state === 'unchosen') sentences.push('Choose it again, or another folder.')
-        return { folder, isLibrary, text: sentences.join(' ') }
+        return [{ folder, isLibrary, text: sentences.join(' ') }]
     })
 }

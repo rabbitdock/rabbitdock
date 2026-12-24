@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { LibraryFiles } from '../library'
+import type { FolderState, LibraryFiles } from '../library'
 import { createLibraryFiles, placeOf, type FilesOptions, type Listed } from './library-files'
 
 const folders: string[] = []
@@ -23,11 +23,22 @@ function folder(...files: string[]): string {
 // The items by their files, with an id each in that order.
 const itemsOf = (...files: [folder: string, file: string][]) => files.map(([place, file], index) => ({ id: index + 1, folder: place, file }))
 
+// What was found, with each folder by its path, since they come in the order that they answered.
+interface Found {
+    folders: Record<string, FolderState>
+    missing: number[]
+    unknown: number[]
+}
+const byPath = ({ folders, missing, unknown }: LibraryFiles): Found => ({ folders: Object.fromEntries(folders.map(({ folder, state }) => [folder, state])), missing, unknown })
+// Nothing is missing or unknown unless a test says so.
+const seen = (folders: Found['folders'], ids: Partial<Found> = {}): Found => ({ folders, missing: [], unknown: [], ...ids })
+
 // The files of a library as the backend sets them up, with what each check found, the last at the end.
 function files(changes: Partial<FilesOptions> = {}) {
-    const found: LibraryFiles[] = []
-    const options: FilesOptions = { items: () => [], library: () => null, isChosen: () => true, emit: (next) => found.push(next), ...changes }
-    return { found, options, library: createLibraryFiles(options) }
+    const found: Found[] = []
+    const options: FilesOptions = { items: () => [], library: () => null, isChosen: () => true, emit: (next) => found.push(byPath(next)), ...changes }
+    const library = createLibraryFiles(options)
+    return { found, options, check: () => byPath(library.check()) }
 }
 
 // A reading that ends when the test says so.
@@ -41,7 +52,6 @@ function held<T>() {
     return { reading, end, fail }
 }
 
-const nothing: LibraryFiles = { missing: [], unknown: [], folders: [] }
 const listed = (...names: string[]): Listed[] => names.map((name) => ({ name, isFile: () => true }))
 // What lstat says of a path.
 const kind = (is: 'file' | 'link' | 'folder') => ({ isFile: () => is === 'file', isSymbolicLink: () => is === 'link' })
@@ -51,39 +61,34 @@ describe('createLibraryFiles', () => {
         const place = folder('a.mp4', 'c.mp4')
         // A folder in the place of the file is not the file.
         mkdirSync(join(place, 'd.mp4'))
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']) })
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']) })
         // What was found before, which is nothing yet, while the check goes on in the background.
-        expect(library.check()).toEqual(nothing)
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [2, 4] }]))
-        expect(library.check()).toEqual({ ...nothing, missing: [2, 4] })
+        expect(check()).toEqual(seen({}))
+        await vi.waitFor(() => expect(found).toEqual([seen({ [place]: 'there' }, { missing: [2, 4] })]))
+        expect(check()).toEqual(seen({ [place]: 'there' }, { missing: [2, 4] }))
     })
 
     it('says that the items of a folder that is not there are out of reach, and never that they are missing', async () => {
         const place = folder('a.mp4')
         const gone = join(place, 'gone')
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [gone, 'b.mp4'], [gone, 'c.mp4'], [join(place, 'a.mp4'), 'd.mp4']) })
-        library.check()
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [gone, 'b.mp4'], [gone, 'c.mp4'], [join(place, 'a.mp4'), 'd.mp4']) })
+        check()
         await vi.waitFor(() => expect(found).toHaveLength(3))
-        expect(found.at(-1)!.missing).toEqual([])
-        // Also a file in the place of the folder.
-        expect(found.at(-1)!.folders.toSorted((a, b) => b.folder.localeCompare(a.folder))).toEqual([
-            { folder: gone, state: 'unreachable' },
-            { folder: join(place, 'a.mp4'), state: 'unreachable' },
-        ])
+        // Also with a file in the place of the folder.
+        expect(found.at(-1)).toEqual(seen({ [place]: 'there', [gone]: 'unreachable', [join(place, 'a.mp4')]: 'unreachable' }))
     })
 
     it('takes a folder with none of its items for another one, like where no drive is mounted, or another drive is', async () => {
         const [bare, other] = [folder(), folder('another.mp4')]
-        const { library, found } = files({ items: () => itemsOf([bare, 'a.mp4'], [other, 'b.mp4'], [other, 'c.mp4']) })
-        library.check()
+        const { check, found } = files({ items: () => itemsOf([bare, 'a.mp4'], [other, 'b.mp4'], [other, 'c.mp4']) })
+        check()
         await vi.waitFor(() => expect(found).toHaveLength(2))
-        expect(found.at(-1)).toEqual({ ...nothing, folders: expect.arrayContaining([{ folder: bare, state: 'emptied' }, { folder: other, state: 'emptied' }]) })
-        expect(found.at(-1)!.folders).toHaveLength(2)
+        expect(found.at(-1)).toEqual(seen({ [bare]: 'emptied', [other]: 'emptied' }))
         // One of them back in its place tells that the folder is theirs, and the other is gone.
         renameSync(join(other, 'another.mp4'), join(other, 'c.mp4'))
-        library.check()
+        check()
         await vi.waitFor(() => expect(found).toHaveLength(4))
-        expect(found.at(-1)).toEqual({ ...nothing, missing: [2], folders: [{ folder: bare, state: 'emptied' }] })
+        expect(found.at(-1)).toEqual(seen({ [bare]: 'emptied', [other]: 'there' }, { missing: [2] }))
     })
 
     it('asks for a file that the folder does not list as one, like a name in another case, or what is no link after all', async () => {
@@ -91,9 +96,9 @@ describe('createLibraryFiles', () => {
         // Node lists every reparse point of Windows as a link, also one that lstat then calls a file.
         const list = async () => [...listed('a.mp4', 'B.MP4'), { name: 'c.mp4', isFile: () => false }]
         const lstat = vi.fn(async (path: string) => kind(path === join(place, 'd.mp4') ? 'folder' : 'file'))
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']), list, lstat })
-        library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [4] }]))
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']), list, lstat })
+        check()
+        await vi.waitFor(() => expect(found).toEqual([seen({ [place]: 'there' }, { missing: [4] })]))
         expect(lstat.mock.calls).toEqual([[join(place, 'b.mp4')], [join(place, 'c.mp4')], [join(place, 'd.mp4')]])
     })
 
@@ -101,10 +106,10 @@ describe('createLibraryFiles', () => {
         const place = folder()
         const errors: Record<string, string | undefined> = { 'b.mp4': 'ENOENT', 'c.mp4': 'EACCES', 'd.mp4': 'ENOTDIR', 'e.mp4': 'EIO', 'f.mp4': undefined }
         const lstat = async (path: string) => Promise.reject(Object.assign(new Error('no'), { code: errors[path.slice(-5)] }))
-        const { library, found } = files({ items: () => itemsOf(...['a.mp4', ...Object.keys(errors)].map((file): [string, string] => [place, file])), list: async () => listed('a.mp4'), lstat })
-        library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [2, 4], unknown: [3, 5, 6] }]))
-        expect(library.check()).toEqual({ ...nothing, missing: [2, 4], unknown: [3, 5, 6] })
+        const { check, found } = files({ items: () => itemsOf(...['a.mp4', ...Object.keys(errors)].map((file): [string, string] => [place, file])), list: async () => listed('a.mp4'), lstat })
+        check()
+        await vi.waitFor(() => expect(found).toEqual([seen({ [place]: 'there' }, { missing: [2, 4], unknown: [3, 5, 6] })]))
+        expect(check()).toEqual(found[0])
     })
 
     it('follows no link in the place of a file, which can lead to another computer', async () => {
@@ -112,32 +117,32 @@ describe('createLibraryFiles', () => {
         // Junctions on Windows, where only some may make links to files, the last of them to nothing.
         symlinkSync(folder(), join(place, 'b.mp4'), 'junction')
         symlinkSync(join(place, 'gone'), join(place, 'c.mp4'), 'junction')
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']) })
-        library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [4], unknown: [2, 3] }]))
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']) })
+        check()
+        await vi.waitFor(() => expect(found).toEqual([seen({ [place]: 'there' }, { missing: [4], unknown: [2, 3] })]))
     })
 
     it('calls no item of a folder missing when it finds none of them there and cannot tell of one', async () => {
         const place = folder()
         const lstat = async (path: string) => (path.endsWith('b.mp4') ? kind('link') : kind('folder'))
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), lstat })
-        library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, unknown: [1, 2, 3] }]))
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), lstat })
+        check()
+        await vi.waitFor(() => expect(found).toEqual([seen({ [place]: 'there' }, { unknown: [1, 2, 3] })]))
     })
 
 
     it('checks the library also without items, and nothing before one is chosen', async () => {
-        const { library, found, options } = files()
-        library.check()
-        await vi.waitFor(() => expect(library.check()).toEqual(nothing))
+        const { check, found, options } = files()
+        check()
+        await vi.waitFor(() => expect(check()).toEqual(seen({})))
         expect(found).toEqual([])
         const place = folder()
         options.library = () => place
-        library.check()
-        await vi.waitFor(() => expect(found).toEqual([nothing]))
+        check()
+        await vi.waitFor(() => expect(found).toEqual([seen({ [place]: 'there' })]))
         options.library = () => join(place, 'gone')
-        library.check()
-        await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: join(place, 'gone'), state: 'unreachable' }] }))
+        check()
+        await vi.waitFor(() => expect(found.at(-1)).toEqual(seen({ [join(place, 'gone')]: 'unreachable' })))
     })
 
 
@@ -146,19 +151,19 @@ describe('createLibraryFiles', () => {
         const list = vi.fn(async (_place: string) => listed('a.mp4'))
         const lstat = vi.fn(async (_path: string) => kind('folder'))
         const chosen = new Set([place])
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [other, 'a.mp4'], [other, 'b.mp4']), library: () => other, isChosen: (path) => chosen.has(path), list, lstat })
-        library.check()
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [other, 'a.mp4'], [other, 'b.mp4']), library: () => other, isChosen: (path) => chosen.has(path), list, lstat })
+        check()
         await vi.waitFor(() => expect(found).toHaveLength(2))
-        expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: other, state: 'unchosen' }] })
+        expect(found.at(-1)).toEqual(seen({ [place]: 'there', [other]: 'unchosen' }))
         expect(list.mock.calls).toEqual([[place]])
         expect(lstat).not.toHaveBeenCalled()
         chosen.add(other)
-        library.check()
+        check()
         await vi.waitFor(() => expect(found).toHaveLength(4))
-        expect(found.at(-1)).toEqual({ ...nothing, missing: [3] })
+        expect(found.at(-1)).toEqual(seen({ [place]: 'there', [other]: 'there' }, { missing: [3] }))
     })
 
-    it('reads two folders at once at most, and one file of a folder at a time', async () => {
+    it('reads two folders at once at most, each of them to its end, and one file of a folder at a time', async () => {
         const names = ['/one', '/two', '/three', '/four'].map((name) => join(tmpdir(), name))
         const readings = new Map<string, ReturnType<typeof held<Listed[]>>>()
         let reading = 0
@@ -176,46 +181,123 @@ describe('createLibraryFiles', () => {
                 readings.set(place, held())
                 return readings.get(place)!.reading
             })
-        const lstat = () => counted(async () => kind('file'))
-        const { library, found } = files({ items: () => itemsOf(...names.flatMap((name): [string, string][] => [[name, 'a.mp4'], [name, 'b.mp4'], [name, 'c.mp4']])), list, lstat })
-        library.check()
+        const lstat = vi.fn((_path: string) => counted(async () => kind('file')))
+        const { check, found } = files({ items: () => itemsOf(...names.flatMap((name): [string, string][] => [[name, 'a.mp4'], [name, 'b.mp4'], [name, 'c.mp4']])), list, lstat })
+        check()
         await vi.waitFor(() => expect([...readings.keys()]).toEqual(names.slice(0, 2)))
-        // The one that ends gives its turn to the next.
+        // The one that ends gives its turn to the next, once it has an answer for each of its files, so
+        // that one after it that does not answer cannot leave it half read.
         readings.get(names[1]!)!.end(listed('a.mp4'))
         await vi.waitFor(() => expect([...readings.keys()]).toEqual(names.slice(0, 3)))
+        expect(lstat.mock.calls).toEqual([[join(names[1]!, 'b.mp4')], [join(names[1]!, 'c.mp4')]])
         readings.get(names[0]!)!.end(listed('a.mp4'))
         await vi.waitFor(() => expect(readings.size).toBe(4))
         readings.get(names[2]!)!.end(listed('a.mp4'))
         readings.get(names[3]!)!.fail(new Error('gone'))
         await vi.waitFor(() => expect(found).toHaveLength(4))
-        expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: names[3], state: 'unreachable' }] })
+        expect(found.at(-1)).toEqual(seen(Object.fromEntries(names.map((name, index) => [name, index < 3 ? 'there' : 'unreachable']))))
         expect(most).toBe(2)
         expect(reading).toBe(0)
+        // The next check has every turn again.
+        readings.clear()
+        check()
+        await vi.waitFor(() => expect(readings.size).toBe(2))
     })
 
     it('gives up on a folder that does not answer in ten seconds, tells of the others meanwhile, and looks again once it answers', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-        const [slow, fast] = ['slow', 'fast'].map((name) => join(tmpdir(), name))
+        const [slow, fast, last] = ['slow', 'fast', 'last'].map((name) => join(tmpdir(), name)) as [string, string, string]
         const first = held<Listed[]>()
         const list = vi.fn(async (place: string) => (place === slow && list.mock.calls.filter(([name]) => name === slow).length === 1 ? first.reading : listed('a.mp4')))
-        const { library, found } = files({ items: () => itemsOf([slow!, 'a.mp4'], [fast!, 'a.mp4']), list })
-        library.check()
+        const { check, found } = files({ items: () => itemsOf([slow, 'a.mp4'], [fast, 'a.mp4'], [last, 'a.mp4']), list })
+        check()
         await vi.advanceTimersByTimeAsync(9_999)
-        expect(found).toEqual([nothing])
+        // The others go one after the other in the turn that is left.
+        expect(found).toEqual([seen({ [fast]: 'there' }), seen({ [fast]: 'there', [last]: 'there' })])
         await vi.advanceTimersByTimeAsync(1)
-        expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: slow, state: 'unreachable' }] })
+        expect(found.at(-1)).toEqual(seen({ [fast]: 'there', [last]: 'there', [slow]: 'unreachable' }))
         // A check in the meantime starts no other reading of it.
-        library.check()
+        check()
         await vi.advanceTimersByTimeAsync(0)
-        expect(found.at(-1)).toEqual({ ...nothing, folders: [{ folder: slow, state: 'unreachable' }] })
-        expect(list.mock.calls.map(([place]) => place)).toEqual([slow, fast, fast])
+        expect(found.at(-1)).toEqual(seen({ [fast]: 'there', [last]: 'there', [slow]: 'unreachable' }))
+        expect(list.mock.calls.map(([place]) => place)).toEqual([slow, fast, last, fast, last])
         // It was only slow, like a drive that had to start turning.
         first.end(listed('a.mp4'))
         await vi.advanceTimersByTimeAsync(0)
-        expect(found.at(-1)).toEqual(nothing)
+        expect(found.at(-1)).toEqual(seen({ [fast]: 'there', [last]: 'there', [slow]: 'there' }))
         expect(list.mock.calls.filter(([place]) => place === slow)).toHaveLength(2)
         // Nothing is left that would wake the backend later.
         expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('has the folders in line wait while only one does not answer, and gives them its turn too should it end', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const names = ['one', 'two', 'three', 'four', 'five'].map((name) => join(tmpdir(), name)) as [string, string, string, string, string]
+        const [one, two, three, four, five] = names
+        const readings = new Map(names.map((name) => [name, held<Listed[]>()]))
+        const list = vi.fn((place: string) => readings.get(place)!.reading)
+        const end = async (place: string) => {
+            readings.get(place)!.end(listed('a.mp4'))
+            await vi.advanceTimersByTimeAsync(0)
+        }
+        const { check, found } = files({ items: () => itemsOf(...names.map((name): [string, string] => [name, 'a.mp4'])), list })
+        check()
+        await vi.advanceTimersByTimeAsync(5_000)
+        await end(two)
+        // The first took too long by now, and the third did not, since it started later.
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(found.at(-1)).toEqual(seen({ [one]: 'unreachable', [two]: 'there' }))
+        expect(list.mock.calls).toEqual([[one], [two], [three]])
+        await end(three)
+        expect(list.mock.calls.slice(3)).toEqual([[four]])
+        await end(one)
+        expect(list.mock.calls.slice(4)).toEqual([[five]])
+        await end(four)
+        await end(five)
+        // With the check that follows an answer that came late.
+        expect(found.at(-1)).toEqual(seen(Object.fromEntries(names.map((name) => [name, 'there']))))
+        expect(list).toHaveBeenCalledTimes(10)
+    })
+
+    it('leaves a folder unchecked while two that do not answer have every turn, however often the page asks, and reads it once one of them ends', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const [one, two, three] = ['one', 'two', 'three'].map((name) => join(tmpdir(), name)) as [string, string, string]
+        const stuck = new Map([one, two].map((name) => [name, held<Listed[]>()]))
+        const list = vi.fn(async (place: string) => stuck.get(place)?.reading ?? listed('a.mp4'))
+        const items = vi.fn(() => itemsOf([one, 'a.mp4'], [two, 'a.mp4'], [three, 'a.mp4']))
+        const { check, found } = files({ items, list })
+        check()
+        await vi.advanceTimersByTimeAsync(9_999)
+        expect(found).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+        const waiting = seen({ [one]: 'unreachable', [two]: 'unreachable', [three]: 'unchecked' })
+        expect(found.at(-1)).toEqual(waiting)
+        // Fifty requests, some of them at once, start no other reading, and leave nothing waiting.
+        for (let asked = 1; asked <= 50; asked++) {
+            check()
+            if (asked % 3 === 0) await vi.advanceTimersByTimeAsync(0)
+        }
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(found.at(-1)).toEqual(waiting)
+        expect(list.mock.calls).toEqual([[one], [two]])
+        expect(vi.getTimerCount()).toBe(0)
+        // One of them ends, and a single check reads what waited, before that one, which may not answer
+        // again.
+        items.mockClear()
+        const answer = stuck.get(one)!
+        stuck.delete(one)
+        answer.end(listed('a.mp4'))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(items).toHaveBeenCalledOnce()
+        expect(list.mock.calls.slice(2)).toEqual([[three], [one]])
+        expect(found.at(-1)).toEqual(seen({ [one]: 'there', [two]: 'unreachable', [three]: 'there' }))
+        // What a check found before does not stand for one that had no turn since.
+        stuck.set(one, held())
+        check()
+        await vi.advanceTimersByTimeAsync(9_999)
+        expect(found.at(-1)).toEqual(seen({ [one]: 'there', [two]: 'unreachable', [three]: 'there' }))
+        await vi.advanceTimersByTimeAsync(1)
+        expect(found.at(-1)).toEqual(waiting)
     })
 
     it('gives up on a folder whose file does not answer, without asking for the rest of them', async () => {
@@ -223,15 +305,15 @@ describe('createLibraryFiles', () => {
         const place = join(tmpdir(), 'half')
         const stuck = held<ReturnType<typeof kind>>()
         const lstat = vi.fn(() => stuck.reading)
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), list: async () => listed('a.mp4'), lstat })
-        library.check()
+        const { check, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), list: async () => listed('a.mp4'), lstat })
+        check()
         await vi.advanceTimersByTimeAsync(10_000)
-        expect(found).toEqual([{ ...nothing, folders: [{ folder: place, state: 'unreachable' }] }])
+        expect(found).toEqual([seen({ [place]: 'unreachable' })])
         expect(lstat).toHaveBeenCalledOnce()
         lstat.mockResolvedValue(kind('folder'))
         stuck.fail(new Error('late'))
         await vi.advanceTimersByTimeAsync(0)
-        expect(found.at(-1)).toEqual({ ...nothing, missing: [2, 3] })
+        expect(found.at(-1)).toEqual(seen({ [place]: 'there' }, { missing: [2, 3] }))
     })
 
     it('checks once more for all that ask while it checks, with the items of then', async () => {
@@ -239,13 +321,13 @@ describe('createLibraryFiles', () => {
         const first = held<Listed[]>()
         const list = vi.fn(async () => (list.mock.calls.length === 1 ? first.reading : listed('a.mp4')))
         let items = itemsOf([place, 'a.mp4'])
-        const { library, found } = files({ items: () => items, list })
-        library.check()
-        library.check()
-        library.check()
+        const { check, found } = files({ items: () => items, list })
+        check()
+        check()
+        check()
         items = itemsOf([place, 'a.mp4'], [place, 'b.mp4'])
         first.end(listed('a.mp4'))
-        await vi.waitFor(() => expect(found.at(-1)).toEqual({ ...nothing, missing: [2] }))
+        await vi.waitFor(() => expect(found.at(-1)).toEqual(seen({ [place]: 'there' }, { missing: [2] })))
         expect(list).toHaveBeenCalledTimes(2)
     })
 
@@ -253,18 +335,18 @@ describe('createLibraryFiles', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const place = folder('a.mp4')
         const gone = join(place, 'gone')
-        const { library, found, options } = files({ items: () => itemsOf([place, 'a.mp4'], [gone, 'b.mp4']) })
-        library.check()
+        const { check, found, options } = files({ items: () => itemsOf([place, 'a.mp4'], [gone, 'b.mp4']) })
+        check()
         await vi.waitFor(() => expect(found).toHaveLength(2))
-        expect(library.check().folders).toEqual([{ folder: gone, state: 'unreachable' }])
+        expect(check()).toEqual(seen({ [place]: 'there', [gone]: 'unreachable' }))
         await vi.waitFor(() => expect(found).toHaveLength(4))
         options.items = vi.fn(() => itemsOf([place, 'a.mp4'])).mockImplementationOnce(() => {
             throw new Error('database is locked')
         })
-        library.check()
+        check()
         // The one asked for meanwhile still comes after it.
-        library.check()
-        await vi.waitFor(() => expect(found.at(-1)).toEqual(nothing))
+        check()
+        await vi.waitFor(() => expect(found.at(-1)).toEqual(seen({ [place]: 'there' })))
         expect(warn).toHaveBeenCalledExactlyOnceWith('Media could not look for the files of the library', expect.objectContaining({ message: 'database is locked' }))
     })
 })

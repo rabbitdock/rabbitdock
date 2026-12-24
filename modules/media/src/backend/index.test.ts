@@ -245,6 +245,8 @@ describe('the items of the media backend', () => {
 
     it('lists what it downloaded, with where each file went, and looks for the files when asked', async () => {
         const { call, library, of } = await withLibrary()
+        const there = { missing: [], unknown: [], folders: [{ folder: library, state: 'there' }] }
+        await vi.waitFor(() => expect(of('files')).toEqual([there]))
         expect(await call('items')).toEqual([])
         const insert = opened.at(-1)!.prepare(`INSERT INTO downloads (path, url, title, channel, video_id, format, size, sha256, downloaded_at, duration, height, kind)
             VALUES (?, 'https://example.com/ok', ?, ?, 'jNQXAC9IVRw', '18', 5, 'abc', ?, ?, ?, ?)`)
@@ -255,11 +257,11 @@ describe('the items of the media backend', () => {
             { id: 1, title: 'Me at the zoo', channel: 'jawed', kind: 'video', duration: 19, height: 240, size: 5, downloadedAt: '2026-12-21T10:00:00.000Z', folder: library, file: 'a.mp4' },
             { id: 2, title: 'A song', channel: null, kind: null, duration: null, height: null, size: 5, downloadedAt: '2026-12-20T10:00:00.000Z', folder: library, file: 'b.m4a' },
         ])
-        // At once, with nothing found yet, and then as each folder answers.
-        expect(await call('checkFiles')).toEqual({ missing: [], unknown: [], folders: [] })
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [2], unknown: [], folders: [] }))
+        // At once, with what it found before, and then as each folder answers.
+        expect(await call('checkFiles')).toEqual(there)
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ ...there, missing: [2] }))
         rmSync(library, { recursive: true })
-        expect(await call('checkFiles')).toEqual({ missing: [2], unknown: [], folders: [] })
+        expect(await call('checkFiles')).toEqual({ ...there, missing: [2] })
         await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], unknown: [], folders: [{ folder: library, state: 'unreachable' }] }))
         // Not one of them leaves the list.
         expect(await call('items')).toHaveLength(2)
@@ -283,7 +285,7 @@ describe('the items of the media backend', () => {
 
     it('looks at the library as soon as it is chosen, also when it is the same one', async () => {
         const { call, library, of } = await withLibrary()
-        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [], unknown: [], folders: [] }]))
+        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [], unknown: [], folders: [{ folder: library, state: 'there' }] }]))
         await call('setLibrary', library)
         await vi.waitFor(() => expect(of('files')).toHaveLength(2))
     })
@@ -298,14 +300,15 @@ describe('the items of the media backend', () => {
         const hear = (event: string, data?: unknown) => event === 'files' && heard.push(structuredClone(data))
         const here = await start(dataDir, hear)
         expect(await here.call('settings')).toEqual({ library })
-        await here.call('checkFiles')
+        // Nothing is known of a folder before it answers.
+        expect(await here.call('checkFiles')).toEqual({ missing: [], unknown: [], folders: [] })
         await vi.waitFor(() => expect(heard).toEqual([{ missing: [], unknown: [], folders: [{ folder: library, state: 'unchosen' }] }]))
         await here.call('setLibrary', library)
-        await vi.waitFor(() => expect(heard.slice(1)).toEqual([{ missing: [], unknown: [], folders: [] }]))
+        await vi.waitFor(() => expect(heard.slice(1)).toEqual([{ missing: [], unknown: [], folders: [{ folder: library, state: 'there' }] }]))
         // From then on it does also after the app starts again.
         const again = await start(dataDir, hear)
         await again.call('checkFiles')
-        await vi.waitFor(() => expect(heard.slice(2)).toEqual([{ missing: [], unknown: [], folders: [] }]))
+        await vi.waitFor(() => expect(heard.slice(2)).toEqual([{ missing: [], unknown: [], folders: [{ folder: library, state: 'there' }] }]))
     })
 
 })
