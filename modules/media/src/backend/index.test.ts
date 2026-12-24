@@ -248,11 +248,11 @@ describe('the items of the media backend', () => {
             { id: 2, title: 'A song', channel: null, kind: null, duration: null, height: null, size: 5, downloadedAt: '2026-12-20T10:00:00.000Z', folder: library, file: 'b.m4a' },
         ])
         // At once, with nothing found yet, and then as each folder answers.
-        expect(await call('checkFiles')).toEqual({ missing: [], folders: [], appFolder: null })
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [2], folders: [], appFolder: null }))
+        expect(await call('checkFiles')).toEqual({ missing: [], unknown: [], folders: [], appFolder: null })
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [2], unknown: [], folders: [], appFolder: null }))
         rmSync(library, { recursive: true })
-        expect(await call('checkFiles')).toEqual({ missing: [2], folders: [], appFolder: null })
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: library, state: 'unreachable' }], appFolder: null }))
+        expect(await call('checkFiles')).toEqual({ missing: [2], unknown: [], folders: [], appFolder: null })
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], unknown: [], folders: [{ folder: library, state: 'unreachable' }], appFolder: null }))
         // Not one of them leaves the list.
         expect(await call('items')).toHaveLength(2)
     })
@@ -275,7 +275,7 @@ describe('the items of the media backend', () => {
 
     it('looks at the library as soon as it is chosen, also when it is the same one', async () => {
         const { call, library, of } = await withLibrary()
-        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [], folders: [], appFolder: null }]))
+        await vi.waitFor(() => expect(of('files')).toEqual([{ missing: [], unknown: [], folders: [], appFolder: null }]))
         await call('setLibrary', library)
         await vi.waitFor(() => expect(of('files')).toHaveLength(2))
     })
@@ -286,10 +286,10 @@ describe('the items of the media backend', () => {
         const elsewhere = '\\\\localhost\\no-such-share-of-rabbitdock\\videos'
         opened.at(-1)!.prepare('UPDATE settings SET library = ?').run(elsewhere)
         await call('checkFiles')
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: elsewhere, state: 'unchosen' }], appFolder: null }))
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], unknown: [], folders: [{ folder: elsewhere, state: 'unchosen' }], appFolder: null }))
         vi.mocked(statSync).mockImplementationOnce(() => ({ isDirectory: () => true }) as Stats)
         expect(await call('setLibrary', elsewhere)).toEqual({ library: elsewhere })
-        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], folders: [{ folder: elsewhere, state: 'unreachable' }], appFolder: null }), 15_000)
+        await vi.waitFor(() => expect(of('files').at(-1)).toEqual({ missing: [], unknown: [], folders: [{ folder: elsewhere, state: 'unreachable' }], appFolder: null }), 15_000)
     }, 20_000)
 
     it('says when the library that imported data brought is among the app’s own folders', async () => {
@@ -302,7 +302,7 @@ describe('the items of the media backend', () => {
         const heard: unknown[] = []
         const here = await start(dataDir, (event, data) => event === 'files' && heard.push(structuredClone(data)), profile)
         await here.call('checkFiles')
-        await vi.waitFor(() => expect(heard).toEqual([{ missing: [], folders: [], appFolder: inside }]))
+        await vi.waitFor(() => expect(heard).toEqual([{ missing: [], unknown: [], folders: [], appFolder: inside }]))
     })
 })
 

@@ -35,6 +35,9 @@ export interface LibraryItem {
 export interface LibraryFiles {
     // The ids of the items whose file is gone from its folder, where others of them still are.
     missing: number[]
+    // The ids of the items whose file Media can call neither there nor gone, like one that the system
+    // fails to read, or one with a link in its place, which Media does not follow.
+    unknown: number[]
     // The folders whose items are out of reach, which says nothing of each of them. An unreachable one
     // does not answer, like on a drive that is not connected. An emptied one answers and holds none of
     // its items, like where a drive was mounted, or where another drive took its letter, so nothing

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -41,8 +41,10 @@ function held<T>() {
     return { reading, end, fail }
 }
 
-const nothing: LibraryFiles = { missing: [], folders: [], appFolder: null }
+const nothing: LibraryFiles = { missing: [], unknown: [], folders: [], appFolder: null }
 const listed = (...names: string[]): Listed[] => names.map((name) => ({ name, isFile: () => true }))
+// What lstat says of a path.
+const kind = (is: 'file' | 'link' | 'folder') => ({ isFile: () => is === 'file', isSymbolicLink: () => is === 'link' })
 
 describe('createLibraryFiles', () => {
     it('says which items have their file gone from a folder that still has others of them', async () => {
@@ -75,32 +77,52 @@ describe('createLibraryFiles', () => {
         const { library, found } = files({ items: () => itemsOf([bare, 'a.mp4'], [other, 'b.mp4'], [other, 'c.mp4']) })
         library.check()
         await vi.waitFor(() => expect(found).toHaveLength(2))
-        expect(found.at(-1)).toEqual({ missing: [], folders: expect.arrayContaining([{ folder: bare, state: 'emptied' }, { folder: other, state: 'emptied' }]), appFolder: null })
+        expect(found.at(-1)).toEqual({ ...nothing, folders: expect.arrayContaining([{ folder: bare, state: 'emptied' }, { folder: other, state: 'emptied' }]) })
         expect(found.at(-1)!.folders).toHaveLength(2)
         // One of them back in its place tells that the folder is theirs, and the other is gone.
         renameSync(join(other, 'another.mp4'), join(other, 'c.mp4'))
         library.check()
         await vi.waitFor(() => expect(found).toHaveLength(4))
-        expect(found.at(-1)).toEqual({ missing: [2], folders: [{ folder: bare, state: 'emptied' }], appFolder: null })
+        expect(found.at(-1)).toEqual({ ...nothing, missing: [2], folders: [{ folder: bare, state: 'emptied' }] })
     })
 
-    it('asks for a file that the folder does not list as one, like a link to it or a name in another case', async () => {
-        const place = folder('a.mp4', 'b.mp4', 'c.mp4')
+    it('asks for a file that the folder does not list as one, like a name in another case, or what is no link after all', async () => {
+        const place = folder()
+        // Node lists every reparse point of Windows as a link, also one that lstat then calls a file.
         const list = async () => [...listed('a.mp4', 'B.MP4'), { name: 'c.mp4', isFile: () => false }]
-        const isFile = vi.fn(async (path: string) => path !== join(place, 'd.mp4'))
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']), list, isFile })
+        const lstat = vi.fn(async (path: string) => kind(path === join(place, 'd.mp4') ? 'folder' : 'file'))
+        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']), list, lstat })
         library.check()
         await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [4] }]))
-        expect(isFile.mock.calls).toEqual([[join(place, 'b.mp4')], [join(place, 'c.mp4')], [join(place, 'd.mp4')]])
+        expect(lstat.mock.calls).toEqual([[join(place, 'b.mp4')], [join(place, 'c.mp4')], [join(place, 'd.mp4')]])
     })
 
-    it('calls no file gone that it only could not read', async () => {
-        const place = folder('a.mp4')
-        const errors: Record<string, string> = { 'b.mp4': 'ENOENT', 'c.mp4': 'EACCES', 'd.mp4': 'ENOTDIR', 'e.mp4': 'EIO' }
-        const isFile = async (path: string) => Promise.reject(Object.assign(new Error('no'), { code: errors[path.slice(-5)] }))
-        const { library, found } = files({ items: () => itemsOf(...['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4'].map((file): [string, string] => [place, file])), isFile })
+    it('calls a file neither there nor gone when the system fails to read it', async () => {
+        const place = folder()
+        const errors: Record<string, string | undefined> = { 'b.mp4': 'ENOENT', 'c.mp4': 'EACCES', 'd.mp4': 'ENOTDIR', 'e.mp4': 'EIO', 'f.mp4': undefined }
+        const lstat = async (path: string) => Promise.reject(Object.assign(new Error('no'), { code: errors[path.slice(-5)] }))
+        const { library, found } = files({ items: () => itemsOf(...['a.mp4', ...Object.keys(errors)].map((file): [string, string] => [place, file])), list: async () => listed('a.mp4'), lstat })
         library.check()
-        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [2, 4] }]))
+        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [2, 4], unknown: [3, 5, 6] }]))
+        expect(library.check()).toEqual({ ...nothing, missing: [2, 4], unknown: [3, 5, 6] })
+    })
+
+    it('follows no link in the place of a file, which can lead to another computer', async () => {
+        const place = folder('a.mp4')
+        // Junctions on Windows, where only some may make links to files, the last of them to nothing.
+        symlinkSync(folder(), join(place, 'b.mp4'), 'junction')
+        symlinkSync(join(place, 'gone'), join(place, 'c.mp4'), 'junction')
+        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4'], [place, 'd.mp4']) })
+        library.check()
+        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, missing: [4], unknown: [2, 3] }]))
+    })
+
+    it('calls no item of a folder missing when it finds none of them there and cannot tell of one', async () => {
+        const place = folder()
+        const lstat = async (path: string) => (path.endsWith('b.mp4') ? kind('link') : kind('folder'))
+        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), lstat })
+        library.check()
+        await vi.waitFor(() => expect(found).toEqual([{ ...nothing, unknown: [1, 2, 3] }]))
     })
 
     it('looks for no folder that this system has no such path for, like one from data of another', async () => {
@@ -186,8 +208,8 @@ describe('createLibraryFiles', () => {
                 readings.set(place, held())
                 return readings.get(place)!.reading
             })
-        const isFile = () => counted(async () => true)
-        const { library, found } = files({ items: () => itemsOf(...names.flatMap((name): [string, string][] => [[name, 'a.mp4'], [name, 'b.mp4'], [name, 'c.mp4']])), list, isFile })
+        const lstat = () => counted(async () => kind('file'))
+        const { library, found } = files({ items: () => itemsOf(...names.flatMap((name): [string, string][] => [[name, 'a.mp4'], [name, 'b.mp4'], [name, 'c.mp4']])), list, lstat })
         library.check()
         await vi.waitFor(() => expect([...readings.keys()]).toEqual(names.slice(0, 2)))
         // The one that ends gives its turn to the next.
@@ -231,14 +253,14 @@ describe('createLibraryFiles', () => {
     it('gives up on a folder whose file does not answer, without asking for the rest of them', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         const place = join(tmpdir(), 'half')
-        const stuck = held<boolean>()
-        const isFile = vi.fn(() => stuck.reading)
-        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), list: async () => listed('a.mp4'), isFile })
+        const stuck = held<ReturnType<typeof kind>>()
+        const lstat = vi.fn(() => stuck.reading)
+        const { library, found } = files({ items: () => itemsOf([place, 'a.mp4'], [place, 'b.mp4'], [place, 'c.mp4']), list: async () => listed('a.mp4'), lstat })
         library.check()
         await vi.advanceTimersByTimeAsync(10_000)
         expect(found).toEqual([{ ...nothing, folders: [{ folder: place, state: 'unreachable' }] }])
-        expect(isFile).toHaveBeenCalledOnce()
-        isFile.mockResolvedValue(false)
+        expect(lstat).toHaveBeenCalledOnce()
+        lstat.mockResolvedValue(kind('folder'))
         stuck.fail(new Error('late'))
         await vi.advanceTimersByTimeAsync(0)
         expect(found.at(-1)).toEqual({ ...nothing, missing: [2, 3] })

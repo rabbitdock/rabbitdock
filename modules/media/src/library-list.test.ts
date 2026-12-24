@@ -161,11 +161,11 @@ describe('summaryOf', () => {
 })
 
 describe('what became of the files', () => {
-    const [here, gone, away, bare] = [item(), item(), item({ folder: 'D:\\Old' }), item({ folder: 'F:\\Bare' })]
-    const files: LibraryFiles = { missing: [gone!.id], folders: [{ folder: 'D:\\Old', state: 'unreachable' }, { folder: 'F:\\Bare', state: 'emptied' }], appFolder: null }
+    const [here, gone, away, bare, unread] = [item(), item(), item({ folder: 'D:\\Old' }), item({ folder: 'F:\\Bare' }), item()]
+    const files: LibraryFiles = { missing: [gone!.id], unknown: [unread!.id], folders: [{ folder: 'D:\\Old', state: 'unreachable' }, { folder: 'F:\\Bare', state: 'emptied' }], appFolder: null }
 
     it('tells a file that is gone from one that is out of reach', () => {
-        expect([here, gone, away, bare].map((one) => fileStates(files)(one!))).toEqual([undefined, 'missing', 'outOfReach', 'outOfReach'])
+        expect([here, gone, away, bare, unread].map((one) => fileStates(files)(one!))).toEqual([undefined, 'missing', 'outOfReach', 'outOfReach', 'outOfReach'])
         expect(fileStates(undefined)(here!)).toBeUndefined()
     })
 
@@ -198,7 +198,7 @@ describe('what became of the files', () => {
     })
 
     it('says that a library among the app’s own folders takes nothing', () => {
-        const inside: LibraryFiles = { missing: [], folders: [], appFolder: 'C:\\Profile\\x' }
+        const inside: LibraryFiles = { missing: [], unknown: [], folders: [], appFolder: 'C:\\Profile\\x' }
         expect(noticesOf(inside, [], 'C:\\Profile\\x', 'en-US')).toEqual([
             { folder: 'C:\\Profile\\x', text: "C:\\Profile\\x is among RabbitDock's own files, which an uninstall or an import may delete, so Media puts nothing there. Choose another folder.", isLibrary: true },
         ])

@@ -198,7 +198,8 @@ export function LibrarySection({ backend, library, locale, onChangeFolder }: Lib
 }
 
 // An item, whose title has its channel under it, and what became of its file when it is not in its
-// place. One out of reach is greyed out with the rest of its folder, whose notice above says why.
+// place. One out of reach is greyed out, mostly with the rest of its folder, whose notice above says
+// why.
 function Row({ item, state, locale }: { item: LibraryItem; state: 'missing' | 'outOfReach' | undefined; locale: string }) {
     return (
         <tr className={`med:border-t med:border-border med:align-top med:transition-colors med:hover:bg-accent/50${state === 'outOfReach' ? ' med:text-muted-foreground' : ''}`}>

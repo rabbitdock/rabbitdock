@@ -111,12 +111,13 @@ export function summaryOf(items: readonly LibraryItem[], locale: string): string
     return [...counted(items.length - audios, 'video'), ...counted(audios, 'audio file'), sizeOf(size, locale)].join(', ')
 }
 
-// Tells of each item whether its file is gone, or out of reach with the rest of its folder, or
-// nothing, see LibraryFiles.
+// Tells of each item whether its file is gone, or out of reach, on its own or with the rest of its
+// folder, or nothing, see LibraryFiles.
 export function fileStates(files: LibraryFiles | undefined): (item: LibraryItem) => 'missing' | 'outOfReach' | undefined {
     const missing = new Set(files?.missing)
+    const unknown = new Set(files?.unknown)
     const folders = new Set(files?.folders.map(({ folder }) => folder))
-    return ({ id, folder }) => (missing.has(id) ? 'missing' : folders.has(folder) ? 'outOfReach' : undefined)
+    return ({ id, folder }) => (missing.has(id) ? 'missing' : unknown.has(id) || folders.has(folder) ? 'outOfReach' : undefined)
 }
 
 export interface Notice {

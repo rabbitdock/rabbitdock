@@ -1,8 +1,10 @@
 // Looks for the files of the library's items in the background, when the page asks, so that neither
 // the list nor a download waits for a drive. It reads each folder once, and asks only for the files
-// that the folder does not list. A file is missing only when its folder is certainly the one it was
-// in, which another of its items being there tells, see LibraryFiles.
-import { readdir, stat } from 'node:fs/promises'
+// that the folder does not list. A file is there only when the system says so, and missing only when
+// it says that nothing is there and the folder is certainly the one it was in, which another of its
+// items being there tells. Of any other the page says that it is out of reach, see LibraryFiles.
+import type { Stats } from 'node:fs'
+import { lstat, readdir } from 'node:fs/promises'
 import { isAbsolute, join, posix, win32 } from 'node:path'
 import type { LibraryFiles } from '../library'
 
@@ -15,6 +17,8 @@ const PATIENCE_MS = 10_000
 // The errors by which the system says that there is nothing at a path. Any other says nothing of the
 // file, like one that may not be read.
 const GONE = new Set(['ENOENT', 'ENOTDIR'])
+
+type FileState = 'there' | 'missing' | 'unknown'
 
 // What a folder lists, like fs.Dirent, which says of a link only that it is one.
 export interface Listed {
@@ -37,19 +41,20 @@ export interface FilesOptions {
     mayLookAt(path: string): boolean
     // Hears what is known each time a folder answered, or Media gave up on one.
     emit(files: LibraryFiles): void
-    // How the files are read, which the tests replace.
+    // How the files are read, which the tests replace. Neither follows a link in the folder.
     list?(folder: string): Promise<readonly Listed[]>
-    isFile?(path: string): Promise<boolean>
+    lstat?(path: string): Promise<Pick<Stats, 'isFile' | 'isSymbolicLink'>>
 }
 
 interface Folder {
     state: 'there' | LibraryFiles['folders'][number]['state']
     missing: number[]
+    unknown: number[]
 }
 
 export function createLibraryFiles(options: FilesOptions) {
     const list = options.list ?? ((folder: string) => readdir(folder, { withFileTypes: true }))
-    const isFile = options.isFile ?? (async (path: string) => (await stat(path)).isFile())
+    const kindOf = options.lstat ?? lstat
     const turn = turns(MAX_AT_ONCE)
     // What the last check found of each folder, which stays until the next one finds otherwise.
     const known = new Map<string, Folder>()
@@ -62,6 +67,7 @@ export function createLibraryFiles(options: FilesOptions) {
     function found(): LibraryFiles {
         return {
             missing: [...known.values()].flatMap(({ missing }) => missing),
+            unknown: [...known.values()].flatMap(({ unknown }) => unknown),
             folders: [...known].flatMap(([folder, { state }]) => (state === 'there' ? [] : [{ folder, state }])),
             appFolder,
         }
@@ -111,22 +117,38 @@ export function createLibraryFiles(options: FilesOptions) {
     }
 
     async function look(folder: string, items: readonly Placed[]): Promise<Folder> {
-        const unreachable: Folder = { state: 'unreachable', missing: [] }
+        const unreachable: Folder = { state: 'unreachable', missing: [], unknown: [] }
         // A path of another system, which imported data can bring, would be read from the folder that
         // the backend runs in.
         if (!isAbsolute(folder) || silent.has(folder)) return unreachable
-        if (!options.mayLookAt(folder)) return { state: 'unchosen', missing: [] }
+        if (!options.mayLookAt(folder)) return { state: 'unchosen', missing: [], unknown: [] }
         const listed = await ask(folder, () => list(folder)).catch(() => undefined)
         if (!listed) return unreachable
         const files = new Set(listed.filter((entry) => entry.isFile()).map(({ name }) => name))
-        const missing: number[] = []
+        const ids: Record<FileState, number[]> = { there: [], missing: [], unknown: [] }
         for (const { id, file } of items) {
-            if (files.has(file)) continue
-            const there = await ask(folder, () => isFile(join(folder, file))).catch((error: NodeJS.ErrnoException) => !GONE.has(error.code!))
-            if (there === undefined) return unreachable
-            if (!there) missing.push(id)
+            const state = files.has(file) ? 'there' : await ask(folder, () => stateOf(join(folder, file)))
+            if (state === undefined) return unreachable
+            ids[state].push(id)
         }
-        return items.length > 0 && missing.length === items.length ? { state: 'emptied', missing: [] } : { state: 'there', missing }
+        const { there, missing, unknown } = ids
+        if (there.length > 0 || items.length === 0) return { state: 'there', missing, unknown }
+        // Nothing tells that this is still the folder that they went to, so none of them is missing.
+        if (unknown.length === 0) return { state: 'emptied', missing: [], unknown: [] }
+        return { state: 'there', missing: [], unknown: items.map(({ id }) => id) }
+    }
+
+    // What became of the file at a path. A link in its place can lead anywhere, also to another
+    // computer, so it is not followed, and says nothing of the file. Anything else there, like a
+    // folder, took the place of a file that is gone.
+    async function stateOf(path: string): Promise<FileState> {
+        try {
+            const kind = await kindOf(path)
+            if (kind.isFile()) return 'there'
+            return kind.isSymbolicLink() ? 'unknown' : 'missing'
+        } catch (error) {
+            return GONE.has((error as NodeJS.ErrnoException).code!) ? 'missing' : 'unknown'
+        }
     }
 
     // What read answers, once its turn comes, or undefined when it takes longer than PATIENCE_MS.
